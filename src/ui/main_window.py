@@ -49,7 +49,7 @@ class MainWindow(QMainWindow):
 
         # 단축키/드래그 → UI 동기화 대상 위젯 (페이지 재빌드 시 재할당)
         self._toggle_click_through: ToggleSwitch | None = None
-        self._toggle_prev_next: ToggleSwitch | None = None
+        self._toggle_overlay_visible: ToggleSwitch | None = None
         self._spn_font_size: QSpinBox | None = None
         self._spn_overlay_w: QSpinBox | None = None
         self._spn_overlay_h: QSpinBox | None = None
@@ -269,9 +269,10 @@ class MainWindow(QMainWindow):
         self._toggle_click_through.toggled.connect(self._on_click_through_toggled)
         card_overlay.add_row(tr("click_through_mode"), self._toggle_click_through)
 
-        self._toggle_prev_next = ToggleSwitch(self._cfg.overlay.show_prev_next)
-        self._toggle_prev_next.toggled.connect(self._on_prev_next_toggled)
-        card_overlay.add_row(tr("show_prev_next"), self._toggle_prev_next)
+        init_visible = self._ctrl.is_overlay_visible() if self._ctrl else True
+        self._toggle_overlay_visible = ToggleSwitch(init_visible)
+        self._toggle_overlay_visible.toggled.connect(self._on_overlay_visible_toggled)
+        card_overlay.add_row(tr("show_overlay"), self._toggle_overlay_visible)
 
         monitor_row = QWidget()
         mon_hl = QHBoxLayout(monitor_row)
@@ -491,11 +492,10 @@ class MainWindow(QMainWindow):
         else:
             self._cfg.overlay.click_through = enabled
 
-    def _on_prev_next_toggled(self, enabled: bool):
-        """설정 토글 → 오버레이 즉시 반영"""
-        self._cfg.overlay.show_prev_next = enabled
+    def _on_overlay_visible_toggled(self, enabled: bool):
+        """설정 토글 → 오버레이 표시 on/off 즉시 반영"""
         if self._ctrl:
-            self._ctrl.set_show_prev_next(enabled)
+            self._ctrl.set_overlay_visible(enabled)
 
     def _on_overlay_size_changed(self):
         w = self._spn_overlay_w.value()
@@ -553,7 +553,8 @@ class MainWindow(QMainWindow):
             widget.blockSignals(False)
 
         _sync(self._toggle_click_through, self._cfg.overlay.click_through)
-        _sync(self._toggle_prev_next, self._cfg.overlay.show_prev_next)
+        _sync(self._toggle_overlay_visible,
+              self._ctrl.is_overlay_visible() if self._ctrl else True)
         _sync(self._spn_font_size, self._cfg.overlay.font_size)
         _sync(self._spn_overlay_w, self._cfg.overlay.width)
         _sync(self._spn_overlay_h, self._cfg.overlay.height)

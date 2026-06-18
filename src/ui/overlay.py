@@ -382,10 +382,6 @@ class LyricsOverlay(QWidget):
     def toggle_click_through(self):
         self.set_click_through(not self._click_through)
 
-    def set_show_prev_next(self, enabled: bool):
-        # 스크롤 뷰에서는 전체 가사가 항상 표시되므로 config만 저장
-        self._cfg.show_prev_next = enabled
-
     def save_geometry_to_config(self):
         pos = self.pos()
         self._cfg.x, self._cfg.y = pos.x(), pos.y()
@@ -483,7 +479,9 @@ class LyricsOverlay(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if not self._btn_back.isHidden():
+        # _setup_window의 show()가 _build_ui(_btn_back 생성) 전에 resizeEvent를
+        # 트리거할 수 있으므로, 위젯이 아직 없으면 건너뛴다.
+        if getattr(self, "_btn_back", None) is not None and not self._btn_back.isHidden():
             self._reposition_btn()
 
     def _apply_position(self):
