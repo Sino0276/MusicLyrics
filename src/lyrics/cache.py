@@ -1,0 +1,170 @@
+"""SQLite 기반 가사 캐시.
+
+트랙 식별자(artist::title)를 키로 LRC 원문과 소스 종류를 저장.
+모듈 레벨 연결 싱글톤으로 연결 오버헤드 제거.
+"""
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+CACHE_PATH = Path.home() / ".lyrics_overlay" / "cache.db"
+_FAIL_TTL = 600  # 실패 캐시(source="none") 10분 만료
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS lyrics (
+    track_id    TEXT PRIMARY KEY,
+    source      TEXT NOT NULL,
+    lrc_text    TEXT,
+    plain_text  TEXT,
+    fetched_at  INTEGER NOT NULL
+)
+"""
+
+# 번역/발음 영속 캐시 — UI 언어별로 분리 저장 (data 는 JSON 직렬화한 [[pron, trans], …])
+_DDL_TRANS = """
+CREATE TABLE IF NOT EXISTS translations (
+    track_id    TEXT NOT NULL,
+    ui_lang     TEXT NOT NULL,
+    data        TEXT NOT NULL,
+    fetched_at  INTEGER NOT NULL,
+    PRIMARY KEY (track_id, ui_lang)
+)
+"""
+
+# _lock 을 보유한 상태에서만 _con 에 접근
+_lock = threading.Lock()
+_con: Optional[sqlite3.Connection] = None
+
+
+def _get_con() -> sqlite3.Connection:
+    """연결 반환. 반드시 _lock 보유 상태에서 호출해야 함."""
+    global _con
+    if _con is None:
+        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _con = sqlite3.connect(str(CACHE_PATH), check_same_thread=False)
+        _con.execute(_DDL)
+        _con.execute(_DDL_TRANS)
+        _con.commit()
+    return _con
+
+
+def get(track_id: str) -> Optional[dict]:
+    """캐시에서 가사 데이터 조회. 실패 캐시는 24h TTL 확인."""
+    with _lock:
+        row = _get_con().execute(
+            "SELECT source, lrc_text, plain_text, fetched_at FROM lyrics WHERE track_id = ?",
+            (track_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    source, lrc_text, plain_text, fetched_at = row
+    # 실패 캐시가 만료됐으면 None 반환해 재시도 허용
+    if source == "none" and time.time() - fetched_at > _FAIL_TTL:
+        return None
+    return {"source": source, "lrc_text": lrc_text, "plain_text": plain_text}
+
+
+def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str]) -> None:
+    """가사 데이터를 캐시에 저장/갱신 (실패 시 source="none"으로 저장)"""
+    with _lock:
+        con = _get_con()
+        con.execute(
+            """
+            INSERT INTO lyrics (track_id, source, lrc_text, plain_text, fetched_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(track_id) DO UPDATE SET
+                source=excluded.source,
+                lrc_text=excluded.lrc_text,
+                plain_text=excluded.plain_text,
+                fetched_at=excluded.fetched_at
+            """,
+            (track_id, source, lrc_text, plain_text, int(time.time())),
+        )
+        con.commit()
+
+
+def delete(track_id: str) -> None:
+    """특정 트랙 캐시 삭제 (가사 + 번역 모두)"""
+    with _lock:
+        con = _get_con()
+        con.execute("DELETE FROM lyrics WHERE track_id = ?", (track_id,))
+        con.execute("DELETE FROM translations WHERE track_id = ?", (track_id,))
+        con.commit()
+
+
+def clear_all() -> None:
+    """캐시 전체 초기화 (가사 + 번역 모두)"""
+    with _lock:
+        con = _get_con()
+        con.execute("DELETE FROM lyrics")
+        con.execute("DELETE FROM translations")
+        con.commit()
+
+
+def get_translation(track_id: str, ui_lang: str) -> Optional[list]:
+    """번역/발음 캐시 조회 → [[pron, trans], …] 또는 None"""
+    with _lock:
+        row = _get_con().execute(
+            "SELECT data FROM translations WHERE track_id = ? AND ui_lang = ?",
+            (track_id, ui_lang),
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        return json.loads(row[0])
+    except (ValueError, TypeError):
+        return None
+
+
+def put_translation(track_id: str, ui_lang: str, data: list) -> None:
+    """번역/발음 결과를 JSON으로 직렬화해 저장/갱신"""
+    payload = json.dumps(data, ensure_ascii=False)
+    with _lock:
+        con = _get_con()
+        con.execute(
+            """
+            INSERT INTO translations (track_id, ui_lang, data, fetched_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(track_id, ui_lang) DO UPDATE SET
+                data=excluded.data,
+                fetched_at=excluded.fetched_at
+            """,
+            (track_id, ui_lang, payload, int(time.time())),
+        )
+        con.commit()
+
+
+def list_all(query: str = "") -> list[dict]:
+    """모든 캐시 항목 반환. query로 track_id(artist::title) 필터링."""
+    pattern = f"%{query}%" if query else "%"
+    sql = """
+        SELECT track_id, source,
+               lrc_text IS NOT NULL  AS has_lrc,
+               plain_text IS NOT NULL AS has_plain,
+               fetched_at
+        FROM lyrics
+        WHERE track_id LIKE ?
+        ORDER BY fetched_at DESC
+    """
+    with _lock:
+        rows = _get_con().execute(sql, (pattern,)).fetchall()
+    return [
+        {
+            "track_id": r[0],
+            "source": r[1],
+            "has_lrc": bool(r[2]),
+            "has_plain": bool(r[3]),
+            "fetched_at": r[4],
+        }
+        for r in rows
+    ]
+
+
+def count() -> int:
+    """캐시에 저장된 전체 항목 수"""
+    with _lock:
+        row = _get_con().execute("SELECT COUNT(*) FROM lyrics").fetchone()
+    return row[0] if row else 0

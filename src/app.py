@@ -1,0 +1,255 @@
+"""앱 컨트롤러 — 모든 컴포넌트를 연결하는 중앙 조율자.
+
+신호 흐름:
+  GsmtcWorker → track_changed → _on_track_changed → LyricsFetcher.fetch_async
+  LyricsFetcher → lyrics_ready / plain_ready → SyncEngine.load_*
+  QTimer(100ms) → _tick → SyncEngine.get_state → Overlay.update_state
+"""
+from PySide6.QtCore import QObject, QThread, QTimer
+from PySide6.QtWidgets import QApplication
+
+from src.i18n import tr
+
+from src.config import AppConfig, save_config
+from src.media.base import TrackInfo
+from src.media.gsmtc import GsmtcWorker
+from src.lyrics.fetcher import LyricsFetcher
+from src.lyrics.lrc_parser import LrcLine
+from src.lyrics.translator import LyricsTranslator
+from src.sync.engine import SyncEngine
+from src.ui.overlay import LyricsOverlay
+from src.ui.main_window import MainWindow
+from src.ui.tray import SystemTray
+from src.ui.hotkeys import HotkeyManager
+
+
+class AppController(QObject):
+    def __init__(self, config: AppConfig):
+        super().__init__()
+        self._cfg = config
+        self._current_track_id: str | None = None
+        self._current_track = None  # 재검색용 TrackInfo 보관
+
+        # 코어 컴포넌트
+        self._sync = SyncEngine()
+        self._fetcher = LyricsFetcher(config.lyrics)
+        self._translator = LyricsTranslator()
+
+        # UI
+        self._overlay = LyricsOverlay(config.overlay)
+        self._main_window = MainWindow(config, controller=self)
+        self._tray = SystemTray(self)
+        self._hotkeys = HotkeyManager(config.hotkeys)
+
+        # GSMTC 워커 스레드
+        self._gsmtc_thread = QThread()
+        self._gsmtc = GsmtcWorker()
+        self._gsmtc.moveToThread(self._gsmtc_thread)
+        self._gsmtc_thread.started.connect(self._gsmtc.run)
+
+        # 100ms 틱 타이머 (위치 → 가사 동기화)
+        self._tick_timer = QTimer()
+        self._tick_timer.setInterval(100)
+        self._tick_timer.timeout.connect(self._tick)
+
+        self._wire_signals()
+
+    def _wire_signals(self):
+        self._gsmtc.track_changed.connect(self._on_track_changed)
+        self._gsmtc.playback_changed.connect(self._on_playback_changed)
+        self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
+        self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
+        self._fetcher.plain_ready.connect(self._on_plain_ready)
+        self._fetcher.fetch_failed.connect(self._on_fetch_failed)
+        # 오버레이 드래그 이동/리사이즈 완료 → 설정 창 스핀박스 동기화
+        self._overlay.geometry_changed.connect(self._main_window.sync_state)
+        # 번역 완료 → 오버레이 발음/번역 라벨 반영
+        self._translator.translation_ready.connect(self._on_translation_ready)
+
+    # ------------------------------------------------------------------
+    # 생명주기
+    # ------------------------------------------------------------------
+
+    def start(self):
+        self._gsmtc_thread.start()
+        self._tick_timer.start()
+        self._overlay.show()
+        self._tray.show()
+        self._hotkeys.register_all(self)
+
+    def quit(self):
+        self._tick_timer.stop()
+        self._hotkeys.unregister_all()
+        self._fetcher.shutdown()
+        self._translator.shutdown()
+        self._gsmtc.stop()
+        self._gsmtc_thread.quit()
+        self._gsmtc_thread.wait(3000)
+        save_config(self._cfg)
+        # 트레이 아이콘을 명시적으로 숨겨야 프로세스 종료 후 고스트 아이콘이 남지 않음
+        self._tray.hide()
+        QApplication.quit()
+
+    # ------------------------------------------------------------------
+    # 신호 핸들러
+    # ------------------------------------------------------------------
+
+    def _on_track_changed(self, track: TrackInfo):
+        track_id = track.track_id()
+        if not track.is_valid():
+            return
+
+        # 같은 트랙이면 재검색 생략 (위치만 변경된 경우)
+        if track_id == self._current_track_id:
+            return
+
+        self._current_track_id = track_id
+        self._current_track = track
+        self._sync.clear()
+
+        self._overlay.set_track(track.title, track.artist)
+        self._main_window.update_now_playing(track)
+
+        # 오버레이가 숨겨져 있으면 검색하지 않음 (불필요한 네트워크 요청 방지).
+        # 트랙 정보는 위에서 갱신했으므로, 나중에 오버레이를 켜면 그때 검색한다.
+        if not self._overlay.isVisible():
+            self._main_window.set_status(tr("status_overlay_off"))
+            return
+
+        self._start_fetch(track)
+
+    def _start_fetch(self, track: TrackInfo):
+        """가사 검색 시작 — 오버레이 표시 상태에서만 호출"""
+        self._overlay.set_searching()
+        self._fetcher.fetch_async(track)
+        self._main_window.set_status(tr("status_fetching"))
+
+    def _on_playback_changed(self, is_playing: bool):
+        if not is_playing:
+            self._overlay.set_paused()
+
+    def _on_thumbnail(self, data: bytes):
+        self._main_window.set_thumbnail(data)
+
+    def _on_lyrics_ready(self, track_id: str, lines: list, source: str):
+        if track_id != self._current_track_id:
+            return
+        offset = self._cfg.track_offsets.get(track_id, self._cfg.lyrics.default_offset_ms)
+        self._sync.load_lrc(lines, offset)
+        self._overlay.load_lyrics(lines)
+        # UI 언어와 다른 언어의 가사면 발음+번역 비동기 요청
+        texts = [getattr(l, "text", str(l)) for l in lines]
+        self._translator.translate_async(track_id, texts, self._cfg.language)
+        self._main_window.set_status(tr("status_synced", source=source))
+
+    def _on_plain_ready(self, track_id: str, text: str, source: str):
+        if track_id != self._current_track_id:
+            return
+        self._sync.load_plain(text)
+        plain_lines = [l.strip() for l in text.splitlines() if l.strip()]
+        self._overlay.load_plain_lyrics(plain_lines)
+        self._translator.translate_async(track_id, plain_lines, self._cfg.language)
+        self._main_window.set_status(tr("status_plain", source=source))
+
+    def _on_translation_ready(self, track_id: str, translations: list):
+        """번역 완료 — 현재 트랙이 아니면 무시"""
+        if track_id != self._current_track_id:
+            return
+        self._overlay.set_translations(translations)
+
+    def _on_fetch_failed(self, track_id: str):
+        if track_id != self._current_track_id:
+            return
+        self._main_window.set_status(tr("status_not_found"))
+        self._overlay.set_no_lyrics()
+
+    def _tick(self):
+        """100ms마다 위치를 읽어 가사 상태를 갱신"""
+        if not self._sync.has_lyrics():
+            return
+        pos = self._gsmtc.get_position()
+        state = self._sync.get_state(pos)
+        self._overlay.update_state(state)
+        self._main_window.update_lyrics_view(state.current)
+
+    # ------------------------------------------------------------------
+    # 컨트롤 API (단축키/트레이에서 호출)
+    # ------------------------------------------------------------------
+
+    def toggle_overlay(self):
+        if self._overlay.isVisible():
+            self._overlay.hide()
+        else:
+            self._overlay.show()
+            # 숨김 중 트랙이 바뀌어 검색을 건너뛴 경우 지금 검색 시작
+            if self._current_track and not self._sync.has_lyrics():
+                self._start_fetch(self._current_track)
+
+    def set_click_through(self, enabled: bool):
+        """설정 UI / 단축키 공용 — 명시적 활성화/비활성화"""
+        self._overlay.set_click_through(enabled)
+        self._main_window.sync_state()
+
+    def toggle_click_through(self):
+        """단축키에서 호출 — 현재 상태 반전"""
+        self.set_click_through(not self._cfg.overlay.click_through)
+
+    def set_show_prev_next(self, enabled: bool):
+        """설정 UI 공용 — 이전/다음 가사 줄 표시 설정"""
+        self._overlay.set_show_prev_next(enabled)
+
+    def increase_font_size(self):
+        size = min(48, self._cfg.overlay.font_size + 2)
+        self._cfg.overlay.font_size = size
+        self._overlay.set_font_size(size)
+        self._main_window.sync_state()
+
+    def decrease_font_size(self):
+        size = max(10, self._cfg.overlay.font_size - 2)
+        self._cfg.overlay.font_size = size
+        self._overlay.set_font_size(size)
+        self._main_window.sync_state()
+
+    def adjust_offset(self, delta_ms: int):
+        """현재 트랙의 오프셋을 delta_ms만큼 조정하고 즉시 적용"""
+        if not self._current_track_id:
+            return
+        current = self._cfg.track_offsets.get(self._current_track_id, 0)
+        new_offset = current + delta_ms
+        self._cfg.track_offsets[self._current_track_id] = new_offset
+        self._sync.set_offset(new_offset)
+
+    def set_overlay_size(self, width: int, height: int):
+        """설정 스핀박스에서 호출 — 오버레이 크기 직접 지정"""
+        self._overlay.set_size(width, height)
+
+    def set_font_size(self, size: int):
+        """설정 스핀박스 / 단축키 공용 — 폰트 크기 지정"""
+        size = max(10, min(48, size))
+        self._cfg.overlay.font_size = size
+        self._overlay.set_font_size(size)
+        self._main_window.sync_state()
+
+    def set_overlay_opacity(self, opacity: float):
+        """설정 스핀박스에서 호출 — 투명도 직접 지정"""
+        self._overlay.set_opacity(opacity)
+
+    def delete_cache_entry(self, track_id: str):
+        """특정 트랙 캐시 항목 삭제"""
+        from src.lyrics import cache as lyric_cache
+        lyric_cache.delete(track_id)
+
+    def force_refetch_track(self, track_id: str):
+        """캐시 삭제 후 현재 트랙이면 즉시 재검색"""
+        from src.lyrics import cache as lyric_cache
+        lyric_cache.delete(track_id)
+        if track_id == self._current_track_id and self._current_track:
+            self._sync.clear()
+            self._overlay.set_searching()
+            self._fetcher.fetch_async(self._current_track)
+            self._main_window.set_status(tr("status_fetching"))
+
+    def show_main_window(self):
+        self._main_window.show()
+        self._main_window.raise_()
+        self._main_window.activateWindow()

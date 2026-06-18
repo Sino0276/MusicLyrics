@@ -1,0 +1,93 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 프로젝트
+
+현재 PC에서 재생 중인 음악을 감지해, 화면 위에 **클릭 투과(click-through)·항상 위(always-on-top)** 오버레이로 가사를 음악 흐름에 맞춰 실시간 트래킹하며 표시하는 Windows 전용 데스크톱 앱.
+
+**기술 스택**: Python 3.14 · PySide6 6.11 · winsdk 1.0.0b10 · keyboard · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
+
+## 개발 명령
+
+```bash
+# 앱 실행
+python main.py
+
+# 의존성 설치 (syncedlyrics 미설치 시 musixmatch/netease 소스는 자동 비활성)
+pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics
+
+# 코어 모듈 빠른 검증 (UI 없이)
+python -c "from src.config import AppConfig; from src.sync.engine import SyncEngine; print('OK')"
+
+# 전체 임포트 체인 확인
+python -c "from src.config import load_config; from src.app import AppController; print('OK')"
+```
+
+## 아키텍처
+
+```
+main.py                      # 진입점 — QApplication + AppController.start()
+src/
+├── app.py                   # AppController: 모든 컴포넌트를 연결하는 중앙 조율자
+├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
+├── media/
+│   ├── base.py              # TrackInfo dataclass
+│   └── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
+├── lyrics/
+│   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
+│   ├── normalizer.py        # 제목/아티스트 정규화, URL slug 생성
+│   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
+│   ├── fetcher.py           # LyricsFetcher: ThreadPoolExecutor로 비동기 패치
+│   └── sources/
+│       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, timeout 래핑)
+│       ├── lrclib.py        # LRCLIB API (무료, LRC 제공, 1차 소스)
+│       ├── musixmatch.py    # Musixmatch (syncedlyrics 경유, LRC, 간헐적)
+│       ├── netease.py       # NetEase (syncedlyrics 경유, LRC, 일본/중화권 강점)
+│       ├── genius.py        # Genius API (API 키 필요, plain 가사)
+│       └── azlyrics.py      # AZLyrics 스크래퍼 (최후 수단, 1.5s 딜레이)
+├── sync/
+│   └── engine.py            # SyncEngine: bisect로 position → LyricState 매핑
+└── ui/
+    ├── theme.py             # 다크 테마 스타일시트 + 색상 상수
+    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel
+    ├── overlay.py           # LyricsOverlay: 클릭 투과 + 항상 위 반투명 창
+    ├── main_window.py       # MainWindow: 사이드바 네비 + 설정 2단 카드 레이아웃
+    ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
+    └── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키
+```
+
+### 신호 흐름
+
+```
+GsmtcWorker(QThread)
+  track_changed  →  AppController._on_track_changed  →  LyricsFetcher.fetch_async
+  thumbnail_ready →  MainWindow.set_thumbnail
+
+LyricsFetcher(ThreadPool)
+  lyrics_ready   →  SyncEngine.load_lrc   (싱크 가사)
+  plain_ready    →  SyncEngine.load_plain  (plain 가사)
+  fetch_failed   →  Overlay.set_no_lyrics
+
+QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Overlay.update_state
+```
+
+### 핵심 설계 결정
+
+- **GSMTC 외삽**: `timeline.position + (monotonic() - update_ts)` 로 100ms마다 부드럽게 위치 추정 (GSMTC는 이벤트 기반으로 드물게 push)
+- **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
+- **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
+- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 그래도 없으면 azlyrics(최후 수단) → lrclib 폴백(원곡추출/embedded/title-only). 캐시 히트 시 즉시 반환
+- **소스 추가 확장점**: `fetcher._fetch_parallel`의 `_fetchers` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용
+
+### 설정 파일 위치
+
+- `~/.lyrics_overlay/config.json` — 앱 설정
+- `~/.lyrics_overlay/cache.db` — 가사 SQLite 캐시
+
+## 코딩 스타일
+
+- 함수에는 동작 설명용 간략한 주석 추가
+- K&R 스타일 중괄호 (Python에는 해당 없으나 다른 언어 작성 시 적용)
+- 유지보수성 우선 — 기능 추가 시 기존 모듈 경계(media/lyrics/sync/ui) 준수
+- `ui → sync → {media, lyrics}` 단방향 의존 유지

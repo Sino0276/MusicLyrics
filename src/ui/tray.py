@@ -1,0 +1,56 @@
+"""시스템 트레이 — 언어 변경 시 메뉴 텍스트 재빌드"""
+from PySide6.QtWidgets import QSystemTrayIcon, QMenu
+from PySide6.QtGui import QIcon, QPixmap, QColor, QPainter
+
+from src.i18n import tr, I18n
+
+
+def _make_icon(color: str = "#00e676") -> QIcon:
+    """단색 원형 트레이 아이콘 생성"""
+    px = QPixmap(32, 32)
+    px.fill(QColor(0, 0, 0, 0))
+    p = QPainter(px)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(color))
+    p.setPen(QColor(0, 0, 0, 0))
+    p.drawEllipse(4, 4, 24, 24)
+    p.end()
+    return QIcon(px)
+
+
+class SystemTray(QSystemTrayIcon):
+    def __init__(self, controller, parent=None):
+        super().__init__(_make_icon(), parent)
+        self._ctrl = controller
+        self.setToolTip(tr("app_name"))
+        self._build_menu()
+        self.activated.connect(self._on_activated)
+
+        # 언어 변경 시 메뉴 재빌드
+        I18n.instance().language_changed.connect(self._build_menu)
+
+    def _build_menu(self):
+        """트레이 컨텍스트 메뉴 생성 (언어 변경 시 재호출)"""
+        menu = QMenu()
+
+        act_show = menu.addAction(tr("tray_toggle_overlay"))
+        act_show.triggered.connect(self._ctrl.toggle_overlay)
+
+        act_ct = menu.addAction(tr("tray_click_through"))
+        act_ct.triggered.connect(self._ctrl.toggle_click_through)
+
+        menu.addSeparator()
+
+        act_settings = menu.addAction(tr("tray_open_settings"))
+        act_settings.triggered.connect(self._ctrl.show_main_window)
+
+        menu.addSeparator()
+
+        act_quit = menu.addAction(tr("tray_quit"))
+        act_quit.triggered.connect(self._ctrl.quit)
+
+        self.setContextMenu(menu)
+
+    def _on_activated(self, reason):
+        if reason == QSystemTrayIcon.DoubleClick:
+            self._ctrl.show_main_window()

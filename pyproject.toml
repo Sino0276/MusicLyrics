@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "music-lyrics-overlay"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7",
+    "winsdk>=1.0.0b10",
+    "requests>=2.31",
+    "beautifulsoup4>=4.12",
+    "keyboard>=0.13.5",
+]
+
+[project.optional-dependencies]
+translate = [
+    "deep-translator>=1.11.4",  # 번역 (Google Translate 무료)
+    "pykakasi>=2.2.1",          # 일본어 → 히라가나 발음
+    "pypinyin>=0.50.0",         # 중국어 → 병음 발음
+]
+
+[project.scripts]
+lyrics-overlay = "main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
