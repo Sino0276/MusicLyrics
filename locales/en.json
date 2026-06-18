@@ -25,7 +25,7 @@
   "genius_api_key_placeholder": "Enter API key (optional)",
   "section_overlay": "▣  Advanced Overlay Options",
   "click_through_mode": "Enable Click-Through Mode (Passthrough)",
-  "show_prev_next": "Show Prev / Next Lines",
+  "show_overlay": "Show Overlay",
   "target_monitor": "Target Monitor",
   "monitor_primary": "Monitor 1 (Primary)",
   "section_lyrics": "☰  Lyrics & Directory",

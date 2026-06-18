@@ -25,7 +25,7 @@
   "genius_api_key_placeholder": "APIキーを入力 (任意)",
   "section_overlay": "▣  オーバーレイ設定",
   "click_through_mode": "クリックスルーモード",
-  "show_prev_next": "前後の歌詞を表示",
+  "show_overlay": "オーバーレイを表示",
   "target_monitor": "ターゲットモニター",
   "monitor_primary": "モニター1 (プライマリ)",
   "section_lyrics": "☰  歌詞設定",

@@ -28,6 +28,7 @@ class OverlayConfig:
     click_through: bool = True
     locked: bool = False
     monitor: int = 0
+    # (레거시) 더 이상 사용하지 않음 — 기존 config.json 호환을 위해 필드만 유지
     show_prev_next: bool = True
 
 

@@ -177,13 +177,23 @@ class AppController(QObject):
     # ------------------------------------------------------------------
 
     def toggle_overlay(self):
-        if self._overlay.isVisible():
-            self._overlay.hide()
-        else:
+        """단축키/트레이 — 현재 표시 상태 반전"""
+        self.set_overlay_visible(not self._overlay.isVisible())
+
+    def set_overlay_visible(self, visible: bool):
+        """설정 토글/단축키 공용 — 오버레이 표시를 명시적으로 on/off"""
+        if visible:
             self._overlay.show()
             # 숨김 중 트랙이 바뀌어 검색을 건너뛴 경우 지금 검색 시작
             if self._current_track and not self._sync.has_lyrics():
                 self._start_fetch(self._current_track)
+        else:
+            self._overlay.hide()
+        self._main_window.sync_state()
+
+    def is_overlay_visible(self) -> bool:
+        """설정 UI 토글 초기 상태용"""
+        return self._overlay.isVisible()
 
     def set_click_through(self, enabled: bool):
         """설정 UI / 단축키 공용 — 명시적 활성화/비활성화"""
@@ -193,10 +203,6 @@ class AppController(QObject):
     def toggle_click_through(self):
         """단축키에서 호출 — 현재 상태 반전"""
         self.set_click_through(not self._cfg.overlay.click_through)
-
-    def set_show_prev_next(self, enabled: bool):
-        """설정 UI 공용 — 이전/다음 가사 줄 표시 설정"""
-        self._overlay.set_show_prev_next(enabled)
 
     def increase_font_size(self):
         size = min(48, self._cfg.overlay.font_size + 2)

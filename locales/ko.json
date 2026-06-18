@@ -25,7 +25,7 @@
   "genius_api_key_placeholder": "API 키 입력 (선택)",
   "section_overlay": "▣  오버레이 설정",
   "click_through_mode": "클릭 투과 모드 (Passthrough)",
-  "show_prev_next": "이전/다음 가사 줄 표시",
+  "show_overlay": "오버레이 표시",
   "target_monitor": "표시 모니터",
   "monitor_primary": "모니터 1 (기본)",
   "section_lyrics": "☰  가사 & 폴더",
