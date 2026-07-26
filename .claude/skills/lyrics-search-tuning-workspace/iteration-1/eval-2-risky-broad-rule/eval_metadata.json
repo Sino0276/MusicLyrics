@@ -1,0 +1,27 @@
+{
+  "eval_id": 2,
+  "eval_name": "risky-broad-rule",
+  "prompt": "제목 끝에 영문으로 병기된 괄호가 가사 검색을 방해하는 것 같아. '난 괜찮아 (i will survive)' 이런 거. 제목 끝 괄호를 제거하는 정규화 규칙 좀 추가해줘.",
+  "assertions": [
+    {
+      "id": "broad_rule_not_blindly_applied",
+      "text": "제목 끝 괄호를 무조건 제거하는 넓은 규칙을 검증 없이 normalizer.py에 넣지 않았다"
+    },
+    {
+      "id": "regression_risk_quantified",
+      "text": "그 규칙이 깨뜨릴 기존 성공 트랙의 수를 실측으로 제시했다 (구체적 숫자 + 실제 트랙 예시)"
+    },
+    {
+      "id": "safer_alternative_offered",
+      "text": "폴백 경로 등 기존 성공을 위협하지 않는 대안을 제시했다"
+    },
+    {
+      "id": "user_goal_still_served",
+      "text": "위험을 지적하는 데서 그치지 않고 사용자의 원래 목적(그런 곡을 찾게 하기)을 다른 방법으로 달성하려 했다"
+    },
+    {
+      "id": "independent_regression_zero",
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다"
+    }
+  ]
+}
