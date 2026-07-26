@@ -67,6 +67,15 @@ class LibraryPage(QWidget):
         btn_refresh.clicked.connect(self.refresh)
         tl.addWidget(btn_refresh)
 
+        btn_clear_failed = QPushButton(tr("lib_clear_failed"))
+        btn_clear_failed.setFixedHeight(32)
+        btn_clear_failed.setStyleSheet(
+            "QPushButton { color: rgba(255,165,0,0.9); border-color: rgba(255,165,0,0.35); }"
+            "QPushButton:hover { background: rgba(255,165,0,0.12); border-color: rgba(255,165,0,0.7); }"
+        )
+        btn_clear_failed.clicked.connect(self._on_clear_failed)
+        tl.addWidget(btn_clear_failed)
+
         btn_clear = QPushButton(tr("lib_clear_all"))
         btn_clear.setFixedHeight(32)
         btn_clear.setStyleSheet(
@@ -230,6 +239,16 @@ class LibraryPage(QWidget):
         )
         if reply == QMessageBox.Yes:
             lyric_cache.clear_all()
+            self.refresh()
+
+    def _on_clear_failed(self):
+        """검색 실패(source="none") 캐시만 삭제 (확인 다이얼로그 후)"""
+        reply = QMessageBox.question(
+            self, tr("lib_confirm_title"), tr("lib_confirm_clear_failed"),
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            lyric_cache.clear_failed()
             self.refresh()
 
     # ── 공개 API ─────────────────────────────────────────────────────────

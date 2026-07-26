@@ -63,6 +63,7 @@
   "lib_search_placeholder": "Search by title or artist…",
   "lib_refresh": "Refresh",
   "lib_clear_all": "Clear All",
+  "lib_clear_failed": "Clear Failed",
   "lib_delete": "Delete",
   "lib_refetch": "Re-fetch",
   "lib_type_synced": "Sync",
@@ -70,5 +71,6 @@
   "lib_type_none": "None",
   "lib_count": "{n} entries",
   "lib_confirm_title": "Confirm",
-  "lib_confirm_clear": "Clear all cached lyrics?"
+  "lib_confirm_clear": "Clear all cached lyrics?",
+  "lib_confirm_clear_failed": "Clear all cache entries where lyrics lookup failed?"
 }

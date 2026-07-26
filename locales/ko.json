@@ -63,6 +63,7 @@
   "lib_search_placeholder": "제목 또는 아티스트 검색…",
   "lib_refresh": "새로고침",
   "lib_clear_all": "전체 삭제",
+  "lib_clear_failed": "실패 삭제",
   "lib_delete": "삭제",
   "lib_refetch": "재검색",
   "lib_type_synced": "싱크",
@@ -70,5 +71,6 @@
   "lib_type_none": "없음",
   "lib_count": "총 {n}개",
   "lib_confirm_title": "확인",
-  "lib_confirm_clear": "모든 가사 캐시를 삭제하시겠습니까?"
+  "lib_confirm_clear": "모든 가사 캐시를 삭제하시겠습니까?",
+  "lib_confirm_clear_failed": "가사 검색에 실패한 캐시를 모두 삭제하시겠습니까?"
 }

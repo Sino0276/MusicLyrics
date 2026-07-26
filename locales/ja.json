@@ -63,6 +63,7 @@
   "lib_search_placeholder": "タイトルまたはアーティストで検索…",
   "lib_refresh": "更新",
   "lib_clear_all": "全削除",
+  "lib_clear_failed": "失敗を削除",
   "lib_delete": "削除",
   "lib_refetch": "再取得",
   "lib_type_synced": "同期",
@@ -70,5 +71,6 @@
   "lib_type_none": "なし",
   "lib_count": "計 {n}件",
   "lib_confirm_title": "確認",
-  "lib_confirm_clear": "すべての歌詞キャッシュを削除しますか？"
+  "lib_confirm_clear": "すべての歌詞キャッシュを削除しますか？",
+  "lib_confirm_clear_failed": "歌詞検索に失敗したキャッシュをすべて削除しますか？"
 }

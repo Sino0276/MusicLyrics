@@ -43,6 +43,8 @@ class GsmtcWorker(QObject):
         self._position: float = 0.0
         self._position_ts: float = 0.0   # time.monotonic() 기준
         self._is_playing: bool = False
+        # 마지막으로 반영한 타임라인의 last_updated_time (stale 통지 판별용)
+        self._timeline_updated = None
 
         # 현재 연결된 세션 토큰 (정리용)
         self._session = None
@@ -194,18 +196,46 @@ class GsmtcWorker(QObject):
             pos = tl.position.total_seconds()
         except Exception:
             return
+        # 위치가 실제로 갱신된 시각 — 갱신 없이 위치만 뒤로 점프하면 stale 통지로 판단
+        try:
+            updated = tl.last_updated_time
+        except Exception:
+            updated = None
+
         with self._lock:
-            if not live and self._position_ts > 0:
-                # 세션 재연결 시 초기 읽기 — GSMTC가 stale(0 또는 시작 시점) 위치를
-                # 반환할 수 있으므로, 현재 외삽 위치보다 3초 이상 뒤로 가면 무시
-                extrapolated = (
-                    self._position + (time.monotonic() - self._position_ts)
-                    if self._is_playing else self._position
-                )
-                if pos < extrapolated - 3.0:
-                    return
+            extrapolated = (
+                self._position + (time.monotonic() - self._position_ts)
+                if self._is_playing else self._position
+            )
+            # last_updated_time이 직전보다 새로우면 실제 갱신(재생 진행/사용자 seek)
+            updated_advanced = (
+                updated is not None and self._timeline_updated is not None
+                and updated > self._timeline_updated
+            )
+
+            if not live and self._position_ts > 0 and pos < extrapolated - 3.0:
+                # 세션 재연결 시 초기 읽기 — GSMTC가 stale(0/시작 시점) 위치를
+                # 반환할 수 있으므로, 외삽 위치보다 3초 이상 뒤면 무시
+                self._advance_timeline_ts(updated)
+                return
+
+            if live and not updated_advanced and pos < extrapolated - 1.0:
+                # 라이브 이벤트라도 last_updated_time 갱신 없이(=중복/stale 통지)
+                # 위치만 뒤로 점프하면 무시 → 가사가 처음으로 튀는 현상 방지.
+                # 실제 seek은 last_updated_time이 갱신되므로 아래에서 정상 반영된다.
+                self._advance_timeline_ts(updated)
+                return
+
             self._position = pos
             self._position_ts = time.monotonic()
+            self._advance_timeline_ts(updated)
+
+    def _advance_timeline_ts(self, updated):
+        """last_updated_time을 앞으로만 갱신 (lock 보유 상태에서 호출)"""
+        if updated is None:
+            return
+        if self._timeline_updated is None or updated > self._timeline_updated:
+            self._timeline_updated = updated
 
     def _fetch_playback(self, session):
         try:

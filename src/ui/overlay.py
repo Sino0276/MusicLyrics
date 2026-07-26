@@ -6,8 +6,8 @@
 - 마우스 휠 → 스크롤 모드, "◎ 현재로" 버튼 → 트래킹 복귀
 - 언어 다를 때: 원본 아래에 발음(히라가나/병음) + 번역 표시
 """
-from PySide6.QtCore import Qt, QPoint, QSize, Signal, QEvent
-from PySide6.QtGui import QPainter, QColor, QPainterPath, QPen
+from PySide6.QtCore import Qt, QPoint, QSize, QRect, Signal, QEvent
+from PySide6.QtGui import QPainter, QColor, QPainterPath, QPen, QGuiApplication
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QScrollArea, QPushButton, QSizePolicy,
 )
@@ -485,4 +485,27 @@ class LyricsOverlay(QWidget):
             self._reposition_btn()
 
     def _apply_position(self):
-        self.move(self._cfg.x, self._cfg.y)
+        # 저장된 좌표가 현재 화면 밖이면(모니터 분리/해상도 변경 등) 보이는 위치로 보정
+        x, y = self._clamp_to_screen(self._cfg.x, self._cfg.y)
+        if (x, y) != (self._cfg.x, self._cfg.y):
+            self._cfg.x, self._cfg.y = x, y
+        self.move(x, y)
+
+    def _clamp_to_screen(self, x: int, y: int) -> tuple[int, int]:
+        """창이 충분히 보이도록 좌표를 가용 화면 영역 안으로 보정"""
+        w, h = self._cfg.width, self._cfg.height
+        rect = QRect(x, y, w, h)
+
+        # 창이 어떤 화면과도 충분히(가로/세로 각 40px 이상) 겹치면 그대로 둔다
+        for screen in QGuiApplication.screens():
+            inter = screen.availableGeometry().intersected(rect)
+            if inter.width() >= 40 and inter.height() >= 40:
+                return x, y
+
+        # 겹치지 않으면 기본(주) 화면 안쪽으로 끌어온다
+        avail = QGuiApplication.primaryScreen().availableGeometry()
+        nx = min(max(x, avail.left()), avail.right() - w + 1)
+        ny = min(max(y, avail.top()), avail.bottom() - h + 1)
+        nx = max(nx, avail.left())
+        ny = max(ny, avail.top())
+        return nx, ny

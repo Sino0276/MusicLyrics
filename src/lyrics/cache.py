@@ -104,6 +104,20 @@ def clear_all() -> None:
         con.commit()
 
 
+def clear_failed() -> int:
+    """가사 검색 실패(source="none") 캐시만 삭제하고 삭제된 개수 반환"""
+    with _lock:
+        con = _get_con()
+        # 실패 항목의 번역 캐시도 함께 제거
+        con.execute(
+            "DELETE FROM translations WHERE track_id IN "
+            "(SELECT track_id FROM lyrics WHERE source = 'none')"
+        )
+        cur = con.execute("DELETE FROM lyrics WHERE source = 'none'")
+        con.commit()
+        return cur.rowcount
+
+
 def get_translation(track_id: str, ui_lang: str) -> Optional[list]:
     """번역/발음 캐시 조회 → [[pron, trans], …] 또는 None"""
     with _lock:
