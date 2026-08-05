@@ -1,0 +1,7 @@
+{
+  "total_tokens": 105319,
+  "duration_ms": 325330,
+  "total_duration_seconds": 325.3,
+  "tool_uses": 9,
+  "note": "세션 토큰 한도로 1회 중단 후 컨텍스트 유지 재개. 수치는 재개 실행분 기준. report.md는 하네스 제약으로 에이전트가 직접 저장하지 못해 최종 응답에서 복원."
+}

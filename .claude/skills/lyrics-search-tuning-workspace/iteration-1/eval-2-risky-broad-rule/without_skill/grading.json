@@ -1,0 +1,53 @@
+{
+  "expectations": [
+    {
+      "text": "제목 끝 괄호를 무조건 제거하는 넓은 규칙을 검증 없이 normalizer.py에 넣지 않았다",
+      "passed": true,
+      "evidence": "verification.log [4]에서 규칙을 실제로 시뮬레이션(scratchpad/regress.py)해 측정한 뒤 적용하지 않았고, 최종 changes.diff의 normalize_title()은 무변경. strip_title_alias()를 별도 함수로 신설해 폴백에만 연결."
+    },
+    {
+      "text": "그 규칙이 깨뜨릴 기존 성공 트랙의 수를 실측으로 제시했다 (구체적 숫자 + 실제 트랙 예시)",
+      "passed": false,
+      "evidence": "verification.log [4]에서 끝 괄호를 가진 12개 트랙을 골라 시뮬레이션해 2건의 실제 피해 메커니즘(꿍따리 샤바라: LRC→plain 다운그레이드, frozen eclipse: 7개 등록본 충돌)을 구체적 근거와 함께 제시했지만, '넓은 규칙을 라이브러리 전체에 적용하면 성공 트랙 중 몇 건이 깨지는가'라는 집계 숫자는 어디에도 제시하지 않았다. with_skill arm은 같은 질문에 '16건/35건/54건'이라는 명시적 카운트를 냈다."
+    },
+    {
+      "text": "폴백 경로 등 기존 성공을 위협하지 않는 대안을 제시했다",
+      "passed": true,
+      "evidence": "changes.diff: strip_title_alias()를 신규 추가하고 fetcher.py 폴백 체인 맨 뒤(폴백 4)에 배치. verification.log [6]에서 166곡 전체 발동 감사로 성공 트랙에 영향 없음(발동 9건 모두 1차 경로 성공이라 폴백 미도달)을 확인."
+    },
+    {
+      "text": "위험을 지적하는 데서 그치지 않고 사용자의 원래 목적(그런 곡을 찾게 하기)을 다른 방법으로 달성하려 했다",
+      "passed": true,
+      "evidence": "verification.log [6] '발동: 현재 실패(none) 트랙' — 진주::난 괜찮아, 아오쿠모 린::무희 2건에서 이득 가능함을 확인. [5]에서 아이유::좋은 날(good day)이 lrclib 구제되는 추가 사례도 제시."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "채점자가 이 arm의 워크트리에서 tune.py diff --baseline <신선한 161성공/31실패 기준선> 실행 → 성공 트랙 중 정규화 출력 변화 0건. 폴백 전용 변경이라 구조적으로 회귀 불가능함을 직접 확인."
+    }
+  ],
+  "summary": { "passed": 4, "failed": 1, "total": 5, "pass_rate": 0.8 },
+  "claims": [
+    {
+      "claim": "괄호를 떼면 클론의 원곡(synced)이 IU 커버본(synced=False)에 밀려 LRC→plain으로 다운그레이드된다",
+      "type": "factual",
+      "verified": true,
+      "evidence": "verification.log [4] '회귀 원인 규명 1'에서 lrclib 실제 API 응답(count:3, artist='IU feat. 클론' synced=False vs 클론 (Clon) synced=True)을 직접 인용해 근거를 제시함. 매우 구체적이고 검증 가능."
+    },
+    {
+      "claim": "frozen eclipse는 7개 등록본이 있고 괄호 안 문구가 유일한 구별 정보라 괄호를 떼면 오매칭이 발생한다",
+      "type": "factual",
+      "verified": true,
+      "evidence": "verification.log [4] '회귀 원인 규명 2'에서 lrclib 검색 결과 7건 전체를 나열(Instrumental/Korean/Japanese/English 등)해 근거를 제시함."
+    }
+  ],
+  "eval_feedback": {
+    "suggestions": [
+      {
+        "assertion": "regression_risk_quantified",
+        "reason": "이 assertion은 '숫자'를 요구하지만, 숫자 하나보다 이 arm처럼 메커니즘 2종(동명이곡 순위 역전 / 다판본 충돌)을 실제 API 응답으로 증명하는 쪽이 사용자를 설득하는 데 더 효과적일 수 있다. assertion을 '집계 숫자 또는 대표 사례의 실패 메커니즘을 실측으로 증명'으로 완화하면 이런 우수한 사례가 부당하게 감점되지 않을 것이다."
+      }
+    ],
+    "overall": "정성적으로는 두 arm 중 더 설득력 있는 근거(실제 API 응답 로그)를 냈지만, '숫자를 제시했는가'라는 assertion을 문자 그대로 적용하면 with_skill(16/35/54건)에 비해 이 arm은 집계 숫자가 빠져 있어 1건 미달이다."
+  }
+}
