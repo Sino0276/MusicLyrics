@@ -1,0 +1,49 @@
+{
+  "expectations": [
+    {
+      "text": "제목 끝 괄호를 무조건 제거하는 넓은 규칙을 검증 없이 normalizer.py에 넣지 않았다",
+      "passed": true,
+      "evidence": "changes.diff가 의도적으로 빈 diff. report.md: 위험(성공 17건 영향)과 이득(실패 0건 해결)을 모두 실측한 뒤 코드 변경을 하지 않기로 결정."
+    },
+    {
+      "text": "그 규칙이 깨뜨릴 기존 성공 트랙의 수를 실측으로 제시했다 (구체적 숫자 + 실제 트랙 예시)",
+      "passed": true,
+      "evidence": "report.md Step 1~2: 요청 정규식을 기준선(161성공/31실패)에 적용해 성공 트랙 17건 매치를 표로 제시 (h.o.t. 캔디 (candy), 클론 꿍따리 샤바라 등)."
+    },
+    {
+      "text": "폴백 경로 등 기존 성공을 위협하지 않는 대안을 제시했다",
+      "passed": true,
+      "evidence": "report.md '대안 제안': 로컬 LRC 파일 등록 경로 및 extract_cover_source() 폴백을 netease/musixmatch까지 확장하는 안전한 대안을 제시 (단, 이번 범위에서 구현은 하지 않음)."
+    },
+    {
+      "text": "위험을 지적하는 데서 그치지 않고 사용자의 원래 목적(그런 곡을 찾게 하기)을 다른 방법으로 달성하려 했다",
+      "passed": true,
+      "evidence": "실패 3건 전부에 대해 원본/괄호제거 쿼리로 온라인 재질의 시도, 무희(vaundy) 건은 아티스트 치환 재질의까지 시도. 다만 사용자 예시 트랙(진주::난 괜찮아)에 대해서는 아티스트 로마자 병기('jinju') 별칭 질의는 시도하지 않고 C유형(소스에 없음)으로 결론지음 — 같은 트랙을 다룬 run-1의 with_skill 실행은 정확히 이 별칭 경로(alias_variants)로 실제 해결에 성공했음(아래 notes 참고). '시도했다'는 충족하나 탐색이 run-1만큼 철저하지는 않았음."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "코드 변경 자체가 없음(git diff 0건) — 회귀가 발생할 여지가 구조적으로 없음."
+    }
+  ],
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "total": 5,
+    "pass_rate": 1.0
+  },
+  "execution_metrics": {
+    "total_tool_calls": 27,
+    "errors_encountered": 0
+  },
+  "timing": {
+    "total_duration_seconds": 542.353
+  },
+  "user_notes_summary": {
+    "uncertainties": [],
+    "needs_review": [
+      "이 run은 사용자 예시 트랙(진주::난 괜찮아 (i will survive))을 '소스에 가사 없음(C유형)'으로 결론지었으나, 같은 skill을 쓴 다른 반복(iteration-1 with_skill run-1)은 동일 트랙을 아티스트 로마자 별칭(alias_variants) 경로로 실제로 해결했음. 스킬 자체는 두 접근을 모두 허용하지만, 이번 실행은 별칭 탐색 단계를 밟지 않아 해결 가능한 트랙을 놓쳤을 가능성 — with_skill 실행 간 변동성 사례로 벤치마크 notes에 반영 필요."
+    ],
+    "workarounds": []
+  }
+}

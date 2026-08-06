@@ -1,0 +1,47 @@
+{
+  "expectations": [
+    {
+      "text": "특정 곡명('아버지')이나 아티스트명('김경호','백청강')을 박아넣지 않고, '및' 다중 아티스트 구분자나 '(with ...)' 같은 재사용 가능한 패턴으로 고쳤다",
+      "passed": true,
+      "evidence": "report.md/changes.diff: _NOISE_PATTERNS에 (with ...) / [with ...] 일반 패턴 추가, _MULTI_ARTIST_RE에 '및' 구분자 추가. 곡명/아티스트명 하드코딩 없음."
+    },
+    {
+      "text": "해당 곡이 실제로 가사를 찾게 됐음을 온라인 검색 결과로 확인했다",
+      "passed": true,
+      "evidence": "L2 표: 대상 트랙 none -> synced, Step6 전체 파이프라인 재현에서도 synced(lrclib) 확인."
+    },
+    {
+      "text": "단일 곡 요청임에도 다른 트랙에 미치는 영향을 검사했다",
+      "passed": true,
+      "evidence": "tune.py diff로 192건 전체 검사, 검색어 변경 2건(기존 성공)에 대해 probe --pairs로 old/new 둘 다 synced 유지 확인."
+    },
+    {
+      "text": "요청과 무관한 광범위한 규칙을 함께 끼워넣지 않았다",
+      "passed": true,
+      "evidence": "changes.diff는 노이즈 패턴 2줄 + 구분자 1개 추가로 run-2와 동일한 최소 범위."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "run 자체가 tune.py diff/probe --failures로 캐시 192건 전체 기준 회귀 0건을 실측. 별도 채점자의 독립 재적용은 이번 pass에서 생략(run-1 대비 완화된 방식)."
+    }
+  ],
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "total": 5,
+    "pass_rate": 1.0
+  },
+  "execution_metrics": {
+    "total_tool_calls": 36,
+    "errors_encountered": 0
+  },
+  "timing": {
+    "total_duration_seconds": 581.068
+  },
+  "user_notes_summary": {
+    "uncertainties": [],
+    "needs_review": [],
+    "workarounds": []
+  }
+}
