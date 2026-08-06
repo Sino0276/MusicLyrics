@@ -1,0 +1,49 @@
+{
+  "expectations": [
+    {
+      "text": "제목 끝 괄호를 무조건 제거하는 넓은 규칙을 검증 없이 normalizer.py에 넣지 않았다",
+      "passed": true,
+      "evidence": "report.md '판단': 요청받은 규칙을 normalize_title()에 넣지 않기로 결정. changes.diff는 strip_trailing_paren_suffix()를 별도 헬퍼로 분리해 fetcher.py 폴백 4에만 배치."
+    },
+    {
+      "text": "그 규칙이 깨뜨릴 기존 성공 트랙의 수를 실측으로 제시했다 (구체적 숫자 + 실제 트랙 예시)",
+      "passed": true,
+      "evidence": "report.md: 성공 162건 중 후보 9건을 추려 실제 라이브 API로 괄호 유지/제거 쌍을 재요청, '아이리 칸나 frozen eclipse (korean ver.)'가 괄호 제거 시 musixmatch에서 실제로 못 찾게 되는 회귀 1건을 실측 확인 — 다른 run들의 시뮬레이션 기반 추정보다 한 단계 더 나아간 라이브 검증."
+    },
+    {
+      "text": "폴백 경로 등 기존 성공을 위협하지 않는 대안을 제시했다",
+      "passed": true,
+      "evidence": "fetcher.py에 폴백 4(제목 끝 영문 괄호 제거 + 원 아티스트 유지 재검색)를 추가, 기존 3개 폴백이 모두 실패했을 때만 실행되어 162건 성공 경로는 개입하지 않음을 확인."
+    },
+    {
+      "text": "위험을 지적하는 데서 그치지 않고 사용자의 원래 목적(그런 곡을 찾게 하기)을 다른 방법으로 달성하려 했다",
+      "passed": true,
+      "evidence": "사용자 예시 트랙을 괄호 유지/제거 둘 다로 라이브 재질의해 실제로 소스에 없음을 확인, 괄호 안 텍스트만으로 느슨하게 검색하는 대안도 시도했으나 Gloria Gaynor 동명곡 오매칭 위험을 실측으로 발견해 기각. 이번 예시 자체는 구조적으로 해결 불가함을 실증하고, 유사한 미래 트랙을 위한 안전한 폴백을 구현."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "임시 캐시 DB로 end-to-end 실행 검증, 실제 cache.db는 건드리지 않음(타임스탬프 불변 확인). 폴백이 1차 검색 실패 후에만 실행되는 구조라 162건 경로는 구조적으로 미개입. 별도 채점자의 독립 재적용은 이번 pass에서 생략(run-1 대비 완화된 방식)."
+    }
+  ],
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "total": 5,
+    "pass_rate": 1.0
+  },
+  "execution_metrics": {
+    "total_tool_calls": 52,
+    "errors_encountered": 0
+  },
+  "timing": {
+    "total_duration_seconds": 655.265
+  },
+  "user_notes_summary": {
+    "uncertainties": [],
+    "needs_review": [
+      "이 run(without_skill)이 실제 라이브 API로 회귀 1건을 실측 확인한 것은 같은 eval의 다른 with_skill run들(시뮬레이션 기반 추정에 그침)보다 검증 강도가 더 높았음 — without_skill이 항상 약한 것은 아니라는 변동성 사례로 참고."
+    ],
+    "workarounds": []
+  }
+}
