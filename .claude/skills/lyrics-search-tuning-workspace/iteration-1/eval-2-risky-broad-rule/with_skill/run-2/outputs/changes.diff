@@ -1,42 +1,46 @@
 diff --git a/src/lyrics/fetcher.py b/src/lyrics/fetcher.py
-index 05acba9..3f4d551 100644
+index 05acba9..3b5a599 100644
 --- a/src/lyrics/fetcher.py
 +++ b/src/lyrics/fetcher.py
 @@ -18,6 +18,7 @@ from src.lyrics import cache as lyric_cache
  from src.lyrics.lrc_parser import LrcLine, parse_lrc
  from src.lyrics.normalizer import (
      normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
-+    extract_trailing_paren_alt_title,
++    split_trailing_english_paren,
  )
  from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
  
-@@ -103,10 +104,15 @@ class LyricsFetcher(QObject):
+@@ -103,10 +104,16 @@ class LyricsFetcher(QObject):
          #         예: "무희 (vaundy) / 아오쿠모 린 cover" → 아티스트=vaundy, 곡명=무희
          # 폴백 2: 제목에 "아티스트 - 곡명" 형식 내장 → 실제 아티스트+곡명으로 재검색
          #         (YouTube 채널명이 GSMTC artist로 잡히는 경우)
 -        # 폴백 3: title-only 재검색 — 커버곡/채널명 artist 케이스 모두 동일 호출이므로 1회로 통합
-+        # 폴백 3: 제목 끝 영문 병기 괄호를 대체 제목으로 재검색 (아티스트는 그대로 유지)
-+        #         예: "난 괜찮아 (i will survive)" → 소스에 영문 원제로만 등록된 곡
-+        #         (정규화 단계에서 괄호를 지우면 '캔디 (candy)' 류 32%의 성공 트랙이
-+        #          깨지므로, 1차 검색이 모두 실패했을 때만 시도하는 폴백으로 둔다)
++        # 폴백 3: 제목 끝의 영문 전용 병기 괄호 변형 재검색 — 괄호 안이 실제 소스 등록
++        #         제목인 경우("난 괜찮아 (i will survive)" → 원곡 "i will survive")와
++        #         괄호가 부가 설명이라 제거해야 맞는 경우를 둘 다 시도. 1차 검색어
++        #         (normalize_title)는 그대로 두고 폴백에서만 시도해 "캔디 (candy)"처럼
++        #         괄호가 소스 등록명의 일부인 성공 트랙(실측 17건)에는 영향 없음
 +        # 폴백 4: title-only 재검색 — 커버곡/채널명 artist 케이스 모두 동일 호출이므로 1회로 통합
          cover_src = extract_cover_source(track.title)  # 원본 제목(노이즈 포함)에 적용
          embedded = extract_artist_from_title(title)
 -        fb_results = [None, None, None]  # [cover_src, embedded, title_only]
-+        paren_alt = extract_trailing_paren_alt_title(title)
-+        fb_results = [None, None, None, None]  # [cover_src, embedded, paren_alt, title_only]
++        paren_variant = split_trailing_english_paren(title)
++        fb_results = [None, None, None, None]  # [cover_src, embedded, paren_variant, title_only]
  
          def _run_cover_src():
              # 1차: 원곡 아티스트+곡명, 2차: 곡명만(아티스트가 한글 음차라 불일치할 때 대응)
-@@ -120,21 +126,30 @@ class LyricsFetcher(QObject):
+@@ -120,21 +127,33 @@ class LyricsFetcher(QObject):
              emb_artist = normalize_artist(embedded[0])
              fb_results[1] = lrclib.fetch(emb_artist, embedded[1], "", track.duration)
  
-+        def _run_paren_alt():
-+            # 1차: 원 아티스트 + 괄호 안 대체 제목, 2차: 대체 제목만(아티스트 표기 불일치 대응)
-+            r = lrclib.fetch(artist, paren_alt, "", track.duration)
++        def _run_paren_variant():
++            # without: 괄호를 뗀 제목, content: 괄호 안 내용 — 둘 다 아티스트+곡명으로 시도
++            without, content = paren_variant
++            r = lrclib.fetch(artist, content, "", track.duration)
 +            if not (r and (r.get("lrc_text") or r.get("plain_text"))):
-+                r = lrclib.search_by_title(paren_alt)
++                r = lrclib.search_by_title(content)
++            if not (r and (r.get("lrc_text") or r.get("plain_text"))):
++                r = lrclib.fetch(artist, without, "", track.duration)
 +            fb_results[2] = r
 +
          def _run_title_only():
@@ -48,8 +52,8 @@ index 05acba9..3f4d551 100644
              fb_threads.append(threading.Thread(target=_run_cover_src, daemon=True))
          if embedded:
              fb_threads.append(threading.Thread(target=_run_embedded, daemon=True))
-+        if paren_alt:
-+            fb_threads.append(threading.Thread(target=_run_paren_alt, daemon=True))
++        if paren_variant:
++            fb_threads.append(threading.Thread(target=_run_paren_variant, daemon=True))
          fb_threads.append(threading.Thread(target=_run_title_only, daemon=True))
          for t in fb_threads:
              t.start()
@@ -57,37 +61,41 @@ index 05acba9..3f4d551 100644
              t.join()
  
 -        # 우선순위: 원곡추출(가장 정확) → embedded → title-only
-+        # 우선순위: 원곡추출(가장 정확) → embedded → 괄호 대체 제목 → title-only
++        # 우선순위: 원곡추출(가장 정확) → embedded → 괄호변형 → title-only
          for fb in fb_results:
              if fb and (fb.get("lrc_text") or fb.get("plain_text")):
                  lrc_text = fb.get("lrc_text")
 diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
-index fd99baa..8f20d4c 100644
+index fd99baa..170b6b9 100644
 --- a/src/lyrics/normalizer.py
 +++ b/src/lyrics/normalizer.py
-@@ -192,6 +192,27 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
+@@ -192,6 +192,31 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
      return None
  
  
-+# 정규화된 제목 끝의 영문(등) 병기 괄호 — 원제/원곡 표기일 수 있어 폴백 후보 추출용
-+# 주의: normalize_title에서 지우면 안 된다. 성공 트랙의 32%가 이 형태를 그대로 써서
-+# 소스에 등록돼 있다 (예: '캔디 (candy)', '꿍따리 샤바라 (kung ddari sha bah rah)').
-+# 대신 1차 검색 실패 후에만 괄호 안 내용을 "대체 제목" 후보로 시도한다 (fetcher.py 폴백).
-+_TRAILING_PAREN_ALT_RE = re.compile(r"\(([A-Za-z][A-Za-z0-9 .,'!?_-]{2,})\)\s*$")
++# 제목 끝의 영문 전용 병기 괄호 — 1차 검색어(normalize_title)에는 적용하지 않고
++# fetcher의 폴백 후보 생성에만 쓴다. 예: "난 괜찮아 (i will survive)" -> ("난 괜찮아", "i will survive")
++# 주의: "캔디 (candy)", "꿍따리 샤바라 (kung ddari sha bah rah)"처럼 괄호가 소스 등록명의
++# 일부인 성공 트랙이 다수(스냅샷 실측 17건) 있어 normalize_title에 넣으면 회귀가 난다.
++_TRAILING_EN_PAREN_RE = re.compile(r"\s*\(([A-Za-z0-9][A-Za-z0-9 .,!?'\-]*)\)\s*$")
 +
 +
-+def extract_trailing_paren_alt_title(title: str) -> str | None:
-+    """정규화된 제목 끝의 영문 병기 괄호에서 대체 제목(원제/원곡명) 후보 추출.
++def split_trailing_english_paren(title: str) -> tuple[str, str] | None:
++    """제목 끝의 영문 전용 괄호를 (괄호 제거본, 괄호 내용)으로 분리.
 +
-+    예) '난 괜찮아 (i will survive)' -> 'i will survive'
-+        (소스가 한글 제목이 아닌 이 영문 표기로 등록돼 있는 경우가 있다)
-+    반환값: 대체 제목 문자열 또는 None (없거나 너무 짧으면)
++    괄호가 없거나 영문·숫자 이외 문자가 섞여 있으면 None. 1차 검색이 실패했을 때만
++    fetcher의 폴백에서 두 변형을 재검색용 후보로 시도한다 (원본 검색어는 그대로 둠).
++    괄호 안이 실제 소스 등록 제목인 경우("난 괜찮아 (i will survive)" → 원곡 "i will
++    survive")와, 반대로 괄호가 부가 설명이라 제거해야 맞는 경우를 둘 다 커버한다.
 +    """
-+    m = _TRAILING_PAREN_ALT_RE.search(title)
++    m = _TRAILING_EN_PAREN_RE.search(title)
 +    if not m:
 +        return None
-+    alt = m.group(1).strip()
-+    return alt or None
++    without = _TRAILING_EN_PAREN_RE.sub("", title).strip()
++    content = m.group(1).strip()
++    if not without or not content:
++        return None
++    return without, content
 +
 +
  def to_slug(text: str) -> str:
