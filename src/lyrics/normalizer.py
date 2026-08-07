@@ -34,6 +34,16 @@ _NOISE_PATTERNS = [
     r"\[mv\]",
     r"mv$",
     r"m/v$",
+    # 제목 끝의 "(with 아티스트)" — feat/ft와 같은 취급 (예: 아버지 (with 김경호))
+    r"\(with\s+[^)]*\)",
+    r"\[with\s+[^\]]*\]",
+    # 대괄호/괄호/대시 없이 제목 끝에 그냥 붙는 "official mv/video/audio" 표기
+    r"\s+official\s*(?:music\s*)?video\s*$",
+    r"\s+official\s*mv\s*$",
+    r"\s+official\s*audio\s*$",
+    # 노래방/음정 연습용 채널이 붙이는 표기 (예: (음정체크))
+    r"\(음정\s*체크\)",
+    r"\[음정\s*체크\]",
     # 한국어 노이즈
     r"\(뮤직\s*비디오\)",
     r"\[뮤직\s*비디오\]",
@@ -104,19 +114,46 @@ _FEAT_RE = re.compile(
     r"\s*(feat\.?|ft\.?|with|featuring|피처링)\s+.*",
     re.IGNORECASE,
 )
-# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x "
-_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b)\s+.*", re.IGNORECASE)
-# 아티스트명 뒤 로마자 표기 괄호 — 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool)
-_ROMAN_SUFFIX_RE = re.compile(r"\s*\([A-Za-z][A-Za-z0-9\s.]*\)\s*$")
+# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x " / " 및 "
+_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b|및)\s+.*", re.IGNORECASE)
+# 아티스트명 뒤 대체 표기 괄호 — 로마자든 한글이든 방향 무관하게 제거
+# 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool), maya(마야)
+_ROMAN_SUFFIX_RE = re.compile(
+    r"\s*\((?:[A-Za-z][A-Za-z0-9\s.]*|[가-힣][가-힣\s]*)\)\s*$"
+)
 
 # 제목에 내장된 "아티스트 - 곡명" 패턴 감지 (YouTube 채널명이 artist인 경우)
 _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
 
+# 문자열 끝의 "(...)" 분리용 — 검색 폴백에서 괄호 앞/안 내용을 각각 대안으로 시도할 때 사용
+_TRAILING_PAREN_RE = re.compile(r"\s*\(([^)]+)\)\s*$")
+
+
+def split_trailing_paren(text: str) -> tuple[str, str] | None:
+    """문자열 끝의 "(...)"를 (괄호 앞부분, 괄호 안 내용)으로 분리. 없으면 None.
+
+    검색 폴백 전용 — 원문(정규화 전)에 적용해 병기된 로마자/한글 별칭을
+    대안 검색어 후보로 뽑아낸다. 예: "진주 (jinju)" -> ("진주", "jinju")
+    """
+    m = _TRAILING_PAREN_RE.search(text)
+    if not m:
+        return None
+    return text[: m.start()].strip(), m.group(1).strip()
+
 
 def normalize_title(title: str) -> str:
-    """검색용 제목 정규화"""
-    t = _NOISE_RE.sub("", title)
-    t = re.sub(r"\s{2,}", " ", t).strip(" -|")
+    """검색용 제목 정규화.
+
+    노이즈가 여러 겹으로 쌓인 경우(예: "... (음정체크) official mv")를 한 번에
+    처리하도록 더 이상 지워질 게 없을 때까지 반복 적용한다 — 각 반복은 문자열을
+    줄이기만 하므로 반드시 종료한다.
+    """
+    t = title
+    prev = None
+    while prev != t:
+        prev = t
+        t = _NOISE_RE.sub("", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" -|'\"‘’“”「」『』")
     return t
 
 
@@ -143,6 +180,9 @@ def extract_artist_from_title(title: str) -> tuple[str, str] | None:
 # 커버곡 제목에서 원곡 정보 추출용 패턴 (정규화 전 원본 제목에 적용)
 # 패턴1: "곡명 (원곡아티스트) / 커버가수 cover" — 첫 괄호 안이 원곡 아티스트
 _COVER_PAREN_RE = re.compile(r"^(.+?)\s*[\(（]([^)）]+)[\)）]\s*/")
+# 패턴1b: "곡명 [원곡아티스트] / 커버가수 cover" — 패턴1과 동일 구조를 대괄호로 표기
+#         (대괄호 안에 "/"가 있으면 [포니 / ツミキ]처럼 다른 의미이므로 제외)
+_COVER_BRACKET_PLAIN_RE = re.compile(r"^(.+?)\s*[\[［]([^\]／/]+)[\]／]\s*/")
 # 패턴2: "[일본어원제 - 원곡아티스트]" 형식의 대괄호 내부
 _COVER_BRACKET_RE = re.compile(r"[\[［]([^\]］]+?)\s+-\s+([^\]］]+?)[\]］]")
 # 커버 마커 (슬래시 분리 시 커버가수 측을 식별)
@@ -164,6 +204,14 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
 
     # 패턴1: "곡명 (원곡아티스트) / ..." — 첫 괄호 안을 원곡 아티스트로 간주
     m = _COVER_PAREN_RE.match(raw)
+    if m:
+        song = m.group(1).strip(_TRIM_CHARS)
+        artist = m.group(2).strip(_TRIM_CHARS)
+        if song and artist:
+            return artist, song
+
+    # 패턴1b: "곡명 [원곡아티스트] / ..." — 패턴1과 동일하되 대괄호 표기
+    m = _COVER_BRACKET_PLAIN_RE.match(raw)
     if m:
         song = m.group(1).strip(_TRIM_CHARS)
         artist = m.group(2).strip(_TRIM_CHARS)

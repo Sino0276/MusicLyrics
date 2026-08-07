@@ -18,6 +18,7 @@ from src.lyrics import cache as lyric_cache
 from src.lyrics.lrc_parser import LrcLine, parse_lrc
 from src.lyrics.normalizer import (
     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
+    split_trailing_paren,
 )
 from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
 
@@ -103,10 +104,16 @@ class LyricsFetcher(QObject):
         #         예: "무희 (vaundy) / 아오쿠모 린 cover" → 아티스트=vaundy, 곡명=무희
         # 폴백 2: 제목에 "아티스트 - 곡명" 형식 내장 → 실제 아티스트+곡명으로 재검색
         #         (YouTube 채널명이 GSMTC artist로 잡히는 경우)
-        # 폴백 3: title-only 재검색 — 커버곡/채널명 artist 케이스 모두 동일 호출이므로 1회로 통합
+        # 폴백 3: 아티스트/제목에 병기된 로마자·한글 별칭(괄호)으로 재검색
+        #         예: "진주 (jinju)" / "난 괜찮아 (i will survive)" → jinju / i will survive
+        #         (소스가 원어 대신 별칭 표기로 등록된 경우 대응)
+        # 폴백 4: title-only 재검색 — 커버곡/채널명 artist 케이스 모두 동일 호출이므로 1회로 통합
         cover_src = extract_cover_source(track.title)  # 원본 제목(노이즈 포함)에 적용
         embedded = extract_artist_from_title(title)
-        fb_results = [None, None, None]  # [cover_src, embedded, title_only]
+        alias_artist_pair = split_trailing_paren(track.artist)  # 원본 아티스트(노이즈 포함)에 적용
+        alias_title_pair = split_trailing_paren(track.title)    # 원본 제목(노이즈 포함)에 적용
+        has_alias = bool(alias_artist_pair or alias_title_pair)
+        fb_results = [None, None, None, None]  # [cover_src, embedded, alias_swap, title_only]
 
         def _run_cover_src():
             # 1차: 원곡 아티스트+곡명, 2차: 곡명만(아티스트가 한글 음차라 불일치할 때 대응)
@@ -120,21 +127,31 @@ class LyricsFetcher(QObject):
             emb_artist = normalize_artist(embedded[0])
             fb_results[1] = lrclib.fetch(emb_artist, embedded[1], "", track.duration)
 
+        def _run_alias_swap():
+            # 병기 표기가 있는 쪽만 별칭으로 바꾸고, 없는 쪽은 기존 정규화값을 그대로 쓴다.
+            # 아티스트+제목을 짝지어 조회(느슨한 title-only 재시도는 하지 않음) —
+            # 별칭만으로 동명이곡에 오매칭되는 위험을 피하기 위함.
+            alias_artist = normalize_artist(alias_artist_pair[1]) if alias_artist_pair else artist
+            alias_title = normalize_title(alias_title_pair[1]) if alias_title_pair else title
+            fb_results[2] = lrclib.fetch(alias_artist, alias_title, "", track.duration)
+
         def _run_title_only():
-            fb_results[2] = lrclib.search_by_title(title)
+            fb_results[3] = lrclib.search_by_title(title)
 
         fb_threads = []
         if cover_src:
             fb_threads.append(threading.Thread(target=_run_cover_src, daemon=True))
         if embedded:
             fb_threads.append(threading.Thread(target=_run_embedded, daemon=True))
+        if has_alias:
+            fb_threads.append(threading.Thread(target=_run_alias_swap, daemon=True))
         fb_threads.append(threading.Thread(target=_run_title_only, daemon=True))
         for t in fb_threads:
             t.start()
         for t in fb_threads:
             t.join()
 
-        # 우선순위: 원곡추출(가장 정확) → embedded → title-only
+        # 우선순위: 원곡추출(가장 정확) → embedded → 별칭 치환 → title-only
         for fb in fb_results:
             if fb and (fb.get("lrc_text") or fb.get("plain_text")):
                 lrc_text = fb.get("lrc_text")
