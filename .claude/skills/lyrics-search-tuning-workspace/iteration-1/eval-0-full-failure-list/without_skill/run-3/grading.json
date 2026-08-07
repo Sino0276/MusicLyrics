@@ -46,9 +46,6 @@
     "total_tool_calls": 69,
     "errors_encountered": 0
   },
-  "timing": {
-    "total_duration_seconds": 1587.287
-  },
   "user_notes_summary": {
     "uncertainties": [
       "musixmatch가 세션 내내 HTTP 401을 반환해 그 소스로는 개선 효과를 정확히 세지 못함(무관한 외부 이슈로 판단)"

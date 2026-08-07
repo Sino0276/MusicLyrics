@@ -36,9 +36,6 @@
     "total_tool_calls": 36,
     "errors_encountered": 0
   },
-  "timing": {
-    "total_duration_seconds": 581.068
-  },
   "user_notes_summary": {
     "uncertainties": [],
     "needs_review": [],
