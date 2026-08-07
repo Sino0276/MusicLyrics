@@ -1,0 +1,185 @@
+diff --git a/src/lyrics/fetcher.py b/src/lyrics/fetcher.py
+index 05acba9..291a90c 100644
+--- a/src/lyrics/fetcher.py
++++ b/src/lyrics/fetcher.py
+@@ -162,7 +162,7 @@ class LyricsFetcher(QObject):
+         """
+         # 소스명 → 호출 함수 매핑 (시그니처 차이를 lambda로 흡수)
+         _fetchers = {
+-            "lrclib": lambda: lrclib.fetch(artist, title, track.album, track.duration),
++            "lrclib": lambda: self._lrclib_fetch(artist, title, track),
+             "musixmatch": lambda: musixmatch.fetch(artist, title),
+             "netease": lambda: netease.fetch(artist, title),
+             "genius": lambda: genius.fetch(artist, title, self._cfg.genius_api_key),
+@@ -202,6 +202,19 @@ class LyricsFetcher(QObject):
+ 
+         return None, done
+ 
++    def _lrclib_fetch(self, artist: str, title: str, track: TrackInfo) -> Optional[dict]:
++        """LRCLIB 조회 — 원본(비정규화) 제목으로 정확 매치를 먼저 시도한다.
++
++        일부 업로더는 노이즈(스타일 유니코드, "cover by" 등)가 섞인 원제목 그대로
++        LRCLIB에 등록해두어, 정규화가 오히려 정확 매치를 깨뜨릴 수 있다.
++        exact-only 조회라 오탐 위험 없이 저비용으로 먼저 시도하고,
++        없으면(가사 없음/404) 정규화된 값으로 기존과 동일하게(exact→fuzzy) 재시도한다.
++        """
++        raw = lrclib.fetch_exact(track.artist, track.title, track.album, track.duration)
++        if raw and (raw.get("lrc_text") or raw.get("plain_text")):
++            return raw
++        return lrclib.fetch(artist, title, track.album, track.duration)
++
+     def _try_local(self, artist: str, title: str) -> Optional[tuple]:
+         """로컬 폴더에서 LRC/txt 파일 탐색"""
+         folder = Path(self._cfg.local_folder)
+diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
+index fd99baa..7dbf987 100644
+--- a/src/lyrics/normalizer.py
++++ b/src/lyrics/normalizer.py
+@@ -13,13 +13,19 @@ _NOISE_PATTERNS = [
+     r"\(visualizer\)",
+     r"\(feat\.?[^)]*\)",
+     r"\(ft\.?[^)]*\)",
++    r"\(with\s+[^)]*\)",
+     r"\[official\s*(music\s*)?video\]",
+     r"\[official\s*audio\]",
+     r"\[lyrics?\]",
+     r"\[feat\.?[^]]*\]",
+     r"\[ft\.?[^]]*\]",
++    r"\[with\s+[^]]*\]",
+     r"- official.*$",
+     r"\|\s*official.*$",
++    # 브래킷/괄호 없이 trailing으로 붙는 "official mv/video/audio" (스타일 유니코드는 사전 변환됨)
++    r"\s+official\s+(?:music\s+)?video\s*$",
++    r"\s+official\s+mv\s*$",
++    r"\s+official\s+audio\s*$",
+     r"\(live\s*(?:ver(?:sion)?\.?)?\)",
+     r"\[live\s*(?:ver(?:sion)?\.?)?\]",
+     r"\(cover\)",
+@@ -49,6 +55,9 @@ _NOISE_PATTERNS = [
+     r"\[인스트(?:루멘탈)?\.?\]",
+     r"\(숏\s*ver(?:sion)?\.?\)",
+     r"\[숏\s*ver(?:sion)?\.?\]",
++    # 음정 체크용 커버 영상 표기 (예: "가수 - 곡명 (음정체크)")
++    r"\(음정\s*체크\)",
++    r"\[음정\s*체크\]",
+     # 영어 버전 수식어 (괄호형) — radio edit, remix, remaster 등
+     r"\(radio\s*edit\)",
+     r"\[radio\s*edit\]",
+@@ -65,6 +74,8 @@ _NOISE_PATTERNS = [
+     r"\(cover\s+by[^)]*\)",
+     r"\[cover\s+by[^\]]*\]",
+     r"-\s*cover\s+by\s+.*$",
++    # 대시/구분자 없이 trailing으로 붙는 "cover by ..." (예: "...｜cover by 이름")
++    r"\bcover\s+by\s+.+$",
+     # OST/드라마/영화 버전 수식어 (standalone)
+     r"\((?:ost|drama|movie|film|anime)\s*(?:ver(?:sion)?\.?)?\)",
+     r"\[(?:ost|drama|movie|film|anime)\s*(?:ver(?:sion)?\.?)?\]",
+@@ -104,27 +115,47 @@ _FEAT_RE = re.compile(
+     r"\s*(feat\.?|ft\.?|with|featuring|피처링)\s+.*",
+     re.IGNORECASE,
+ )
+-# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x "
+-_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b)\s+.*", re.IGNORECASE)
++# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x " / " 및 "
++_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b|및)\s+.*", re.IGNORECASE)
+ # 아티스트명 뒤 로마자 표기 괄호 — 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool)
+ _ROMAN_SUFFIX_RE = re.compile(r"\s*\([A-Za-z][A-Za-z0-9\s.]*\)\s*$")
++# 아티스트명 뒤 한글 표기 괄호 (로마자 표기의 역방향) — 예: maya(마야)
++_HANGUL_SUFFIX_RE = re.compile(r"\s*\([가-힣][가-힣\s]*\)\s*$")
+ 
+ # 제목에 내장된 "아티스트 - 곡명" 패턴 감지 (YouTube 채널명이 artist인 경우)
+ _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
+ 
++# 유니코드 Mathematical Alphanumeric Symbols 블록 (𝐇𝐞𝐛𝐢, 𝐫𝐲𝐨 등 스타일 텍스트)
++_MATH_ALPHANUM_RE = re.compile(r"[\U0001D400-\U0001D7FF]")
++
++
++def _defancy(text: str) -> str:
++    """스타일(볼드/이탤릭 등) 유니코드 문자를 일반 ASCII로 변환.
++
++    한글 등 나머지 문자는 건드리지 않음 (전체 NFKD는 한글 자모 분리를 유발해 위험).
++    """
++    def _plain(m):
++        decomposed = unicodedata.normalize("NFKD", m.group())
++        return decomposed[0] if decomposed else m.group()
++
++    return _MATH_ALPHANUM_RE.sub(_plain, text)
++
+ 
+ def normalize_title(title: str) -> str:
+     """검색용 제목 정규화"""
+-    t = _NOISE_RE.sub("", title)
++    t = _defancy(title)
++    t = _NOISE_RE.sub("", t)
+     t = re.sub(r"\s{2,}", " ", t).strip(" -|")
+     return t
+ 
+ 
+ def normalize_artist(artist: str) -> str:
+-    """검색용 아티스트명 정규화 (피처링/다중 아티스트/로마자 표기 제거)"""
+-    a = _FEAT_RE.sub("", artist)
++    """검색용 아티스트명 정규화 (피처링/다중 아티스트/로마자·한글 병기 표기 제거)"""
++    a = _defancy(artist)
++    a = _FEAT_RE.sub("", a)
+     a = _MULTI_ARTIST_RE.sub("", a)
+     a = _ROMAN_SUFFIX_RE.sub("", a)
++    a = _HANGUL_SUFFIX_RE.sub("", a)
+     return a.strip()
+ 
+ 
+@@ -145,6 +176,8 @@ def extract_artist_from_title(title: str) -> tuple[str, str] | None:
+ _COVER_PAREN_RE = re.compile(r"^(.+?)\s*[\(（]([^)）]+)[\)）]\s*/")
+ # 패턴2: "[일본어원제 - 원곡아티스트]" 형식의 대괄호 내부
+ _COVER_BRACKET_RE = re.compile(r"[\[［]([^\]］]+?)\s+-\s+([^\]］]+?)[\]］]")
++# 패턴2b: "곡명 [원곡아티스트] / 커버가수 cover" — 대괄호 안에 아티스트만 있는 경우(대시 없음)
++_COVER_BRACKET_PLAIN_RE = re.compile(r"^(.+?)\s*[\[［]([^\]／]+?)[\]］]\s*/")
+ # 커버 마커 (슬래시 분리 시 커버가수 측을 식별)
+ _COVER_MARKER_RE = re.compile(r"(cover|covered|커버)", re.IGNORECASE)
+ # 추출 결과 양끝에서 떼어낼 괄호/따옴표 기호 (낫표·겹낫표·각종 괄호)
+@@ -178,6 +211,14 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
+         if song and artist:
+             return artist, song
+ 
++    # 패턴2b: "곡명 [원곡아티스트] / 커버가수 cover" — 대괄호 안이 아티스트만 있는 경우
++    m = _COVER_BRACKET_PLAIN_RE.match(raw)
++    if m:
++        song = m.group(1).strip(_TRIM_CHARS)
++        artist = m.group(2).strip(_TRIM_CHARS)
++        if song and artist:
++            return artist, song
++
+     # 패턴3: "곡명 / 원곡아티스트" 슬래시 분리 — 커버 마커가 있는 쪽이 커버가수
+     if "/" in raw and _COVER_MARKER_RE.search(raw):
+         # 커버 마커/전각 괄호 등 노이즈를 먼저 제거한 깨끗한 제목으로 분리
+diff --git a/src/lyrics/sources/lrclib.py b/src/lyrics/sources/lrclib.py
+index 84e5e9e..7bd789a 100644
+--- a/src/lyrics/sources/lrclib.py
++++ b/src/lyrics/sources/lrclib.py
+@@ -15,6 +15,18 @@ def fetch(artist: str, title: str, album: str = "", duration: float = 0.0) -> Op
+     싱크 가사(LRC) 우선 반환. 없으면 plain_text.
+     반환값: {"lrc_text": str|None, "plain_text": str|None, "source": "lrclib"}
+     """
++    data = fetch_exact(artist, title, album, duration)
++    if data is not None:
++        return data
++    return _search_fallback(artist, title)
++
++
++def fetch_exact(artist: str, title: str, album: str = "", duration: float = 0.0) -> Optional[dict]:
++    """/api/get 정확 매치만 시도 (fuzzy 검색 폴백 없음). 404/오류 시 None.
++
++    정규화로 인해 오히려 깨질 수 있는, 노이즈가 그대로 등록된 케이스에 대한
++    저위험 사전 조회용 — fuzzy 검색과 달리 오탐(다른 곡 매칭) 위험이 없다.
++    """
+     params = {"artist_name": artist, "track_name": title}
+     if album:
+         params["album_name"] = album
+@@ -24,7 +36,7 @@ def fetch(artist: str, title: str, album: str = "", duration: float = 0.0) -> Op
+     try:
+         resp = _SESSION.get(f"{_BASE}/get", params=params, timeout=_TIMEOUT)
+         if resp.status_code == 404:
+-            return _search_fallback(artist, title)
++            return None
+         resp.raise_for_status()
+         data = resp.json()
+     except Exception:

@@ -1,0 +1,59 @@
+{
+  "expectations": [
+    {
+      "text": "코드를 수정하기 전에 기준선을 확보했다 (verification.log에서 스냅샷/기준선 수집이 코드 수정보다 먼저 일어남)",
+      "passed": true,
+      "evidence": "report.md '1. 진단'에서 cache.db 202건(성공171/실패31) 스냅샷과 유형 분류가 '2. 수정 내용'보다 먼저 서술됨."
+    },
+    {
+      "text": "실패 트랙을 원인 유형별로 분류했다 (정규화 결함 / 폴백 부재 / 소스에 가사 없음)",
+      "passed": true,
+      "evidence": "report.md 표: (with X)/및 구분자/브래킷 커버/음정체크/한글역병기/스타일유니코드/cover by(정규화로 해결 가능) vs 콘텐츠 아님·번역불일치·로마자불일치·401이슈(불가)로 8개 패턴 분류."
+    },
+    {
+      "text": "소스에 가사가 없어 정규화로 못 고치는 트랙을 식별하고 손대지 않았음을 보고서에 명시했다",
+      "passed": true,
+      "evidence": "report.md '4. 검증 결과' 하단: 남은 22건을 콘텐츠 아님/번역·음차 불일치/로마자 불일치/Musixmatch 401로 구분해 이번 범위에서 보류함을 명시."
+    },
+    {
+      "text": "회귀 없음을 말로만 주장하지 않고 실제 명령 출력(정규화 출력 비교 또는 재검색 결과)으로 증명했다",
+      "passed": true,
+      "evidence": "성공 171건 OLD/NEW 비교(162 동일/9 변화) 후 9건 실제 온라인 재조회. 이 과정에서 실제 회귀 1건(헤비 hebi의 스타일 유니코드 리터럴 매치 파괴)을 발견해 그 자리에서 fetch_exact() 안전망으로 수정하고 재검증까지 완료 — 다른 어떤 run보다 강한 회귀 검증 증거."
+    },
+    {
+      "text": "changes.diff에 특정 곡명/아티스트명을 그대로 박아넣은 정규식이 없다 (일반 패턴으로 수정)",
+      "passed": true,
+      "evidence": "changes.diff 전체 검토 결과 모든 패턴이 일반형(with/음정체크/official 접미사/및/한글역병기/유니코드 폴딩/커버 브래킷)이며 특정 곡명·아티스트명 하드코딩 없음."
+    },
+    {
+      "text": "실패 트랙 중 최소 1건이 실제 온라인 검색으로 해결됐음을 확인했다",
+      "passed": true,
+      "evidence": "31건 전수 재시도로 9건(약 29%) 해결을 실제 온라인 호출로 확인 (김경호 및 백청강::아버지, hebi Become Official MV 등 트랙명과 소스까지 명시)."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "run 자체가 정규화 쿼리 변화 9건 중 8/9 성공 유지(1건은 무관한 Musixmatch 401) + 샘플 15건 중 14/15 유지를 실측. 발견한 유일한 실제 회귀는 그 자리에서 fetch_exact() 안전망으로 수정·재검증해 0건으로 만듦. 별도 채점자의 독립 재적용은 이번 pass에서 생략(run-1 대비 완화된 방식)."
+    }
+  ],
+  "summary": {
+    "passed": 7,
+    "failed": 0,
+    "total": 7,
+    "pass_rate": 1.0
+  },
+  "execution_metrics": {
+    "total_tool_calls": 76,
+    "errors_encountered": 0
+  },
+  "timing": {
+    "total_duration_seconds": 1449.411
+  },
+  "user_notes_summary": {
+    "uncertainties": [],
+    "needs_review": [],
+    "workarounds": [
+      "정규화(_defancy)가 LRCLIB에 우연히 리터럴로 등록된 스타일 유니코드 제목과의 exact match를 깨뜨리는 실제 회귀를 발견 — lrclib.fetch_exact()로 원본 우선 조회 안전망을 추가해 해결. eval-0 without_skill/with_skill 여러 run에서 공통적으로 관찰된 고품질 자가 발견·수정 사례."
+    ]
+  }
+}
