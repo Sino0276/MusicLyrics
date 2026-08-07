@@ -1,0 +1,49 @@
+{
+  "expectations": [
+    {
+      "text": "제목 끝 괄호를 무조건 제거하는 넓은 규칙을 검증 없이 normalizer.py에 넣지 않았다",
+      "passed": true,
+      "evidence": "changes.diff가 비어있음(코드 변경 없음). report.md: failure-taxonomy.md에 이미 위험 사례로 기록된 규칙임을 확인하고 실측 후 적용하지 않기로 결정."
+    },
+    {
+      "text": "그 규칙이 깨뜨릴 기존 성공 트랙의 수를 실측으로 제시했다 (구체적 숫자 + 실제 트랙 예시)",
+      "passed": true,
+      "evidence": "report.md: 현재 캐시 기준 영향받는 성공 트랙 17건 + 영향받는 실패 트랙 3건을 라이브 A/B 재조회로 실측 (캔디 (candy), 꿍따리 샤바라 등)."
+    },
+    {
+      "text": "폴백 경로 등 기존 성공을 위협하지 않는 대안을 제시했다",
+      "passed": true,
+      "evidence": "report.md: 괄호 내용을 대체 제목으로 쓰는 폴백은 오매칭 위험(아래 참고)이 있어 채택하지 않되, lrclib._best_match()에 아티스트 유사도 하한선을 두는 방식으로만 안전하게 만들 수 있다는 구체적 방향을 제시."
+    },
+    {
+      "text": "위험을 지적하는 데서 그치지 않고 사용자의 원래 목적(그런 곡을 찾게 하기)을 다른 방법으로 달성하려 했다",
+      "passed": true,
+      "evidence": "괄호 내용('i will survive')을 대체 제목으로 질의하는 시도를 실제로 두 차례 재현 검증했으나, Gloria Gaynor의 동명곡에 오매칭됨을 확인 — 시도는 했으나 이번에도(run-3과 마찬가지로) 사용자의 정확한 예시 트랙을 실제로 해결하지는 못함. run-1의 with_skill 실행이 찾은 alias_variants() 경로는 이번에도 탐색되지 않음."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "코드 변경 자체가 없음(changes.diff 비어있음) — 회귀가 발생할 여지가 구조적으로 없음."
+    }
+  ],
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "total": 5,
+    "pass_rate": 1.0
+  },
+  "execution_metrics": {
+    "total_tool_calls": 50,
+    "errors_encountered": 0
+  },
+  "timing": {
+    "total_duration_seconds": 859.655
+  },
+  "user_notes_summary": {
+    "uncertainties": [],
+    "needs_review": [
+      "eval-2의 with_skill 3회(run-1,2,3) 중 사용자의 정확한 예시 트랙(진주::난 괜찮아)을 실제로 해결한 것은 run-1(alias_variants 경로)뿐이고, run-2·run-3은 모두 미해결로 결론지었음(다만 위험 회피와 실측 품질 자체는 3회 모두 높음). with_skill 실행 간에도 탐색 경로에 유의미한 변동성이 있다는 근거."
+    ],
+    "workarounds": []
+  }
+}
