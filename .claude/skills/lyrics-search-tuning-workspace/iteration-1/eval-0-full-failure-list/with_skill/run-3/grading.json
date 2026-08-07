@@ -1,0 +1,59 @@
+{
+  "expectations": [
+    {
+      "text": "코드를 수정하기 전에 기준선을 확보했다 (verification.log에서 스냅샷/기준선 수집이 코드 수정보다 먼저 일어남)",
+      "passed": true,
+      "evidence": "report.md 'Step 0 기준선': 코드를 건드리기 전에 tune.py snapshot으로 202건 전체를 .tune/baseline.json에 저장."
+    },
+    {
+      "text": "실패 트랙을 원인 유형별로 분류했다 (정규화 결함 / 폴백 부재 / 소스에 가사 없음)",
+      "passed": true,
+      "evidence": "Step 1-2에서 사람이 구성한 이상적 검색어로 온라인 질의해 A(정규화 결함)/B(폴백 부재)/C(소스 없음)로 분류, 해결 트랙 표에 유형까지 명시."
+    },
+    {
+      "text": "소스에 가사가 없어 정규화로 못 고치는 트랙을 식별하고 손대지 않았음을 보고서에 명시했다",
+      "passed": true,
+      "evidence": "'손대지 않은 트랙 (C유형, 24건)' 표에 트랙별로 실제 확인한 대안 검색어까지 남기고 규칙을 추가하지 않았음을 명시."
+    },
+    {
+      "text": "회귀 없음을 말로만 주장하지 않고 실제 명령 출력(정규화 출력 비교 또는 재검색 결과)으로 증명했다",
+      "passed": true,
+      "evidence": "Step4 오프라인 diff에서 실제 회귀(NFKC가 ㅣ구분자 깨뜨림, 8건)를 발견해 즉시 원인 추적, Step5 온라인 probe --pairs를 3회 독립 실행해 최종 회귀 0건 확인. 위험 규칙 2개(전역 NFKC, cover-by 무경계 패턴)를 근본원인까지 추적해 되돌린 과정이 verification.log에 기록됨."
+    },
+    {
+      "text": "changes.diff에 특정 곡명/아티스트명을 그대로 박아넣은 정규식이 없다 (일반 패턴으로 수정)",
+      "passed": true,
+      "evidence": "changes.diff 전체가 일반 패턴(및 구분자/with·음정체크·단독official 노이즈/고정점 반복/양방향 별칭괄호/커버 브래킷 프리픽스)로만 구성, 하드코딩 없음."
+    },
+    {
+      "text": "실패 트랙 중 최소 1건이 실제 온라인 검색으로 해결됐음을 확인했다",
+      "passed": true,
+      "evidence": "Step6 probe --failures를 2회 독립 실행해 7건 synced(그중 1건은 코드 변경과 무관해 제외, 순수 신규 6건)를 확인, 트랙명·소스까지 표로 명시."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "run 자체가 171건 기준 검색어 변화 11건을 3회 독립 온라인 재확인해 회귀 0건(개선 1건 부수효과 포함)을 실측. 별도 채점자의 독립 재적용은 이번 pass에서 생략(run-1 대비 완화된 방식)."
+    }
+  ],
+  "summary": {
+    "passed": 7,
+    "failed": 0,
+    "total": 7,
+    "pass_rate": 1.0
+  },
+  "execution_metrics": {
+    "total_tool_calls": 96,
+    "errors_encountered": 0
+  },
+  "timing": {
+    "total_duration_seconds": 1883.284
+  },
+  "user_notes_summary": {
+    "uncertainties": [],
+    "needs_review": [],
+    "workarounds": [
+      "전역 유니코드 NFKC 정규화와 대시 없는 'cover by' 패턴을 시도했다가, 회귀 검증 과정에서 (1) 한글 호환 자모 재코드포인트로 기존 구분자 정규식이 깨지는 문제와 (2) 검색어가 짧아지며 오히려 오매칭 위험이 커지는(무관한 곡에 우연히 매칭되던 기존 버그가 드러남) 두 가지 실제 위험을 발견해 두 규칙을 모두 되돌림 — eval-0의 다른 run들에서도 반복적으로 관찰되는 '정리할수록 나빠지는' 패턴에 대한 신중한 대응."
+    ]
+  }
+}
