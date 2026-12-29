@@ -16,6 +16,7 @@ from src.media.base import TrackInfo
 from src.config import LyricsConfig
 from src.lyrics import cache as lyric_cache
 from src.lyrics.lrc_parser import LrcLine, parse_lrc
+from src.lyrics.matching import TrackMatcher
 from src.lyrics.normalizer import (
     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
     split_trailing_paren,
@@ -50,6 +51,7 @@ class LyricsFetcher(QObject):
         track_id = track.track_id()
         artist = normalize_artist(track.artist)
         title = normalize_title(track.title)
+        matcher = TrackMatcher(track)
 
         # 캐시 히트 (실패 캐시는 TTL 만료 시 None 반환해 재시도)
         cached = lyric_cache.get(track_id)
@@ -118,14 +120,14 @@ class LyricsFetcher(QObject):
         def _run_cover_src():
             # 1차: 원곡 아티스트+곡명, 2차: 곡명만(아티스트가 한글 음차라 불일치할 때 대응)
             cs_artist = normalize_artist(cover_src[0])
-            r = lrclib.fetch(cs_artist, cover_src[1], "", track.duration)
+            r = lrclib.fetch(cs_artist, cover_src[1], "", track.duration, matcher)
             if not (r and (r.get("lrc_text") or r.get("plain_text"))):
-                r = lrclib.search_by_title(cover_src[1])
+                r = lrclib.search_by_title(cover_src[1], matcher)
             fb_results[0] = r
 
         def _run_embedded():
             emb_artist = normalize_artist(embedded[0])
-            fb_results[1] = lrclib.fetch(emb_artist, embedded[1], "", track.duration)
+            fb_results[1] = lrclib.fetch(emb_artist, embedded[1], "", track.duration, matcher)
 
         def _run_alias_swap():
             # 병기 표기가 있는 쪽만 별칭으로 바꾸고, 없는 쪽은 기존 정규화값을 그대로 쓴다.
@@ -133,10 +135,10 @@ class LyricsFetcher(QObject):
             # 별칭만으로 동명이곡에 오매칭되는 위험을 피하기 위함.
             alias_artist = normalize_artist(alias_artist_pair[1]) if alias_artist_pair else artist
             alias_title = normalize_title(alias_title_pair[1]) if alias_title_pair else title
-            fb_results[2] = lrclib.fetch(alias_artist, alias_title, "", track.duration)
+            fb_results[2] = lrclib.fetch(alias_artist, alias_title, "", track.duration, matcher)
 
         def _run_title_only():
-            fb_results[3] = lrclib.search_by_title(title)
+            fb_results[3] = lrclib.search_by_title(title, matcher)
 
         fb_threads = []
         if cover_src:
@@ -177,12 +179,13 @@ class LyricsFetcher(QObject):
 
         새 소스는 _fetchers에 한 줄만 추가하면 병렬 + 조기 반환이 자동 적용된다.
         """
+        matcher = TrackMatcher(track)
         # 소스명 → 호출 함수 매핑 (시그니처 차이를 lambda로 흡수)
         _fetchers = {
-            "lrclib": lambda: lrclib.fetch(artist, title, track.album, track.duration),
-            "musixmatch": lambda: musixmatch.fetch(artist, title),
-            "netease": lambda: netease.fetch(artist, title),
-            "genius": lambda: genius.fetch(artist, title, self._cfg.genius_api_key),
+            "lrclib": lambda: lrclib.fetch(artist, title, track.album, track.duration, matcher),
+            "musixmatch": lambda: musixmatch.fetch(artist, title, matcher),
+            "netease": lambda: netease.fetch(artist, title, matcher),
+            "genius": lambda: genius.fetch(artist, title, self._cfg.genius_api_key, matcher),
         }
         active = [s for s in sources if s in _fetchers]
         if not active:

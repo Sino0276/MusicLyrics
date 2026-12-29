@@ -3,6 +3,8 @@ import re
 import requests
 from typing import Optional
 
+from src.lyrics.matching import Candidate, TrackMatcher
+
 _API_BASE = "https://api.genius.com"
 _TIMEOUT = 8
 
@@ -21,7 +23,7 @@ def _get_session(api_key: str) -> requests.Session:
     return _SESSION
 
 
-def fetch(artist: str, title: str, api_key: str) -> Optional[dict]:
+def fetch(artist: str, title: str, api_key: str, matcher: TrackMatcher) -> Optional[dict]:
     """
     Genius에서 plain 가사를 검색하고 반환.
     반환값: {"lrc_text": None, "plain_text": str, "source": "genius"}
@@ -43,10 +45,13 @@ def fetch(artist: str, title: str, api_key: str) -> Optional[dict]:
     except Exception:
         return None
 
-    if not hits:
+    chosen = matcher.choose(
+        Candidate([r.get("title") or ""], [(r.get("primary_artist") or {}).get("name") or ""], data=r)
+        for r in (hit["result"] for hit in hits))
+    if chosen is None:
         return None
 
-    song_url = hits[0]["result"].get("url", "")
+    song_url = chosen.data.get("url", "")
     if not song_url:
         return None
 

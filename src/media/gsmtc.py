@@ -57,6 +57,11 @@ class GsmtcWorker(QObject):
         # 재생 위치 추정 (자체 잠금으로 스레드 안전)
         self._tracker = PositionTracker()
 
+        # 현재 곡의 길이를 채우기 위한 상태
+        self._track: Optional[TrackInfo] = None
+        self._timeline_end = 0.0    # 마지막으로 받은 길이
+        self._previous_end = 0.0    # 직전 곡의 길이
+
         # 현재 연결된 세션 토큰 (정리용)
         self._session = None
         self._session_tokens: list = []
@@ -194,6 +199,9 @@ class GsmtcWorker(QObject):
         """선택한 세션에 연결하고, 곡이 바뀌었으면 알림"""
         self._blocked = False
         new_track = cand.key != self._track_key
+        if new_track:
+            self._track = None
+            self._previous_end = self._timeline_end if cand.session is self._session else 0.0
         if cand.session is not self._session:
             self._detach_session()
             if new_track:
@@ -268,7 +276,14 @@ class GsmtcWorker(QObject):
             pass
 
         if track.is_valid():
+            self._track = track
+            self._fill_duration(self._timeline_end)
             self.track_changed.emit(track)
+
+    def _fill_duration(self, end: float):
+        """현재 곡의 길이를 채움. 곡이 바뀐 직후에는 이전 곡의 길이가 남아 있으므로 제외"""
+        if self._track is not None and end > 0 and end != self._previous_end:
+            self._track.duration = end
 
     def _fetch_timeline(self, session):
         """플레이어가 알려 준 위치를 추정기에 반영"""
@@ -283,6 +298,8 @@ class GsmtcWorker(QObject):
         except Exception:
             updated = None
         self._tracker.update(pos, end, updated)
+        self._timeline_end = end
+        self._fill_duration(end)
 
     def _fetch_playback(self, session):
         try:
