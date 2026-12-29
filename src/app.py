@@ -30,12 +30,13 @@ class AppController(QObject):
         self._cfg = config
         self._current_track_id: str | None = None
         self._current_track = None  # 재검색용 TrackInfo 보관
+        self._current_lines: list[str] = []  # 재번역용 현재 가사
         self._unknown_notified = False  # 구분 실패 알림을 곡마다 반복하지 않기 위함
 
         # 코어 컴포넌트
         self._sync = SyncEngine()
         self._fetcher = LyricsFetcher(config.lyrics)
-        self._translator = LyricsTranslator()
+        self._translator = LyricsTranslator(config.translation)
 
         # UI
         self._overlay = LyricsOverlay(config.overlay)
@@ -110,6 +111,7 @@ class AppController(QObject):
 
         self._current_track_id = track_id
         self._current_track = track
+        self._current_lines = []
         self._sync.clear()
 
         self._overlay.set_track(track.title, track.artist)
@@ -147,6 +149,7 @@ class AppController(QObject):
         """허용되지 않은 서비스만 재생 중 — 이전 곡의 가사를 비움"""
         self._current_track_id = None
         self._current_track = None
+        self._current_lines = []
         self._sync.clear()
         self._overlay.set_idle()
         self._main_window.set_service_warning(False)
@@ -164,7 +167,7 @@ class AppController(QObject):
         self._overlay.set_offset(offset)
         # UI 언어와 다른 언어의 가사면 발음+번역 비동기 요청
         texts = [getattr(l, "text", str(l)) for l in lines]
-        self._translator.translate_async(track_id, texts, self._cfg.language)
+        self._request_translation(texts)
         self._main_window.set_status(tr("status_synced", source=source))
 
     def _on_plain_ready(self, track_id: str, text: str, source: str):
@@ -173,8 +176,14 @@ class AppController(QObject):
         self._sync.load_plain(text)
         plain_lines = [l.strip() for l in text.splitlines() if l.strip()]
         self._overlay.load_plain_lyrics(plain_lines)
-        self._translator.translate_async(track_id, plain_lines, self._cfg.language)
+        self._request_translation(plain_lines)
         self._main_window.set_status(tr("status_plain", source=source))
+
+    def _request_translation(self, lines: list[str]):
+        """현재 곡의 발음+번역 요청"""
+        self._current_lines = lines
+        self._translator.translate_async(
+            self._current_track_id, lines, self._cfg.language)
 
     def _on_translation_ready(self, track_id: str, translations: list):
         """번역 완료 — 현재 트랙이 아니면 무시"""
@@ -182,10 +191,10 @@ class AppController(QObject):
             return
         self._overlay.set_translations(translations)
 
-    def _on_translation_failed(self, track_id: str):
-        """번역 서버 오류 — 번역이 비어 있는 이유를 상태 줄에 표시"""
+    def _on_translation_failed(self, track_id: str, kind: str):
+        """번역이 비어 있는 이유를 상태 줄에 표시"""
         if track_id == self._current_track_id:
-            self._main_window.set_status(tr("status_translation_failed"))
+            self._main_window.set_status(tr(f"translation_error_{kind}"))
 
     def _on_fetch_failed(self, track_id: str):
         if track_id != self._current_track_id:
@@ -229,6 +238,11 @@ class AppController(QObject):
         """설정 체크박스에서 호출 — 가사를 표시할 서비스 변경"""
         self._cfg.allowed_services = services
         self._gsmtc.set_allowed_services(services)
+
+    def refresh_translation(self):
+        """번역 서비스/키 변경 시 호출 — 아직 번역이 없는 현재 곡에 바로 적용"""
+        if self._current_track_id and self._current_lines:
+            self._request_translation(self._current_lines)
 
     def set_click_through(self, enabled: bool):
         """설정 UI / 단축키 공용 — 명시적 활성화/비활성화"""

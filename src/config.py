@@ -47,6 +47,17 @@ class LyricsConfig:
 
 
 @dataclass
+class TranslationConfig:
+    provider: str = "deepl"      # lyrics.translators.PROVIDERS의 키
+    deepl_api_key: str = ""
+    claude_api_key: str = ""
+
+    def api_key(self) -> str:
+        """선택한 서비스의 API 키"""
+        return getattr(self, f"{self.provider}_api_key", "").strip()
+
+
+@dataclass
 class AppConfig:
     launch_on_startup: bool = False
     minimize_to_tray: bool = True
@@ -55,6 +66,7 @@ class AppConfig:
     allowed_services: list = field(default_factory=lambda: list(DEFAULT_ALLOWED))
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     lyrics: LyricsConfig = field(default_factory=LyricsConfig)
+    translation: TranslationConfig = field(default_factory=TranslationConfig)
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     # 트랙별 오프셋 캐시: {"artist::title": offset_ms}
     track_offsets: dict = field(default_factory=dict)
@@ -88,6 +100,8 @@ def load_config() -> AppConfig:
             cfg.overlay = OverlayConfig(**data.pop("overlay"))
         if "lyrics" in data:
             cfg.lyrics = LyricsConfig(**data.pop("lyrics"))
+        if "translation" in data:
+            cfg.translation = TranslationConfig(**data.pop("translation"))
         if "hotkeys" in data:
             cfg.hotkeys = HotkeyConfig(**data.pop("hotkeys"))
         for k, v in data.items():

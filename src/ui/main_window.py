@@ -27,6 +27,9 @@ from src.ui.library import LibraryPage
 _LANG_CODES = ["ko", "en", "ja"]
 _LANG_NAMES = ["한국어", "English", "日本語"]
 
+# 번역 서비스 표시 순서 (lyrics.translators.PROVIDERS의 키)
+_TRANSLATORS = {"deepl": "DeepL", "claude": "Claude"}
+
 _NAV_IDS = ["now_playing", "library", "settings", "themes", "help"]
 _NAV_ICONS = ["♫", "☰", "⚙", "◉", "?"]
 
@@ -257,6 +260,7 @@ class MainWindow(QMainWindow):
         )
         genius_hl.addWidget(self._edit_genius)
         card_player.add_widget(genius_row)
+        self._add_translation_rows(card_player)
         grid.addWidget(card_player, 1, 0)
 
         # Advanced Overlay Options
@@ -427,6 +431,40 @@ class MainWindow(QMainWindow):
         self._lbl_service_warning.setStyleSheet("color: #f0b429; font-size: 11px;")
         card.add_widget(self._lbl_service_warning)
         self._lbl_service_warning.setVisible(self._service_warning)
+
+    def _add_translation_rows(self, card: SectionCard):
+        """번역 서비스 선택 + 서비스별 API 키 (선택한 서비스의 키만 표시)"""
+        cfg = self._cfg.translation
+        combo = QComboBox()
+        for provider, name in _TRANSLATORS.items():
+            combo.addItem(name, provider)
+        combo.setCurrentIndex(max(0, combo.findData(cfg.provider)))
+        card.add_row(tr("translation_service"), combo)
+
+        key_edits: dict[str, QLineEdit] = {}
+        for provider, name in _TRANSLATORS.items():
+            field = f"{provider}_api_key"
+            edit = QLineEdit(getattr(cfg, field))
+            edit.setPlaceholderText(tr("translation_key_placeholder", name=name))
+            edit.setEchoMode(QLineEdit.Password)
+            edit.textChanged.connect(lambda v, f=field: setattr(cfg, f, v.strip()))
+            edit.editingFinished.connect(self._refresh_translation)
+            edit.setVisible(provider == cfg.provider)
+            card.add_widget(edit)
+            key_edits[provider] = edit
+
+        def _on_provider_changed(_index: int):
+            cfg.provider = combo.currentData()
+            for provider, edit in key_edits.items():
+                edit.setVisible(provider == cfg.provider)
+            self._refresh_translation()
+
+        combo.currentIndexChanged.connect(_on_provider_changed)
+
+    def _refresh_translation(self):
+        """번역 설정 변경을 현재 곡에 반영"""
+        if self._ctrl:
+            self._ctrl.refresh_translation()
 
     def _build_page_placeholder(self, msg_key: str) -> QWidget:
         page = QWidget()
