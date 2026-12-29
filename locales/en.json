@@ -15,6 +15,8 @@
   "status_overlay_off": "Overlay hidden — search paused",
   "translation_service": "Translation service",
   "translation_key_placeholder": "Enter {name} API key",
+  "translation_fallback_hint": "If the selected service fails, the other service with a key is used, then Google. Claude is billed by usage.",
+  "translation_fallback_used": "Translated with {name} instead",
   "translation_error_no_key": "To translate, enter an API key for the translation service in Settings",
   "translation_error_auth": "Translation failed — invalid API key",
   "translation_error_quota": "Translation failed — out of quota or credit",

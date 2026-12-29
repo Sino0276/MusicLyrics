@@ -19,7 +19,7 @@ from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
 from src.ui.overlay import LyricsOverlay
-from src.ui.main_window import MainWindow
+from src.ui.main_window import MainWindow, provider_name
 from src.ui.tray import SystemTray
 from src.ui.hotkeys import HotkeyManager
 
@@ -70,6 +70,7 @@ class AppController(QObject):
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
         # 번역 완료 → 오버레이 발음/번역 라벨 반영
         self._translator.translation_ready.connect(self._on_translation_ready)
+        self._translator.translation_fallback.connect(self._on_translation_fallback)
         self._translator.translation_failed.connect(self._on_translation_failed)
 
     # ------------------------------------------------------------------
@@ -190,6 +191,12 @@ class AppController(QObject):
         if track_id != self._current_track_id:
             return
         self._overlay.set_translations(translations)
+
+    def _on_translation_fallback(self, track_id: str, provider: str):
+        """선택한 서비스 대신 다른 서비스로 번역했음을 상태 줄에 표시"""
+        if track_id == self._current_track_id:
+            self._main_window.set_status(
+                tr("translation_fallback_used", name=provider_name(provider)))
 
     def _on_translation_failed(self, track_id: str, kind: str):
         """번역이 비어 있는 이유를 상태 줄에 표시"""

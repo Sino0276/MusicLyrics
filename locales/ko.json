@@ -15,6 +15,8 @@
   "status_overlay_off": "오버레이 숨김 — 검색 대기",
   "translation_service": "번역 서비스",
   "translation_key_placeholder": "{name} API 키 입력",
+  "translation_fallback_hint": "선택한 서비스가 실패하면 키를 넣은 다른 서비스, Google 순으로 번역합니다. Claude는 쓴 만큼 비용이 듭니다.",
+  "translation_fallback_used": "{name} 번역으로 대신 표시했습니다",
   "translation_error_no_key": "번역하려면 설정에서 번역 서비스의 API 키를 입력하세요",
   "translation_error_auth": "번역 실패 — API 키가 올바르지 않습니다",
   "translation_error_quota": "번역 실패 — 번역 서비스의 사용량 또는 잔액이 부족합니다",

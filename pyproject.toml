@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 translate = [
     "anthropic>=2.25",          # Claude 번역 (DeepL은 requests만 사용)
+    "deep-translator>=1.11.4",  # Google 번역 (키 없이 쓰는 마지막 대안)
     "sudachipy>=0.6.8",         # 일본어 문맥별 읽기 분석
     "sudachidict_core",         # sudachipy 사전 (약 190MB)
     "pykakasi>=2.2.1",          # 로마자 변환, sudachipy 미설치 시 대체

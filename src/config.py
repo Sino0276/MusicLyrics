@@ -52,9 +52,9 @@ class TranslationConfig:
     deepl_api_key: str = ""
     claude_api_key: str = ""
 
-    def api_key(self) -> str:
-        """선택한 서비스의 API 키"""
-        return getattr(self, f"{self.provider}_api_key", "").strip()
+    def api_key(self, provider: str) -> str:
+        """서비스의 API 키. 키가 필요 없는 서비스는 빈 문자열"""
+        return getattr(self, f"{provider}_api_key", "").strip()
 
 
 @dataclass

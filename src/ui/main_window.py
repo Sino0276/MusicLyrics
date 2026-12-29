@@ -27,8 +27,15 @@ from src.ui.library import LibraryPage
 _LANG_CODES = ["ko", "en", "ja"]
 _LANG_NAMES = ["한국어", "English", "日本語"]
 
-# 번역 서비스 표시 순서 (lyrics.translators.PROVIDERS의 키)
-_TRANSLATORS = {"deepl": "DeepL", "claude": "Claude"}
+# API 키를 넣어 쓰는 번역 서비스 (lyrics.translators.PROVIDERS의 키)
+_KEY_TRANSLATORS = ("deepl", "claude")
+_PROVIDER_NAMES = {"deepl": "DeepL", "claude": "Claude", "google": "Google"}
+
+
+def provider_name(provider: str) -> str:
+    """번역 서비스의 표시 이름"""
+    return _PROVIDER_NAMES.get(provider, provider)
+
 
 _NAV_IDS = ["now_playing", "library", "settings", "themes", "help"]
 _NAV_ICONS = ["♫", "☰", "⚙", "◉", "?"]
@@ -89,7 +96,9 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(self._build_sidebar())
 
         content_frame = QWidget()
-        content_frame.setStyleSheet(f"background-color: {BG_DARK};")
+        # 이름으로 한정하지 않으면 안쪽 버튼·카드의 테마 배경까지 덮어씀
+        content_frame.setObjectName("contentFrame")
+        content_frame.setStyleSheet(f"#contentFrame {{ background-color: {BG_DARK}; }}")
         content_layout = QVBoxLayout(content_frame)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
@@ -201,7 +210,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._lyrics_view, 1)
         return page
 
-    def _build_page_settings(self) -> QScrollArea:
+    def _build_page_settings(self) -> QWidget:
         """설정 페이지 — 언어에 맞는 텍스트로 빌드"""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -400,20 +409,26 @@ class MainWindow(QMainWindow):
             card_hk.add_widget(row)
         grid.addWidget(card_hk, 2, 1)
 
-        # 저장 버튼
+        scroll.setWidget(container)
+
+        # 저장 버튼 — 스크롤 위치와 관계없이 항상 보이도록 스크롤 영역 밖에 배치
         btn_save = QPushButton(tr("save"))
         btn_save.setObjectName("primaryBtn")
         btn_save.setFixedWidth(100)
         btn_save.clicked.connect(self._save_settings)
         btn_row = QWidget()
         btn_hl = QHBoxLayout(btn_row)
-        btn_hl.setContentsMargins(0, 0, 0, 0)
+        btn_hl.setContentsMargins(20, 10, 20, 10)
         btn_hl.addStretch()
         btn_hl.addWidget(btn_save)
-        grid.addWidget(btn_row, 3, 0, 1, 2)
 
-        scroll.setWidget(container)
-        return scroll
+        page = QWidget()
+        page_vl = QVBoxLayout(page)
+        page_vl.setContentsMargins(0, 0, 0, 0)
+        page_vl.setSpacing(0)
+        page_vl.addWidget(scroll, 1)
+        page_vl.addWidget(btn_row)
+        return page
 
     def _add_service_rows(self, card: SectionCard):
         """허용 서비스 체크박스 + 구분 실패 경고"""
@@ -433,36 +448,43 @@ class MainWindow(QMainWindow):
         self._lbl_service_warning.setVisible(self._service_warning)
 
     def _add_translation_rows(self, card: SectionCard):
-        """번역 서비스 선택 + 서비스별 API 키 (선택한 서비스의 키만 표시)"""
+        """먼저 쓸 번역 서비스 선택 + 서비스별 API 키 (자동 전환에 쓰이므로 모두 표시)"""
         cfg = self._cfg.translation
         combo = QComboBox()
-        for provider, name in _TRANSLATORS.items():
-            combo.addItem(name, provider)
+        for provider in _KEY_TRANSLATORS:
+            combo.addItem(provider_name(provider), provider)
         combo.setCurrentIndex(max(0, combo.findData(cfg.provider)))
         card.add_row(tr("translation_service"), combo)
 
-        key_edits: dict[str, QLineEdit] = {}
-        for provider, name in _TRANSLATORS.items():
+        for provider in _KEY_TRANSLATORS:
+            name = provider_name(provider)
             field = f"{provider}_api_key"
             edit = QLineEdit(getattr(cfg, field))
             edit.setPlaceholderText(tr("translation_key_placeholder", name=name))
             edit.setEchoMode(QLineEdit.Password)
             edit.textChanged.connect(lambda v, f=field: setattr(cfg, f, v.strip()))
             edit.editingFinished.connect(self._refresh_translation)
-            edit.setVisible(provider == cfg.provider)
-            card.add_widget(edit)
-            key_edits[provider] = edit
+            row = QWidget()
+            hl = QHBoxLayout(row)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.addWidget(QLabel(f"{name} API Key"))
+            hl.addWidget(edit)
+            card.add_widget(row)
+
+        hint = QLabel(tr("translation_fallback_hint"))
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        card.add_widget(hint)
 
         def _on_provider_changed(_index: int):
             cfg.provider = combo.currentData()
-            for provider, edit in key_edits.items():
-                edit.setVisible(provider == cfg.provider)
             self._refresh_translation()
 
         combo.currentIndexChanged.connect(_on_provider_changed)
 
     def _refresh_translation(self):
-        """번역 설정 변경을 현재 곡에 반영"""
+        """번역 설정 변경을 저장하고 현재 곡에 반영"""
+        save_config(self._cfg)
         if self._ctrl:
             self._ctrl.refresh_translation()
 

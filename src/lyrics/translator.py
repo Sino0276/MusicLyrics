@@ -1,7 +1,7 @@
 """가사 번역·발음 조율.
 
 발음(pronounce.py)은 로컬에서 바로 만들어 먼저 보내고, 번역(translators/)은 온라인
-결과가 오면 이어서 보낸다. 실패한 번역은 저장하지 않아 다음 재생 때 다시 시도한다.
+결과가 오면 이어서 보낸다. 선택한 서비스가 실패하면 다음 서비스로 넘어간다. 실패한 번역은 저장하지 않아 다음 재생 때 다시 시도한다.
 """
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from src.config import TranslationConfig
 from src.lyrics import cache as lyric_cache
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.pronounce import pronounce
-from src.lyrics.translators import PROVIDERS
+from src.lyrics.translators import PROVIDERS, fallback_order
 from src.lyrics.translators.base import (
-    AUTH, BUSY, QUOTA, TranslationError, TranslationRequest,
+    AUTH, BUSY, NO_KEY, QUOTA, TranslationError, TranslationRequest,
 )
 
 # 오류 뒤 같은 설정으로 다시 요청하기까지 기다리는 시간 (초)
@@ -29,18 +29,20 @@ class LyricsTranslator(QObject):
 
     translation_ready(track_id, [(pron|None, trans|None), …])는 발음만 준비됐을 때와
     번역까지 끝났을 때 각각 발생한다.
-    translation_failed(track_id, 오류 종류)는 번역하지 못했을 때 발생한다.
+    translation_fallback(track_id, 서비스)는 선택한 서비스 대신 다른 서비스로 번역했을 때,
+    translation_failed(track_id, 오류 종류)는 모든 서비스가 실패했을 때 발생한다.
     """
 
     translation_ready = Signal(str, list)
+    translation_fallback = Signal(str, str)
     translation_failed = Signal(str, str)
 
     def __init__(self, config: TranslationConfig):
         super().__init__()
         self._cfg = config
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lyr-xlat")
-        # 최근 오류: (서비스, 키, 오류 종류, 재시도 가능 시각)
-        self._last_error: tuple[str, str, str, float] | None = None
+        # 최근 오류: (서비스, 키) → (오류 종류, 재시도 가능 시각)
+        self._recent_errors: dict[tuple[str, str], tuple[str, float]] = {}
 
     def should_translate(self, src_lang: str, ui_lang: str) -> bool:
         return src_lang[:2] != ui_lang[:2]
@@ -61,12 +63,15 @@ class LyricsTranslator(QObject):
         if translations is None:
             self.translation_ready.emit(track_id, [(p, None) for p in prons])
             try:
-                translations = self._translate(track_id, lines, src_lang, ui_lang, cfg)
+                translations, provider = self._translate(
+                    track_id, lines, src_lang, ui_lang, cfg)
             except TranslationError as e:
                 self.translation_failed.emit(track_id, e.kind)
                 return
             lyric_cache.put_translation(
                 track_id, ui_lang, list(zip(prons, translations)))
+            if provider != cfg.provider:
+                self.translation_fallback.emit(track_id, provider)
         self.translation_ready.emit(track_id, list(zip(prons, translations)))
 
     @staticmethod
@@ -78,44 +83,48 @@ class LyricsTranslator(QObject):
         translations = [row[1] if row else None for row in saved]
         return translations if any(translations) else None
 
-    def _translate(self, track_id: str, lines: list[str], src_lang: str,
-                   ui_lang: str, cfg: TranslationConfig) -> list[str | None]:
-        """빈 줄을 제외하고 번역해 원래 줄 위치에 맞춤"""
-        api_key = cfg.api_key()
-        self._raise_if_cooling_down(cfg.provider, api_key)
-
+    def _translate(self, track_id: str, lines: list[str], src_lang: str, ui_lang: str,
+                   cfg: TranslationConfig) -> tuple[list[str | None], str]:
+        """빈 줄을 제외하고 번역해 원래 줄 위치에 맞춤. (번역, 사용한 서비스) 반환"""
         indices = [i for i, l in enumerate(lines) if l.strip()]
         artist, _, title = track_id.partition("::")
         request = TranslationRequest(
             [lines[i].strip() for i in indices], src_lang, ui_lang, title, artist)
-        try:
-            translated = PROVIDERS[cfg.provider](request, api_key)
-        except TranslationError as e:
-            self._remember_error(cfg.provider, api_key, e.kind)
-            raise
-        except Exception as e:
-            self._remember_error(cfg.provider, api_key, BUSY)
-            raise TranslationError(BUSY, str(e)) from e
+        translated, provider = self._request_in_order(request, cfg)
 
         results: list[str | None] = [None] * len(lines)
         for i, orig, trans in zip(indices, request.lines, translated):
             # 원문과 같은 번역은 표시할 필요 없음
             if trans and trans.strip() and trans.strip().lower() != orig.lower():
                 results[i] = trans.strip()
-        return results
+        return results, provider
 
-    def _raise_if_cooling_down(self, provider: str, api_key: str) -> None:
-        """같은 서비스·키로 방금 실패했으면 요청하지 않고 같은 오류를 돌려줌"""
-        if self._last_error is None:
-            return
-        last_provider, last_key, kind, retry_at = self._last_error
-        if (provider, api_key) == (last_provider, last_key) and time.monotonic() < retry_at:
+    def _request_in_order(self, request: TranslationRequest,
+                          cfg: TranslationConfig) -> tuple[list[str | None], str]:
+        """선택한 서비스부터 차례로 시도. 모두 실패하면 사용자가 고칠 수 있는 오류를 전달"""
+        errors: list[TranslationError] = []
+        for provider in fallback_order(cfg.provider):
+            try:
+                return self._request(provider, cfg.api_key(provider), request), provider
+            except TranslationError as e:
+                errors.append(e)
+        # 키를 넣은 서비스의 오류 → 키 미입력 순으로 알림 (마지막 대안의 오류는 제외)
+        raise next((e for e in errors[:-1] if e.kind != NO_KEY), errors[0])
+
+    def _request(self, provider: str, api_key: str,
+                 request: TranslationRequest) -> list[str | None]:
+        """서비스 한 곳에 요청. 같은 키로 방금 실패했으면 요청하지 않고 같은 오류를 돌려줌"""
+        kind, retry_at = self._recent_errors.get((provider, api_key), ("", 0.0))
+        if kind and time.monotonic() < retry_at:
             raise TranslationError(kind)
-
-    def _remember_error(self, provider: str, api_key: str, kind: str) -> None:
-        if kind in _COOLDOWN_SEC:
-            retry_at = time.monotonic() + _COOLDOWN_SEC[kind]
-            self._last_error = (provider, api_key, kind, retry_at)
+        try:
+            return PROVIDERS[provider](request, api_key)
+        except Exception as e:
+            error = e if isinstance(e, TranslationError) else TranslationError(BUSY, str(e))
+            if error.kind in _COOLDOWN_SEC:
+                self._recent_errors[(provider, api_key)] = (
+                    error.kind, time.monotonic() + _COOLDOWN_SEC[error.kind])
+            raise error from e
 
     def shutdown(self):
         self._pool.shutdown(wait=False, cancel_futures=True)

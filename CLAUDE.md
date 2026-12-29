@@ -18,7 +18,7 @@ python main.py
 python main.py --restart
 
 # 의존성 설치 (syncedlyrics 미설치 시 musixmatch/netease 소스는 자동 비활성)
-pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics anthropic sudachipy sudachidict_core pykakasi pypinyin
+pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics anthropic deep-translator sudachipy sudachidict_core pykakasi pypinyin
 
 # 코어 모듈 빠른 검증 (UI 없이)
 python -c "from src.config import AppConfig; from src.sync.engine import SyncEngine; print('OK')"
@@ -47,7 +47,7 @@ src/
 │   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→병음)
 │   ├── language.py          # 가사 언어 감지
 │   ├── translator.py        # LyricsTranslator: 발음+번역 조율, 캐시, 실패 시 재시도 정책
-│   ├── translators/         # 번역 서비스 (deepl, claude) — PROVIDERS에 등록해 확장
+│   ├── translators/         # 번역 서비스 (deepl, claude, google) — 선택한 서비스부터 PROVIDERS 순서로 자동 전환
 │   ├── fetcher.py           # LyricsFetcher: ThreadPoolExecutor로 비동기 패치
 │   └── sources/
 │       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, timeout 래핑)
