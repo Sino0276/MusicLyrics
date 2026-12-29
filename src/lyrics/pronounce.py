@@ -1,7 +1,7 @@
 """가사 발음 표기.
 
 일본어: 문맥에 맞는 읽기(가타카나, japanese_reading.py)를 구한 뒤 한글/로마자로 변환
-중국어: 병음
+중국어: 한글(chinese_hangul.py) 또는 병음
 ※ sudachipy가 없으면 pykakasi로 대체하고, 둘 다 없으면 발음을 표시하지 않는다.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ import re
 import unicodedata
 from functools import lru_cache
 
+from src.lyrics.chinese_hangul import chinese_to_hangul
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
 
 _JAPANESE = re.compile(r"[ぁ-ゖァ-ヺー一-鿿々]")
@@ -227,7 +228,8 @@ def pronounce(text: str, src_lang: str, ui_lang: str) -> str | None:
             convert = _japanese_to_korean if ui_lang == "ko" else _japanese_to_romaji
             return convert(text)
         if src_lang.startswith("zh"):
-            return _chinese_to_pinyin(text)
+            convert = chinese_to_hangul if ui_lang == "ko" else _chinese_to_pinyin
+            return convert(text)
     except Exception:
         return None
     return None

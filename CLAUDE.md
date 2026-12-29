@@ -44,7 +44,8 @@ src/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
 │   ├── normalizer.py        # 제목/아티스트 정규화, URL slug 생성
 │   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
-│   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→병음)
+│   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→한글/병음)
+│   ├── chinese_hangul.py    # 중국어 → 한글 (외래어 표기법)
 │   ├── japanese_reading.py  # 일본어 단어 읽기를 문맥에 맞게 교정 (예외 단어 추가 위치)
 │   ├── language.py          # 가사 언어 감지
 │   ├── translator.py        # LyricsTranslator: 발음+번역 조율, 캐시, 실패 시 재시도 정책
