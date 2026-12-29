@@ -12,6 +12,7 @@ from src.lyrics.lrc_parser import parse_lrc
 from src.lyrics.matching import Candidate, TrackMatcher
 
 _TIMEOUT = 10
+_MAX_TRIES = 3   # 고른 곡에 싱크 가사가 없을 때 다음 후보까지 확인할 횟수
 # musixmatch + netease 등 여러 소스가 동시에 호출될 수 있어 워커 2개 확보
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="synced")
 atexit.register(_executor.shutdown, wait=False)
@@ -25,15 +26,13 @@ def fetch_synced(
 ) -> Optional[dict]:
     """후보 검색 → 선택 → 싱크(LRC) 가사 받기. 타임아웃/실패/맞는 곡 없음은 None."""
     def _run() -> Optional[str]:
-        chosen = matcher.choose(search())
-        lrc = get_lrc(chosen) if chosen else None
-        if not lrc:
-            return None
-        lines = parse_lrc(lrc)
-        # 싱크 태그가 없는 일반 가사는 사용하지 않음
-        if not lines or not matcher.accepts_lyrics(chosen, [line.text for line in lines]):
-            return None
-        return lrc
+        for candidate in matcher.ranked(search())[:_MAX_TRIES]:
+            lrc = get_lrc(candidate)
+            # 싱크 태그가 없는 일반 가사는 사용하지 않음
+            lines = [line.text for line in parse_lrc(lrc)] if lrc else []
+            if any(text.strip() for text in lines) and matcher.accepts_lyrics(candidate, lines):
+                return lrc
+        return None
 
     try:
         lrc = _executor.submit(_run).result(timeout=_TIMEOUT)

@@ -3,6 +3,7 @@ from typing import Optional
 
 import requests
 
+from src.lyrics.lrc_parser import parse_lrc
 from src.lyrics.matching import Candidate, TrackMatcher
 
 _BASE = "https://lrclib.net/api"
@@ -48,19 +49,31 @@ def _search(params: dict, matcher: TrackMatcher) -> Optional[dict]:
         items = resp.json()
     except Exception:
         return None
-    chosen = matcher.choose(
-        Candidate([item.get("trackName") or ""], [item.get("artistName") or ""],
-                  item.get("duration") or 0, bool(item.get("syncedLyrics")), item)
-        for item in items)
+    candidates = []
+    for item in items:
+        result = _to_result(item)
+        if result:
+            candidates.append(Candidate(
+                [item.get("trackName") or ""], [item.get("artistName") or ""],
+                item.get("duration") or 0, bool(result["lrc_text"]), result))
+    chosen = matcher.choose(candidates)
     if chosen is None:
         return None
-    plain = chosen.data.get("plainLyrics") or ""
-    return _to_result(chosen.data) if matcher.accepts_lyrics(chosen, plain.splitlines()) else None
+    return chosen.data if matcher.accepts_lyrics(chosen, _lines(chosen.data)) else None
 
 
-def _to_result(item: dict) -> dict:
-    return {
-        "lrc_text": item.get("syncedLyrics") or None,
-        "plain_text": item.get("plainLyrics") or None,
-        "source": "lrclib",
-    }
+def _to_result(item: dict) -> Optional[dict]:
+    """등록본 → 결과. 내용이 빈 가사는 없는 것으로 처리"""
+    lrc, plain = item.get("syncedLyrics") or "", item.get("plainLyrics") or ""
+    if not any(line.text.strip() for line in parse_lrc(lrc)):
+        lrc = ""
+    if not lrc and not plain.strip():
+        return None
+    return {"lrc_text": lrc or None, "plain_text": plain or None, "source": "lrclib"}
+
+
+def _lines(result: dict) -> list[str]:
+    """결과의 가사 줄"""
+    if result["lrc_text"]:
+        return [line.text for line in parse_lrc(result["lrc_text"])]
+    return result["plain_text"].splitlines()

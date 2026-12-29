@@ -89,6 +89,12 @@ class LyricsFetcher(QObject):
         # 싱크 가사가 없으면, 도착한 결과 중 plain 보유분을 source_priority 상위로 선택
         plain_cands = [(s, r) for s, r in results.items() if r and r.get("plain_text")]
         if plain_cands:
+            # 커버곡은 원곡 쪽에 싱크 가사가 있을 수 있어 한 번 더 확인
+            if extract_cover_source(track.title):
+                original = self._search_fallbacks(track, artist, title, matcher)
+                if original and original.get("lrc_text"):
+                    lyric_cache.put(track_id, "lrclib", original["lrc_text"], original.get("plain_text"))
+                    return track_id, original["lrc_text"], original.get("plain_text"), "lrclib"
             src, r = min(plain_cands, key=lambda x: _prio(x[0]))
             lyric_cache.put(track_id, src, None, r["plain_text"])
             return track_id, None, r["plain_text"], src
@@ -101,7 +107,18 @@ class LyricsFetcher(QObject):
                 lyric_cache.put(track_id, "azlyrics", None, plain_text)
                 return track_id, None, plain_text, "azlyrics"
 
-        # --- lrclib 폴백 병렬화 ---
+        fb = self._search_fallbacks(track, artist, title, matcher)
+        if fb:
+            lyric_cache.put(track_id, "lrclib", fb.get("lrc_text"), fb.get("plain_text"))
+            return track_id, fb.get("lrc_text"), fb.get("plain_text"), "lrclib"
+
+        # 실패 결과도 캐시에 저장 (10분 TTL 후 재시도 허용)
+        lyric_cache.put(track_id, "none", None, None)
+        return track_id, None, None, "none"
+
+    def _search_fallbacks(self, track: TrackInfo, artist: str, title: str,
+                          matcher: TrackMatcher) -> Optional[dict]:
+        """제목에 적힌 원곡·별칭 정보로 lrclib을 병렬 재검색"""
         # 폴백 1: 커버곡 제목에 박힌 원곡 정보로 재검색 (버추얼 유튜버 커버 등)
         #         예: "무희 (vaundy) / 아오쿠모 린 cover" → 아티스트=vaundy, 곡명=무희
         # 폴백 2: 제목에 "아티스트 - 곡명" 형식 내장 → 실제 아티스트+곡명으로 재검색
@@ -156,14 +173,8 @@ class LyricsFetcher(QObject):
         # 우선순위: 원곡추출(가장 정확) → embedded → 별칭 치환 → title-only
         for fb in fb_results:
             if fb and (fb.get("lrc_text") or fb.get("plain_text")):
-                lrc_text = fb.get("lrc_text")
-                plain_text = fb.get("plain_text")
-                lyric_cache.put(track_id, "lrclib", lrc_text, plain_text)
-                return track_id, lrc_text, plain_text, "lrclib"
-
-        # 실패 결과도 캐시에 저장 (10분 TTL 후 재시도 허용)
-        lyric_cache.put(track_id, "none", None, None)
-        return track_id, None, None, "none"
+                return fb
+        return None
 
     def _fetch_online(self, artist: str, title: str, track: TrackInfo, sources: list, prio) -> tuple:
         """소스들을 병렬 요청하되 도착 순서대로 평가해 싱크 가사를 조기 확정한다.

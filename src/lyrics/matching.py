@@ -1,28 +1,43 @@
 """검색 후보가 재생 중인 곡인지 판정.
 
 제목이 같은 다른 노래를 걸러내는 것이 목적이다. 가수가 일치하면 받아들이고,
-가수를 확인할 수 없으면(커버, 다른 문자로 표기) 제목과 곡 길이로 판단한다.
+확인할 수 없으면(커버, 다른 문자로 표기) 제목이 얼마나 특징적인지와 곡 길이로 판단한다.
 """
 from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import Iterable, Optional, Sequence
 
 from src.lyrics.language import is_chinese_lyrics
-from src.lyrics.normalizer import extract_cover_source, is_cover
+from src.lyrics.normalizer import extract_cover_source, is_cover, normalize_title
 from src.media.base import TrackInfo
 
-_SEPARATORS = re.compile(r"[()\[\]{}（）［］【】「」『』〈〉《》<>/／|｜ㅣ┃,、;&]|\s[-–—xl]\s|\bfeat\.?|\bft\.?", re.I)
+_SEPARATORS = re.compile(r"[()\[\]{}（）［］【】「」『』〈〉《》<>/／|｜ㅣ┃,、;&×#]|\s[-–—xl]\s|\bfeat\.?|\bft\.?", re.I)
 _COVER_WORDS = re.compile(r"歌ってみた|불러\s*보았다|불러봤|弾いてみた")
+
+# 제목을 "곡명 / 원곡 가수 / 커버 가수"처럼 큰 구간으로 나누는 기호 (괄호는 나누지 않음)
+_SEGMENTS = re.compile(r"[/／|｜ㅣ┃]|\s[-–—]\s")
+# 커버한 사람을 적은 부분 (cover by …) — 원곡 정보가 아니므로 제거
+_COVERED_BY = re.compile(r"\bcover(?:ed)?\s+by\b[^/／|｜ㅣ┃()\[\]【】]*", re.I)
+# 유튜브가 자동 생성한 가수 채널의 꼬리말
+_TOPIC_SUFFIX = re.compile(r"\s+-\s+topic\s*$", re.I)
+# 곡명도 가수도 아닌 조각
+_NOISE = re.compile(r"(official)?(cover(ed)?(by)?|mv|musicvideo|video|audio|lyrics?|live|가사|커버|녹화본)")
 
 _SAME_NAME = 0.75         # 같은 이름으로 볼 유사도
 _TITLE_WITH_ARTIST = 0.6  # 가수가 일치할 때 필요한 제목 유사도
 _TITLE_ALONE = 0.85       # 제목만으로 판단할 때 필요한 유사도
 _CLOSE_SEC = 3.0          # 같은 음원으로 볼 길이 차이
 _COVER_SEC = 12.0         # 커버·편곡까지 고려한 길이 차이
+_LOOSE_SEC = 30.0         # 제목이 특징적이어서 같은 노래로 볼 수 있을 때의 길이 차이
+_MIN_CONTAINED_NAME = 4   # 긴 제목 속에서 가수 이름을 찾을 때의 최소 글자 수
+
+_ROMAN_INITIALS = "g kk n d tt r m b pp s ss  j jj ch k t p h".split(" ")
+_ROMAN_VOWELS = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split(" ")
+_ROMAN_FINALS = " k k k n n n t l k m p l l p l m p p t t ng t t k t p t".split(" ")
 
 
 @dataclass(frozen=True)
@@ -43,13 +58,43 @@ def _key(text: str) -> str:
 def _pieces(texts: Iterable[str]) -> set[str]:
     """괄호·구분자로 나눈 조각들. 병기된 원제와 원곡 가수를 각각 비교하기 위함"""
     keys = {_key(part) for text in texts if text for part in (text, *_SEPARATORS.split(text))}
-    return {k for k in keys if k}
+    return {k for k in keys if k and not _NOISE.fullmatch(k)}
+
+
+def _romanize_hangul(text: str) -> str:
+    """한글 이름을 로마자 표기와 비교하기 위한 변환 (아이리 칸나 → airi kanna)"""
+    out = []
+    for c in text:
+        index = ord(c) - 0xAC00
+        if 0 <= index < 11172:
+            out += [_ROMAN_INITIALS[index // 588], _ROMAN_VOWELS[index % 588 // 28], _ROMAN_FINALS[index % 28]]
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def _name_pieces(texts: Iterable[str]) -> set[str]:
+    """가수 이름 조각 + 한글 이름의 로마자 표기"""
+    pieces = _pieces(texts)
+    return pieces | {_romanize_hangul(p) for p in pieces}
+
+
+def _is_distinctive(title: str) -> bool:
+    """다른 노래와 우연히 겹치기 어려운 제목인지. 영문은 흔한 단어가 많아 더 길어야 함"""
+    latin = sum(c.isascii() for c in title)
+    return latin / 15 + (len(title) - latin) / 3 >= 1
 
 
 def _similarity(a: Iterable[str], b: Iterable[str]) -> float:
     """두 조각 집합에서 가장 비슷한 쌍의 유사도"""
     b = list(b)
     return max((SequenceMatcher(None, x, y).ratio() for x in a for y in b), default=0.0)
+
+
+def _own_names(artist: str) -> set[str]:
+    """가수 이름 조각 + 문자별로 나눈 이름 (아카네 리제 akane lize → 아카네리제, akanelize)"""
+    runs = re.findall(r"[A-Za-z][A-Za-z\s]*|[가-힣][가-힣\s]*|[぀-ヿ一-鿿][぀-ヿ一-鿿\s]*", artist)
+    return _pieces([artist, *runs])
 
 
 def _name_words(name: str) -> frozenset[str]:
@@ -77,35 +122,85 @@ class TrackMatcher:
     def __init__(self, track: TrackInfo):
         # 곡 길이는 검색을 시작한 뒤에 채워질 수 있어 필요할 때마다 track에서 읽음
         self._track = track
-        source = extract_cover_source(track.title) or ()
-        self._titles = _pieces([track.title, *source[1:]])
-        self._names = _pieces([track.artist, track.title, *source[:1]])
-        self._artist_words = {_name_words(p) for p in _SEPARATORS.split(track.artist) if p.strip()}
-        self._artist_scripts = _scripts([track.artist])
-        self._is_cover = bool(source) or is_cover(track.title) or bool(_COVER_WORDS.search(track.title))
+        self._artist = _TOPIC_SUFFIX.sub("", track.artist)
+        self._own = _own_names(self._artist)
+        self._artist_words = {_name_words(p) for p in _SEPARATORS.split(self._artist) if p.strip()}
+        original_artist, original_title = extract_cover_source(track.title) or ("", "")
+        self._names = _name_pieces([self._artist, track.title, original_artist])
+        # 자기 이름의 일부를 다른 가수로 착각하지 않도록 이름을 뺀 제목
+        self._title_without_own = _key(track.title)
+        for name in sorted(self._own, key=len, reverse=True):
+            self._title_without_own = self._title_without_own.replace(name, " ")
+
+        clean = _COVERED_BY.sub(" ", track.title)
+        self._titles = self._without_own(_pieces([clean, normalize_title(track.title), original_title]))
+        # 곡명이 적힌 구간(가수 자신의 이름만 있는 구간을 뺀 첫 구간)과 나머지 구간
+        segments = [_pieces([part]) for part in _SEGMENTS.split(clean)]
+        segments = [part for part in map(self._drop_own, segments) if part]
+        self._main_titles = segments[0] if segments else self._titles
+        self._other_parts = set().union(*segments[1:]) - self._main_titles
+
+        self._is_cover = is_cover(track.title) or bool(_COVER_WORDS.search(track.title))
         text = track.artist + track.title
         self._may_be_chinese = (re.search(r"[一-鿿]", text) is not None
                                 and re.search(r"[぀-ヿ가-힣]", text) is None)
 
+    def _drop_own(self, pieces: set[str]) -> set[str]:
+        """제목에 함께 적힌 가수 자신의 이름을 제외 (로마자는 우연히 겹치기 쉬워 4자부터 포함 검사)"""
+        def has_own(piece: str) -> bool:
+            return any(n == piece or n in piece and len(n) >= (4 if n.isascii() else 2) for n in self._own)
+        return {p for p in pieces if not has_own(p)}
+
+    def _without_own(self, pieces: set[str]) -> set[str]:
+        """가수 이름을 뺀 제목 조각. 곡명이 가수 이름과 같으면 그대로 사용"""
+        return self._drop_own(pieces) or pieces
+
     def choose(self, candidates: Iterable[Candidate]) -> Optional[Candidate]:
         """받아들일 수 있는 후보 중 가장 잘 맞는 것. 없으면 None"""
-        accepted = [c for c in candidates if self.accepts(c)]
-        return max(accepted, key=self._rank, default=None)
+        return next(iter(self.ranked(candidates)), None)
+
+    def ranked(self, candidates: Iterable[Candidate]) -> list[Candidate]:
+        """받아들일 수 있는 후보를 잘 맞는 순서로 정렬"""
+        return sorted(filter(self.accepts, candidates), key=self._rank, reverse=True)
 
     def accepts(self, candidate: Candidate) -> bool:
-        gap = self._duration_gap(candidate)
-        title = self._title_similarity(candidate)
+        """후보가 재생 중인 곡인지. 가수와 제목이 뒤바뀐 등록본도 가수가 확인되면 허용"""
         if self.artist_matches(candidate):
-            if title >= _TITLE_WITH_ARTIST:
-                return True
-            # 제목이 다른 문자로 적혀 비교할 수 없는 경우
-            comparable = _scripts(self._titles) & _scripts(candidate.titles)
-            return not comparable and (gap is None or gap <= _CLOSE_SEC)
-        if title < _TITLE_ALONE:
+            return self._title_fits(candidate)
+        swapped = self._swapped(candidate)
+        if self.artist_matches(swapped) and self._title_similarity(swapped) >= _TITLE_ALONE:
+            return True
+        return self._accepts_unverified(candidate)
+
+    def _title_fits(self, candidate: Candidate) -> bool:
+        """가수가 일치하는 후보의 제목 확인"""
+        if self._title_similarity(candidate) >= _TITLE_WITH_ARTIST:
+            return True
+        # 제목이 다른 문자로 적혀 비교할 수 없으면 길이로만 확인
+        gap = self._duration_gap(candidate)
+        comparable = _scripts(self._titles) & _scripts(candidate.titles)
+        return not comparable and gap is not None and gap <= _CLOSE_SEC
+
+    def _accepts_unverified(self, candidate: Candidate) -> bool:
+        """가수를 확인하지 못한 후보: 제목이 같고 길이나 다른 정보가 어긋나지 않아야 함"""
+        gap = self._duration_gap(candidate)
+        shared = self._shared_titles(candidate)
+        if any(_is_distinctive(t) for t in shared):
+            return gap is None or gap <= _LOOSE_SEC
+        if not self._main_titles.intersection(shared):
             return False
-        if self._is_cover or not self._artist_scripts & _scripts(candidate.artists):
-            return gap is None or gap <= _COVER_SEC
-        return gap is not None and gap <= _CLOSE_SEC
+        if gap is not None and gap <= _CLOSE_SEC:
+            return True
+        # 제목에서 곡명을 뺀 나머지(커버는 대개 원곡 가수) 또는 재생 정보의 가수와
+        # 같은 문자로 적힌 이름인데 다르면 동명이곡
+        names = [self._artist]
+        if self._is_cover:
+            names = [p for p in self._main_titles | self._other_parts if not any(t in p for t in shared)]
+        if _scripts(names) & _scripts(candidate.artists):
+            return False
+        if gap is None:
+            return not (self._is_cover and self._other_parts)
+        return gap <= _COVER_SEC
 
     def accepts_lyrics(self, candidate: Candidate, lines: list[str]) -> bool:
         """가수를 확인하지 못한 후보의 가사가 중국어인데 중국 노래로 볼 근거가 없으면 거절"""
@@ -116,10 +211,31 @@ class TrackMatcher:
         """후보의 가수가 재생 정보의 가수 또는 제목에 적힌 원곡 가수와 같은지"""
         if any(_name_words(name) in self._artist_words for name in candidate.artists):
             return True
-        return _similarity(_pieces(candidate.artists), self._names) >= _SAME_NAME
+        # 가수명이 곡명과 같은 후보는 우리 쪽 곡명과 겹쳐 보일 뿐이므로 제외
+        names = _name_pieces(candidate.artists) - {_key(t) for t in candidate.titles}
+        if _similarity(names, self._names) >= _SAME_NAME:
+            return True
+        # 구분자 없이 제목에 섞여 있는 경우
+        return any(len(n) >= _MIN_CONTAINED_NAME and n in self._title_without_own for n in names)
+
+    @staticmethod
+    def _swapped(candidate: Candidate) -> Candidate:
+        """가수와 제목을 맞바꾼 후보"""
+        return replace(candidate, titles=candidate.artists, artists=candidate.titles)
+
+    def _title_pairs(self, candidate: Candidate) -> tuple[set[str], set[str]]:
+        """비교할 제목 조각. 후보의 가수 이름은 제목이 아니므로 제외"""
+        names = _pieces(candidate.artists)
+        theirs = _pieces(candidate.titles)
+        return self._titles - names or self._titles, theirs - names or theirs
 
     def _title_similarity(self, candidate: Candidate) -> float:
-        return _similarity(self._titles, _pieces(candidate.titles))
+        return _similarity(*self._title_pairs(candidate))
+
+    def _shared_titles(self, candidate: Candidate) -> list[str]:
+        """양쪽에 거의 같게 적힌 제목 조각"""
+        ours, theirs = self._title_pairs(candidate)
+        return [t for t in ours if _similarity([t], theirs) >= _TITLE_ALONE]
 
     def _duration_gap(self, candidate: Candidate) -> Optional[float]:
         """길이 차이(초). 어느 한쪽이라도 모르면 None"""

@@ -43,6 +43,7 @@ src/
 ├── lyrics/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
 │   ├── normalizer.py        # 제목/아티스트 정규화, URL slug 생성
+│   ├── matching.py          # TrackMatcher: 검색 후보가 재생 중인 곡인지 판정 (모든 소스 공유)
 │   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
 │   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→한글/병음)
 │   ├── chinese_hangul.py    # 중국어 → 한글 (외래어 표기법)
@@ -91,7 +92,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 그래도 없으면 azlyrics(최후 수단) → lrclib 폴백(원곡추출/embedded/title-only). 캐시 히트 시 즉시 반환
-- **소스 추가 확장점**: `fetcher._fetch_parallel`의 `_fetchers` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용
+- **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리
+- **소스 추가 확장점**: `fetcher._fetch_parallel`의 `_fetchers` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
 
 ### 설정 파일 위치
 
