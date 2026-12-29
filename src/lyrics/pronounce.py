@@ -1,23 +1,21 @@
 """가사 발음 표기.
 
-일본어: 형태소 분석으로 문맥에 맞는 읽기(가타카나)를 구한 뒤 한글/로마자로 변환
+일본어: 문맥에 맞는 읽기(가타카나, japanese_reading.py)를 구한 뒤 한글/로마자로 변환
 중국어: 병음
 ※ sudachipy가 없으면 pykakasi로 대체하고, 둘 다 없으면 발음을 표시하지 않는다.
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 from functools import lru_cache
 
-# ── 읽기 보정 ─────────────────────────────────────────────────────────────
-
-# 사전은 격식체 읽기를 주지만 가사에서는 대개 이렇게 읽는 단어
-_READING_OVERRIDES = {"私": "ワタシ", "明日": "アシタ"}
-# 조사로 쓰일 때 소리가 달라지는 글자
-_PARTICLE_READINGS = {"は": "ワ", "へ": "エ"}
+from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
 
 _JAPANESE = re.compile(r"[ぁ-ゖァ-ヺー一-鿿々]")
-_KANJI = re.compile(r"[一-鿿々]")
+_HALF_WIDTH_KANA = re.compile(r"[ｦ-ﾟ]+")
+# 글자와 합쳐지지 않고 남은 탁점 (あ゙ 등)
+_LOOSE_VOICING_MARKS = re.compile(r"[\u3099\u309a゛゜]")
 # 가사에 병기된 독음: 本気(マジ) → マジ
 _FURIGANA = re.compile(r"([一-鿿々]+)[(（]([ぁ-ゖァ-ヺー]+)[)）]")
 
@@ -96,6 +94,12 @@ def kana_to_hangul(kana: str) -> str:
 
 # ── 일본어 읽기 ───────────────────────────────────────────────────────────
 
+def _normalize_kana(text: str) -> str:
+    """반각 가타카나와 분리된 탁점을 일반 가나로 통일"""
+    text = _HALF_WIDTH_KANA.sub(lambda m: unicodedata.normalize("NFKC", m[0]), text)
+    return _LOOSE_VOICING_MARKS.sub("", unicodedata.normalize("NFC", text))
+
+
 def _to_katakana(text: str) -> str:
     return "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in text)
 
@@ -132,35 +136,37 @@ def _kakasi_words(text: str) -> list[str]:
 
 
 def _attaches(pos: tuple, prev_pos: tuple | None, prev_surface: str) -> bool:
-    """앞 단어에 붙여 쓸 형태소인지 (조사, 어미, 보조용언 등)"""
+    """앞 단어에 붙여 쓸 형태소인지 (조사, 어미, 보조용언, 수를 세는 단위 등)"""
     if prev_pos is None or pos[1] == "括弧開":
         return False
     if prev_pos[1] == "括弧開":
         return True
     if pos[0] in ("助詞", "助動詞", "接尾辞", "補助記号") or prev_pos[0] == "接頭辞":
         return True
+    if (prev_pos[1] == "数詞" or prev_surface == "何") and (pos[1] == "数詞" or is_counter(pos)):
+        return True
     # 生きて+いる, じゃ+ない 처럼 앞말에 기대는 용언
     return (pos[0] in ("動詞", "形容詞") and pos[1] == "非自立可能"
             and (prev_pos[0] in ("動詞", "助動詞") or prev_surface in ("て", "で", "ちゃ", "じゃ")))
 
 
-def _read_morpheme(morph, next_surface: str) -> str:
-    """형태소 하나의 읽기. 영어·숫자·기호는 원문 유지"""
+def _dictionary_reading(morph) -> str:
+    """사전의 읽기. 영어·숫자·기호는 원문 유지"""
     surface = morph.surface()
     if not _JAPANESE.search(surface):
         return surface
-    if surface in _READING_OVERRIDES:
-        return _READING_OVERRIDES[surface]
-    if surface in _PARTICLE_READINGS and morph.part_of_speech()[0] == "助詞":
-        return _PARTICLE_READINGS[surface]
-    if surface == "何" and next_surface == "も":
-        return "ナニ"
-    if not _KANJI.search(surface):
+    if not KANJI.search(surface):
         return _to_katakana(surface)
     reading = morph.reading_form()
-    if not reading or _KANJI.search(reading):
+    if not reading or KANJI.search(reading):
         return "".join(_kakasi_words(surface))
     return reading
+
+
+def _analyze(text: str, tokenizer) -> list[Word]:
+    """형태소로 나누고 문맥에 맞는 읽기를 붙임 (공백 형태소 포함)"""
+    return resolve([Word(m.surface(), m.part_of_speech(), _dictionary_reading(m))
+                    for m in tokenizer.tokenize(text)])
 
 
 def japanese_words(text: str) -> list[str] | None:
@@ -177,19 +183,15 @@ def japanese_words(text: str) -> list[str] | None:
 
     words: list[str] = []
     prev_pos, prev_surface = None, ""
-    morphs = list(tokenizer.tokenize(text))
-    for i, morph in enumerate(morphs):
-        surface, pos = morph.surface(), morph.part_of_speech()
-        if not surface.strip():
+    for word in _analyze(text, tokenizer):
+        if not word.surface.strip():
             prev_pos, prev_surface = None, ""
             continue
-        next_surface = morphs[i + 1].surface() if i + 1 < len(morphs) else ""
-        reading = _read_morpheme(morph, next_surface)
-        if words and _attaches(pos, prev_pos, prev_surface):
-            words[-1] += reading
+        if words and _attaches(word.pos, prev_pos, prev_surface):
+            words[-1] += word.reading
         else:
-            words.append(reading)
-        prev_pos, prev_surface = pos, surface
+            words.append(word.reading)
+        prev_pos, prev_surface = word.pos, word.surface
     return words
 
 
@@ -217,6 +219,7 @@ def _chinese_to_pinyin(text: str) -> str | None:
 
 def pronounce(text: str, src_lang: str, ui_lang: str) -> str | None:
     """가사 한 줄의 발음 표기. 표기할 필요가 없거나 변환할 수 없으면 None"""
+    text = _normalize_kana(text)
     if not _JAPANESE.search(text):
         return None   # 영어·한글만 있는 줄
     try:
