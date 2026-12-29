@@ -69,6 +69,7 @@ class AppController(QObject):
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
         # 번역 완료 → 오버레이 발음/번역 라벨 반영
         self._translator.translation_ready.connect(self._on_translation_ready)
+        self._translator.translation_failed.connect(self._on_translation_failed)
 
     # ------------------------------------------------------------------
     # 생명주기
@@ -180,6 +181,11 @@ class AppController(QObject):
         if track_id != self._current_track_id:
             return
         self._overlay.set_translations(translations)
+
+    def _on_translation_failed(self, track_id: str):
+        """번역 서버 오류 — 번역이 비어 있는 이유를 상태 줄에 표시"""
+        if track_id == self._current_track_id:
+            self._main_window.set_status(tr("status_translation_failed"))
 
     def _on_fetch_failed(self, track_id: str):
         if track_id != self._current_track_id:

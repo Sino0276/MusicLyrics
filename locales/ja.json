@@ -13,6 +13,7 @@
   "status_plain": "歌詞表示中 ({source}, 非同期)",
   "status_not_found": "歌詞が見つかりません",
   "status_overlay_off": "オーバーレイ非表示 — 検索待機",
+  "status_translation_failed": "歌詞を表示中 — 翻訳サーバーが応答しないため翻訳を表示できません",
   "status_saved": "設定を保存しました",
   "lyrics_view_label": "現在の歌詞",
   "section_general": "⚙  一般設定",

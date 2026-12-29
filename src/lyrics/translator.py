@@ -1,18 +1,17 @@
-"""가사 번역 + 발음 표기 모듈.
+"""가사 번역 모듈 (발음 표기는 pronounce.py).
 
-언어 감지(문자 범위 기반) → 발음 + 번역(deep-translator)
-- 일본어 + 한국어 UI  → 한글 음역 (링고, 사쿠라 …)
-- 일본어 + 영어 UI    → 헵번 로마자 (ringo, sakura …)
-- 중국어              → 병음 (píng guǒ …)
-※ 세 라이브러리(deep-translator / pykakasi / pypinyin) 모두 선택 의존성
+발음은 로컬에서 바로 만들어 먼저 보내고, 번역은 온라인 결과가 오면 이어서 보낸다.
+번역에 실패한 곡은 저장하지 않아 다음 재생 때 다시 시도한다.
+※ deep-translator는 선택 의존성
 """
 from __future__ import annotations
 
-import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QObject, Signal
 
 from src.lyrics import cache as lyric_cache
+from src.lyrics.pronounce import pronounce
 
 _DEST_MAP: dict[str, str] = {"ko": "ko", "en": "en", "ja": "ja"}
 
@@ -37,181 +36,11 @@ def detect_lyrics_lang(lines: list[str]) -> str:
     return _detect_script(sample)
 
 
-# ── 한글 음절 조작 헬퍼 ────────────────────────────────────────────────────
-
-def _is_hangul_syllable(ch: str) -> bool:
-    return "가" <= ch <= "힣"
-
-
-def _add_batchim(syllable: str, jamo: str) -> str:
-    """받침 없는 한글 음절에 받침(ㄴ/ㅁ/ㅇ) 추가."""
-    code = ord(syllable) - 0xAC00
-    if code < 0 or code > 11171 or code % 28 != 0:
-        return syllable                       # 이미 받침 있거나 한글 아님
-    jamo_idx = {"ㄴ": 4, "ㅁ": 16, "ㅇ": 21}.get(jamo)
-    if jamo_idx is None:
-        return syllable
-    return chr(ord(syllable) + jamo_idx)
-
-
-def _nasal_standalone(jamo: str) -> str:
-    """받침을 붙일 앞 음절이 없을 때 독립 음절로 변환."""
-    return {"ㄴ": "은", "ㅁ": "음", "ㅇ": "응"}.get(jamo, "은")
-
-
-# ── 헵번 → 한글 음역 변환표 ────────────────────────────────────────────────
-
-# 긴 패턴부터 매칭해야 하므로 리스트 순서가 중요
-_ROMAJI_KO_LIST: list[tuple[str, str]] = [
-    # 4-char
-    ("tchi", "치"),
-    # 3-char (복합 자음)
-    ("sha",  "샤"), ("shi", "시"), ("shu", "슈"), ("she", "셰"), ("sho", "쇼"),
-    ("chi",  "치"), ("cha", "차"), ("chu", "추"), ("cho", "초"),
-    ("tsu",  "츠"),
-    ("kya",  "캬"), ("kyu", "큐"), ("kyo", "쿄"),
-    ("nya",  "냐"), ("nyu", "뉴"), ("nyo", "뇨"),
-    ("hya",  "햐"), ("hyu", "휴"), ("hyo", "효"),
-    ("mya",  "먀"), ("myu", "뮤"), ("myo", "묘"),
-    ("rya",  "랴"), ("ryu", "류"), ("ryo", "료"),
-    ("gya",  "갸"), ("gyu", "규"), ("gyo", "교"),
-    ("bya",  "뱌"), ("byu", "뷰"), ("byo", "뵤"),
-    ("pya",  "퍄"), ("pyu", "퓨"), ("pyo", "표"),
-    ("dya",  "댜"), ("dyu", "듀"), ("dyo", "됴"),
-    # 2-char
-    ("ka", "카"), ("ki", "키"), ("ku", "쿠"), ("ke", "케"), ("ko", "코"),
-    ("sa", "사"), ("su", "스"), ("se", "세"), ("so", "소"),
-    ("ta", "타"), ("te", "테"), ("to", "토"),
-    ("na", "나"), ("ni", "니"), ("nu", "누"), ("ne", "네"), ("no", "노"),
-    ("ha", "하"), ("hi", "히"), ("fu", "후"), ("he", "헤"), ("ho", "호"),
-    ("ma", "마"), ("mi", "미"), ("mu", "무"), ("me", "메"), ("mo", "모"),
-    ("ya", "야"), ("yu", "유"), ("yo", "요"),
-    ("ra", "라"), ("ri", "리"), ("ru", "루"), ("re", "레"), ("ro", "로"),
-    ("wa", "와"), ("wi", "위"), ("we", "웨"), ("wo", "오"),
-    ("ga", "가"), ("gi", "기"), ("gu", "구"), ("ge", "게"), ("go", "고"),
-    ("za", "자"), ("ji", "지"), ("zu", "즈"), ("ze", "제"), ("zo", "조"),
-    ("da", "다"), ("de", "데"), ("do", "도"), ("di", "디"), ("du", "두"),
-    ("ba", "바"), ("bi", "비"), ("bu", "부"), ("be", "베"), ("bo", "보"),
-    ("pa", "파"), ("pi", "피"), ("pu", "푸"), ("pe", "페"), ("po", "포"),
-    # 1-char 모음
-    ("a", "아"), ("i", "이"), ("u", "우"), ("e", "에"), ("o", "오"),
-]
-_ROMAJI_KO = {r: k for r, k in _ROMAJI_KO_LIST}
-
-
-def _hepburn_chunk_to_ko(hep: str) -> str:
-    """헵번 로마자 문자열(단어 전체)을 한글 음역으로 변환.
-
-    pykakasi는 한 단어 전체를 하나의 hepburn 문자열로 반환하므로
-    ん(n)이 'ringo' 안에 묻혀 있다. 테이블 매칭 실패 후 남은 'n'을 ん으로 처리.
-    """
-    s = hep.lower()
-    # っ 이중 자음 처리: kka→ka, tte→te 등
-    s = re.sub(r"([bcdfghjklmnpqrstvwxyz])\1", r"\1", s)
-
-    result: list[str] = []
-    i = 0
-    while i < len(s):
-        # 테이블에서 가장 긴 패턴부터 시도
-        matched = False
-        for length in (4, 3, 2, 1):
-            chunk = s[i : i + length]
-            if chunk in _ROMAJI_KO:
-                result.append(_ROMAJI_KO[chunk])
-                i += length
-                matched = True
-                break
-
-        if not matched:
-            if s[i] == "n":
-                # 테이블에 매칭 안 된 'n' = ん
-                # 뒤따르는 자음으로 비음 종류 결정
-                next_ch = s[i + 1] if i + 1 < len(s) else ""
-                if next_ch in ("k", "g"):
-                    nasal = "ㅇ"    # 연구개 비음 (ng): りんご → 링고
-                elif next_ch in ("m", "p", "b"):
-                    nasal = "ㅁ"    # 양순 비음: さんぽ → 삼포
-                else:
-                    nasal = "ㄴ"    # 기본: だんし → 단시
-
-                # 직전 한글 음절 받침으로 합성
-                if result and _is_hangul_syllable(result[-1][-1]):
-                    last = result[-1]
-                    result[-1] = last[:-1] + _add_batchim(last[-1], nasal)
-                else:
-                    result.append(_nasal_standalone(nasal))
-                i += 1
-            elif s[i] == " ":
-                result.append(" ")
-                i += 1
-            else:
-                i += 1  # 알 수 없는 문자 무시
-    return "".join(result)
-
-
-# ── 일본어 발음 변환 ──────────────────────────────────────────────────────
-
-def _pron_ja_korean(text: str) -> str | None:
-    """일본어 → 한글 음역 (pykakasi 필요).
-
-    pykakasi가 단어 단위로 묶어 반환하므로 ん 처리는
-    _hepburn_chunk_to_ko 내부에서 수행.
-    예) りんご → 링고, さんぽ → 삼포, さくら → 사쿠라
-    """
-    try:
-        import pykakasi  # type: ignore
-        kks = pykakasi.kakasi()
-        segs: list[str] = []
-        for item in kks.convert(text):
-            hep = item.get("hepburn", "")
-            orig = item.get("orig", "")
-            if hep:
-                ko = _hepburn_chunk_to_ko(hep)
-                segs.append(ko if ko else orig)
-            else:
-                segs.append(orig)   # 공백·구두점 통과
-        converted = "".join(segs)
-        return converted if converted.strip() != text.strip() else None
-    except ImportError:
-        return None
-    except Exception:
-        return None
-
-
-def _pron_ja_romaji(text: str) -> str | None:
-    """일본어 → 헵번 로마자 (비한국어 UI용, pykakasi 필요)."""
-    try:
-        import pykakasi  # type: ignore
-        kks = pykakasi.kakasi()
-        roma = " ".join(item["hepburn"] for item in kks.convert(text) if item["hepburn"])
-        return roma if roma.strip() != text.strip() else None
-    except ImportError:
-        return None
-    except Exception:
-        return None
-
-
-def _pron_zh(text: str) -> str | None:
-    """중국어 → 병음 (pypinyin 필요)."""
-    try:
-        from pypinyin import lazy_pinyin  # type: ignore
-        return " ".join(lazy_pinyin(text))
-    except ImportError:
-        return None
-    except Exception:
-        return None
-
-
-def _get_pronunciation(text: str, src_lang: str, target_lang: str = "en") -> str | None:
-    """언어 조합에 따라 적절한 발음 표기 반환."""
-    if src_lang == "ja":
-        return _pron_ja_korean(text) if target_lang == "ko" else _pron_ja_romaji(text)
-    if src_lang in ("zh-CN", "zh-TW", "zh"):
-        return _pron_zh(text)
-    return None
-
-
 # ── 번역 ─────────────────────────────────────────────────────────────────
+
+# 번역 서버가 요청을 거부하면 이 시간 동안 다시 요청하지 않음 (초)
+_COOLDOWN_SEC = 3600.0
+_blocked_until = 0.0
 
 _CHUNK_CHAR_LIMIT = 4500  # GoogleTranslator 단일 요청 ~5000자 제한 여유분
 
@@ -233,42 +62,33 @@ def _make_chunks(texts: list[str]) -> list[list[int]]:
     return chunks
 
 
-def _translate_batch(texts: list[str], dest: str) -> list[str | None]:
-    """deep-translator 번역 — 여러 줄을 개행으로 묶어 요청 수 최소화.
+def _translate_batch(texts: list[str], dest: str) -> list[str | None] | None:
+    """여러 줄을 개행으로 묶어 번역. 서버 오류로 끝내지 못하면 None
 
-    translate_batch 는 줄마다 순차 HTTP 요청을 보내 느리므로,
-    한계 길이 내에서 줄들을 \\n 으로 결합해 한 번에 번역한다.
-    번역 후 줄 수가 어긋난 청크만 줄 단위로 폴백한다.
+    줄마다 요청하면 느리고 차단되기 쉬우므로, 응답은 왔지만 줄 수가 어긋난
+    묶음만 줄 단위로 다시 번역한다. 오류가 나면 바로 멈추고 한동안 쉰다.
     """
+    global _blocked_until
+    if time.monotonic() < _blocked_until:
+        return None
     try:
         from deep_translator import GoogleTranslator  # type: ignore
     except ImportError:
-        return [None] * len(texts)
+        return None
 
     translator = GoogleTranslator(source="auto", target=dest)
     results: list[str | None] = [None] * len(texts)
-
-    for chunk in _make_chunks(texts):
-        block = "\n".join(texts[i] for i in chunk)
-        try:
-            translated = translator.translate(block)
-        except Exception:
-            translated = None
-
-        parts = translated.split("\n") if translated else []
-        if len(parts) == len(chunk):
-            # 줄 수 일치 — 안전하게 1:1 매핑
+    try:
+        for chunk in _make_chunks(texts):
+            translated = translator.translate("\n".join(texts[i] for i in chunk))
+            parts = translated.split("\n") if translated else []
+            if len(parts) != len(chunk):
+                parts = [translator.translate(texts[i]) for i in chunk]
             for idx, part in zip(chunk, parts):
-                results[idx] = part if part.strip() else None
-        else:
-            # 줄 수 어긋남(병합/누락) — 해당 청크만 줄 단위 폴백
-            for idx in chunk:
-                try:
-                    r = translator.translate(texts[idx])
-                except Exception:
-                    r = None
-                results[idx] = r if (r and r.strip()) else None
-
+                results[idx] = part if part and part.strip() else None
+    except Exception:
+        _blocked_until = time.monotonic() + _COOLDOWN_SEC
+        return None
     return results
 
 
@@ -277,74 +97,66 @@ def _translate_batch(texts: list[str], dest: str) -> list[str | None]:
 class LyricsTranslator(QObject):
     """가사 번역·발음을 백그라운드 스레드에서 수행.
 
-    완료 시 translation_ready(track_id, [(pron|None, trans|None), …]) 시그널 발생.
+    translation_ready(track_id, [(pron|None, trans|None), …])는 발음만 준비됐을 때와
+    번역까지 끝났을 때 각각 발생한다. 번역에 실패하면 translation_failed가 발생한다.
     """
 
     translation_ready = Signal(str, list)
+    translation_failed = Signal(str)
 
     def __init__(self):
         super().__init__()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lyr-xlat")
-        self._cache: dict[str, list[tuple[str | None, str | None]]] = {}
 
     def should_translate(self, src_lang: str, ui_lang: str) -> bool:
         return src_lang[:2] != ui_lang[:2]
 
     def translate_async(self, track_id: str, lines: list[str], ui_lang: str):
-        """비동기 번역 요청. 메모리/디스크 캐시 히트 시 재번역 생략."""
-        key = f"{track_id}::{ui_lang}"
-        # 1) 메모리 캐시 — 즉시 반환
-        if key in self._cache:
-            self.translation_ready.emit(track_id, self._cache[key])
-            return
+        """비동기 번역 요청"""
+        self._pool.submit(self._run, track_id, list(lines), ui_lang)
 
-        def _run():
-            # 2) 디스크 캐시(SQLite) — 재시작/재생 반복 시 재번역 방지
-            cached = lyric_cache.get_translation(track_id, ui_lang)
-            if cached is not None:
-                self._cache[key] = cached
-                self.translation_ready.emit(track_id, cached)
-                return
-            # 3) 실제 번역 후 양쪽 캐시에 저장
-            result = self._do_translate(track_id, lines, ui_lang)
-            self._cache[key] = result
-            lyric_cache.put_translation(track_id, ui_lang, result)
-            self.translation_ready.emit(track_id, result)
-
-        self._pool.submit(_run)
-
-    def _do_translate(
-        self, track_id: str, lines: list[str], ui_lang: str
-    ) -> list[tuple[str | None, str | None]]:
+    def _run(self, track_id: str, lines: list[str], ui_lang: str):
+        """발음 → 저장된 번역 → 온라인 번역 순으로 처리"""
         src_lang = detect_lyrics_lang(lines)
-        dest = _DEST_MAP.get(ui_lang, ui_lang)
-
         if not self.should_translate(src_lang, ui_lang):
-            return [(None, None)] * len(lines)
+            return
+        # 발음은 빠르고 규칙이 개선될 수 있으므로 저장된 값 대신 매번 새로 만듦
+        prons = [pronounce(l.strip(), src_lang, ui_lang) for l in lines]
 
-        non_empty = [(i, l.strip()) for i, l in enumerate(lines) if l.strip()]
-        results: list[tuple[str | None, str | None]] = [(None, None)] * len(lines)
+        translations = self._load_saved(track_id, lines, ui_lang)
+        if translations is None:
+            self.translation_ready.emit(track_id, [(p, None) for p in prons])
+            translations = self._translate_lines(lines, ui_lang)
+            if translations is None:
+                self.translation_failed.emit(track_id)
+                return
+            lyric_cache.put_translation(
+                track_id, ui_lang, list(zip(prons, translations)))
+        self.translation_ready.emit(track_id, list(zip(prons, translations)))
 
-        if not non_empty:
-            return results
+    @staticmethod
+    def _load_saved(track_id: str, lines: list[str], ui_lang: str) -> list | None:
+        """저장된 번역. 가사와 줄 수가 다르거나 전부 비어 있으면(과거 실패) None"""
+        saved = lyric_cache.get_translation(track_id, ui_lang)
+        if not saved or len(saved) != len(lines):
+            return None
+        translations = [row[1] if row else None for row in saved]
+        return translations if any(translations) else None
 
-        texts = [t for _, t in non_empty]
-
-        # 발음: 로컬 변환 (API 불필요)
-        prons = [_get_pronunciation(t, src_lang, ui_lang) for t in texts]
-
-        # 번역: 줄들을 개행으로 묶어 요청 수 최소화 (보통 1~2회)
-        translations = _translate_batch(texts, dest)
-
-        for (i, orig), pron, trans in zip(non_empty, prons, translations):
-            if trans and trans.strip().lower() == orig.strip().lower():
-                trans = None
-            results[i] = (pron, trans)
-
+    @staticmethod
+    def _translate_lines(lines: list[str], ui_lang: str) -> list[str | None] | None:
+        """빈 줄을 제외하고 번역해 원래 줄 위치에 맞춤. 실패 시 None"""
+        indices = [i for i, l in enumerate(lines) if l.strip()]
+        texts = [lines[i].strip() for i in indices]
+        translated = _translate_batch(texts, _DEST_MAP.get(ui_lang, ui_lang))
+        if translated is None:
+            return None
+        results: list[str | None] = [None] * len(lines)
+        for i, orig, trans in zip(indices, texts, translated):
+            # 원문과 같은 번역은 표시할 필요 없음
+            if trans and trans.strip().lower() != orig.lower():
+                results[i] = trans
         return results
 
-    def clear_cache(self):
-        self._cache.clear()
-
     def shutdown(self):
-        self._pool.shutdown(wait=False)
+        self._pool.shutdown(wait=False, cancel_futures=True)

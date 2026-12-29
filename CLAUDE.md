@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 python main.py
 
 # 의존성 설치 (syncedlyrics 미설치 시 musixmatch/netease 소스는 자동 비활성)
-pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics
+pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics deep-translator sudachipy sudachidict_core pykakasi pypinyin
 
 # 코어 모듈 빠른 검증 (UI 없이)
 python -c "from src.config import AppConfig; from src.sync.engine import SyncEngine; print('OK')"
@@ -40,6 +40,8 @@ src/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
 │   ├── normalizer.py        # 제목/아티스트 정규화, URL slug 생성
 │   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
+│   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→병음)
+│   ├── translator.py        # LyricsTranslator: 번역 + 실패 시 재시도 정책
 │   ├── fetcher.py           # LyricsFetcher: ThreadPoolExecutor로 비동기 패치
 │   └── sources/
 │       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, timeout 래핑)

@@ -13,6 +13,7 @@
   "status_plain": "Lyrics loaded ({source}, no sync)",
   "status_not_found": "Lyrics not found",
   "status_overlay_off": "Overlay hidden — search paused",
+  "status_translation_failed": "Lyrics shown — translation service is not responding",
   "status_saved": "Settings saved",
   "lyrics_view_label": "Current Lyrics View",
   "section_general": "⚙  General & System",

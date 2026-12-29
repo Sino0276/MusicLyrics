@@ -13,6 +13,7 @@
   "status_plain": "가사 표시 중 ({source}, 미싱크)",
   "status_not_found": "가사를 찾을 수 없습니다",
   "status_overlay_off": "오버레이 숨김 — 검색 대기",
+  "status_translation_failed": "가사 표시 중 — 번역 서버가 응답하지 않아 번역을 표시하지 못합니다",
   "status_saved": "설정 저장 완료",
   "lyrics_view_label": "현재 가사 뷰",
   "section_general": "⚙  일반 설정",
