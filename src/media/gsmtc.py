@@ -26,8 +26,10 @@ try:
 except ImportError:
     _AVAILABLE = False
 
-# 세션 재판정 주기 (초)
+# 세션 재판정 주기 (초). 곡 변경은 이벤트로 바로 감지하고, 이 주기는 이벤트가 없는 변화를 확인
 _POLL_SEC = 0.5
+_PENDING_POLL_SEC = 0.1   # 창 제목이 바뀌기를 기다리는 동안의 주기
+_SETTLE_SEC = 0.05        # 연달아 오는 변경 이벤트를 한 번에 처리하기 위한 대기
 
 
 @dataclass
@@ -53,6 +55,7 @@ class GsmtcWorker(QObject):
         super().__init__()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._running = False
+        self._wake: Optional[asyncio.Event] = None   # 다음 판정을 앞당기는 신호
 
         # 재생 위치 추정 (자체 잠금으로 스레드 안전)
         self._tracker = PositionTracker()
@@ -116,34 +119,54 @@ class GsmtcWorker(QObject):
     # ------------------------------------------------------------------
 
     async def _async_main(self):
+        self._wake = asyncio.Event()
         manager = await _Manager.request_async()
 
         def _on_sessions_changed(_sender, _args):
             self._sessions_dirty = True
+            self._request_refresh()
 
         token = manager.add_sessions_changed(_on_sessions_changed)
 
         # 창 제목은 변경 이벤트가 없으므로 주기적으로 세션을 다시 판정
         while self._running:
+            self._wake.clear()
+            pending = False
             try:
-                await self._refresh(manager)
+                pending = await self._refresh(manager)
             except Exception:
                 self._sessions_dirty = True
-            await asyncio.sleep(_POLL_SEC)
+            await self._wait_for_change(_PENDING_POLL_SEC if pending else _POLL_SEC)
 
         try:
             manager.remove_sessions_changed(token)
         except Exception:
             pass
 
-    async def _refresh(self, manager):
-        """세션별 허용 여부를 판정하고, 따라갈 세션을 골라 연결"""
+    async def _wait_for_change(self, timeout: float):
+        """변경 이벤트가 오거나 시간이 지날 때까지 대기"""
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout)
+            await asyncio.sleep(_SETTLE_SEC)
+        except asyncio.TimeoutError:
+            pass
+
+    def _request_refresh(self):
+        """이벤트 핸들러(다른 스레드)에서 호출 — 주기를 기다리지 않고 바로 다시 판정"""
+        try:
+            self._loop.call_soon_threadsafe(self._wake.set)
+        except (AttributeError, RuntimeError):
+            pass   # 시작 전이거나 종료 중
+
+    async def _refresh(self, manager) -> bool:
+        """세션별 허용 여부를 판정하고, 따라갈 세션을 골라 연결. 재생 중인 곡의 판정이 보류됐으면 True"""
         if self._sessions_dirty:
             self._sessions_dirty = False
             self._sessions = self._list_sessions(manager)
 
         allowed: list[_Candidate] = []
         pending = False   # 곧 판정될 세션이 있으면 전환/차단을 보류
+        pending_playing = False
         blocked = False
         for session in self._sessions:
             try:
@@ -165,6 +188,7 @@ class GsmtcWorker(QObject):
                     session, props, (app_id, title, artist), service, playing))
             elif decision is Decision.PENDING:
                 pending = pending or playing or is_attached
+                pending_playing = pending_playing or playing
             elif playing or is_attached:
                 blocked = True
 
@@ -178,6 +202,7 @@ class GsmtcWorker(QObject):
             if not self._blocked:
                 self._blocked = True
                 self.media_blocked.emit()
+        return pending_playing
 
     @staticmethod
     def _list_sessions(manager) -> list:
@@ -227,6 +252,7 @@ class GsmtcWorker(QObject):
         def _props_changed(_s, _a):
             # 곡이 바뀌면 허용 여부부터 다시 판정해야 하므로 표시만 남김
             self._props_dirty = True
+            self._request_refresh()
 
         def _timeline_changed(s, _a):
             self._fetch_timeline(s)
@@ -258,12 +284,17 @@ class GsmtcWorker(QObject):
         self._session_tokens = []
 
     async def _emit_track(self, props):
-        """재생 정보를 TrackInfo로 변환해 알림"""
+        """재생 정보를 TrackInfo로 변환해 알림. 가사 검색이 늦지 않도록 썸네일은 나중에 읽음"""
         track = TrackInfo(
             title=props.title or "",
             artist=props.artist or "",
             album=props.album_title or "",
         )
+
+        if track.is_valid():
+            self._track = track
+            self._fill_duration(self._timeline_end)
+            self.track_changed.emit(track)
 
         # 썸네일 읽기 (별도 emit)
         try:
@@ -274,11 +305,6 @@ class GsmtcWorker(QObject):
                     track.thumbnail_data = thumb_bytes
         except Exception:
             pass
-
-        if track.is_valid():
-            self._track = track
-            self._fill_duration(self._timeline_end)
-            self.track_changed.emit(track)
 
     def _fill_duration(self, end: float):
         """현재 곡의 길이를 채움. 곡이 바뀐 직후에는 이전 곡의 길이가 남아 있으므로 제외"""

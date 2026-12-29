@@ -4,11 +4,9 @@
 싱크 가사가 여럿이면 source_priority 순서로, 하나도 없으면 plain 가사를 사용한다.
 실패한 검색도 캐시에 저장해 재시도를 줄인다.
 """
-import queue
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, Signal
 
@@ -21,7 +19,12 @@ from src.lyrics.normalizer import (
     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
     split_trailing_paren,
 )
+from src.lyrics.race import SearchRace, run_in_background
 from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
+
+# 검색 전에 미리 준비할 수 있는 소스
+_WARM_UPS = {"netease": netease.warm_up, "lrclib": lrclib.warm_up, "musixmatch": musixmatch.warm_up}
+_LAST_RANK = 1000   # 다른 모든 결과보다 뒤에 두는 순위
 
 
 class LyricsFetcher(QObject):
@@ -35,6 +38,16 @@ class LyricsFetcher(QObject):
         super().__init__(parent)
         self._cfg = cfg
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lyrics")
+        self.prepare_next()
+
+    def prepare_next(self) -> None:
+        """다음 검색이 바로 시작되도록 라이브러리와 서버 연결을 미리 준비.
+
+        서버가 몇 분 안에 연결을 끊으므로 곡이 끝날 무렵 다시 호출한다.
+        """
+        for source, warm_up in _WARM_UPS.items():
+            if source in self._cfg.source_priority:
+                run_in_background(warm_up)
 
     def fetch_async(self, track: TrackInfo) -> None:
         """가사를 백그라운드 스레드에서 비동기로 패치"""
@@ -47,11 +60,10 @@ class LyricsFetcher(QObject):
     # ------------------------------------------------------------------
 
     def _fetch_blocking(self, track: TrackInfo) -> tuple:
-        """캐시 → 로컬 → 온라인 병렬(싱크 조기 반환) → azlyrics → 커버곡 폴백 순서로 시도"""
+        """캐시 → 로컬 → 온라인 순서로 시도"""
         track_id = track.track_id()
         artist = normalize_artist(track.artist)
         title = normalize_title(track.title)
-        matcher = TrackMatcher(track)
 
         # 캐시 히트 (실패 캐시는 TTL 만료 시 None 반환해 재시도)
         cached = lyric_cache.get(track_id)
@@ -68,170 +80,99 @@ class LyricsFetcher(QObject):
                 lyric_cache.put(track_id, "local", lrc_text, plain_text)
                 return track_id, lrc_text, plain_text, "local"
 
-        priority = self._cfg.source_priority
-
-        def _prio(src):
-            # source_priority 인덱스 (작을수록 우선, 목록에 없으면 맨 뒤)
-            return priority.index(src) if src in priority else len(priority)
-
-        # 온라인 소스 병렬 요청 (genius는 API 키가 있을 때만)
-        active = [
-            s for s in ("lrclib", "musixmatch", "netease", "genius")
-            if s in priority and (s != "genius" or bool(self._cfg.genius_api_key))
-        ]
-        # 도착 순으로 평가 — 싱크 가사가 우선순위상 확정되면 즉시 반환(나머지 안 기다림)
-        synced_choice, results = self._fetch_online(artist, title, track, active, _prio)
-        if synced_choice:
-            src, r = synced_choice
-            lyric_cache.put(track_id, src, r["lrc_text"], r.get("plain_text"))
-            return track_id, r["lrc_text"], r.get("plain_text"), src
-
-        # 싱크 가사가 없으면, 도착한 결과 중 plain 보유분을 source_priority 상위로 선택
-        plain_cands = [(s, r) for s, r in results.items() if r and r.get("plain_text")]
-        if plain_cands:
-            # 커버곡은 원곡 쪽에 싱크 가사가 있을 수 있어 한 번 더 확인
-            if extract_cover_source(track.title):
-                original = self._search_fallbacks(track, artist, title, matcher)
-                if original and original.get("lrc_text"):
-                    lyric_cache.put(track_id, "lrclib", original["lrc_text"], original.get("plain_text"))
-                    return track_id, original["lrc_text"], original.get("plain_text"), "lrclib"
-            src, r = min(plain_cands, key=lambda x: _prio(x[0]))
-            lyric_cache.put(track_id, src, None, r["plain_text"])
-            return track_id, None, r["plain_text"], src
-
-        # AZLyrics 최후 수단
-        if "azlyrics" in priority:
-            az_result = azlyrics.fetch(artist, title)
-            if az_result and az_result.get("plain_text"):
-                plain_text = az_result["plain_text"]
-                lyric_cache.put(track_id, "azlyrics", None, plain_text)
-                return track_id, None, plain_text, "azlyrics"
-
-        fb = self._search_fallbacks(track, artist, title, matcher)
-        if fb:
-            lyric_cache.put(track_id, "lrclib", fb.get("lrc_text"), fb.get("plain_text"))
-            return track_id, fb.get("lrc_text"), fb.get("plain_text"), "lrclib"
+        found = self.search_online(artist, title, track)
+        if found:
+            source, result = found
+            lrc_text, plain_text = result.get("lrc_text"), result.get("plain_text")
+            lyric_cache.put(track_id, source, lrc_text, plain_text)
+            return track_id, lrc_text, plain_text, source
 
         # 실패 결과도 캐시에 저장 (10분 TTL 후 재시도 허용)
         lyric_cache.put(track_id, "none", None, None)
         return track_id, None, None, "none"
 
-    def _search_fallbacks(self, track: TrackInfo, artist: str, title: str,
-                          matcher: TrackMatcher) -> Optional[dict]:
-        """제목에 적힌 원곡·별칭 정보로 lrclib을 병렬 재검색"""
-        # 폴백 1: 커버곡 제목에 박힌 원곡 정보로 재검색 (버추얼 유튜버 커버 등)
-        #         예: "무희 (vaundy) / 아오쿠모 린 cover" → 아티스트=vaundy, 곡명=무희
-        # 폴백 2: 제목에 "아티스트 - 곡명" 형식 내장 → 실제 아티스트+곡명으로 재검색
-        #         (YouTube 채널명이 GSMTC artist로 잡히는 경우)
-        # 폴백 3: 아티스트/제목에 병기된 로마자·한글 별칭(괄호)으로 재검색
-        #         예: "진주 (jinju)" / "난 괜찮아 (i will survive)" → jinju / i will survive
-        #         (소스가 원어 대신 별칭 표기로 등록된 경우 대응)
-        # 폴백 4: title-only 재검색 — 커버곡/채널명 artist 케이스 모두 동일 호출이므로 1회로 통합
-        cover_src = extract_cover_source(track.title)  # 원본 제목(노이즈 포함)에 적용
-        embedded = extract_artist_from_title(title)
-        alias_artist_pair = split_trailing_paren(track.artist)  # 원본 아티스트(노이즈 포함)에 적용
-        alias_title_pair = split_trailing_paren(track.title)    # 원본 제목(노이즈 포함)에 적용
-        has_alias = bool(alias_artist_pair or alias_title_pair)
-        fb_results = [None, None, None, None]  # [cover_src, embedded, alias_swap, title_only]
+    def search_online(self, artist: str, title: str, track: TrackInfo,
+                      fallbacks: bool = True) -> Optional[tuple[str, dict]]:
+        """온라인 소스를 동시에 검색해 (소스, 결과) 반환. 없으면 None.
 
-        def _run_cover_src():
-            # 1차: 원곡 아티스트+곡명, 2차: 곡명만(아티스트가 한글 음차라 불일치할 때 대응)
-            cs_artist = normalize_artist(cover_src[0])
-            r = lrclib.fetch(cs_artist, cover_src[1], "", track.duration, matcher)
-            if not (r and (r.get("lrc_text") or r.get("plain_text"))):
-                r = lrclib.search_by_title(cover_src[1], matcher)
-            fb_results[0] = r
-
-        def _run_embedded():
-            emb_artist = normalize_artist(embedded[0])
-            fb_results[1] = lrclib.fetch(emb_artist, embedded[1], "", track.duration, matcher)
-
-        def _run_alias_swap():
-            # 병기 표기가 있는 쪽만 별칭으로 바꾸고, 없는 쪽은 기존 정규화값을 그대로 쓴다.
-            # 아티스트+제목을 짝지어 조회(느슨한 title-only 재시도는 하지 않음) —
-            # 별칭만으로 동명이곡에 오매칭되는 위험을 피하기 위함.
-            alias_artist = normalize_artist(alias_artist_pair[1]) if alias_artist_pair else artist
-            alias_title = normalize_title(alias_title_pair[1]) if alias_title_pair else title
-            fb_results[2] = lrclib.fetch(alias_artist, alias_title, "", track.duration, matcher)
-
-        def _run_title_only():
-            fb_results[3] = lrclib.search_by_title(title, matcher)
-
-        fb_threads = []
-        if cover_src:
-            fb_threads.append(threading.Thread(target=_run_cover_src, daemon=True))
-        if embedded:
-            fb_threads.append(threading.Thread(target=_run_embedded, daemon=True))
-        if has_alias:
-            fb_threads.append(threading.Thread(target=_run_alias_swap, daemon=True))
-        fb_threads.append(threading.Thread(target=_run_title_only, daemon=True))
-        for t in fb_threads:
-            t.start()
-        for t in fb_threads:
-            t.join()
-
-        # 우선순위: 원곡추출(가장 정확) → embedded → 별칭 치환 → title-only
-        for fb in fb_results:
-            if fb and (fb.get("lrc_text") or fb.get("plain_text")):
-                return fb
-        return None
-
-    def _fetch_online(self, artist: str, title: str, track: TrackInfo, sources: list, prio) -> tuple:
-        """소스들을 병렬 요청하되 도착 순서대로 평가해 싱크 가사를 조기 확정한다.
-
-        반환: (synced_choice|None, done)
-          synced_choice: (source, result) — 싱크 가사가 우선순위상 확정된 경우
-          done: {source: result|None} — 그 시점까지 도착한 결과 (plain 폴백용)
-
-        규칙: 현재까지 도착한 싱크 후보 중 최상위(우선순위 p)가 있고, p보다
-        우선순위가 높은 소스가 모두 응답을 끝냈다면 더 기다릴 이유가 없으므로 즉시 확정.
-        → 기본 설정처럼 lrclib이 1순위면 lrclib 싱크가 오는 즉시 반환된다.
-        버려진 느린 소스(예: 죽은 musixmatch)는 데몬 스레드로 백그라운드에서 조용히 종료.
-
-        새 소스는 _fetchers에 한 줄만 추가하면 병렬 + 조기 반환이 자동 적용된다.
+        순위: 설정한 소스 순서 → 제목 속 정보로 재검색 → azlyrics. 싱크 가사를 우선하고,
+        얼마나 기다릴지는 SearchRace가 정한다. fallbacks=False면 주어진 검색어로만 찾는다.
         """
         matcher = TrackMatcher(track)
-        # 소스명 → 호출 함수 매핑 (시그니처 차이를 lambda로 흡수)
-        _fetchers = {
-            "lrclib": lambda: lrclib.fetch(artist, title, track.album, track.duration, matcher),
+        lrclib_search = lrclib.LrclibSearch(matcher)
+        # 새 소스는 여기에 한 줄만 추가하면 병렬 검색과 선택 규칙이 자동 적용됨
+        searches = {
+            "lrclib": lambda: lrclib_search.fetch(artist, title, track.album, track.duration),
             "musixmatch": lambda: musixmatch.fetch(artist, title, matcher),
             "netease": lambda: netease.fetch(artist, title, matcher),
             "genius": lambda: genius.fetch(artist, title, self._cfg.genius_api_key, matcher),
         }
-        active = [s for s in sources if s in _fetchers]
-        if not active:
-            return None, {}
+        priority = self._cfg.source_priority
+        sources = [s for s in priority
+                   if s in searches and (s != "genius" or self._cfg.genius_api_key)]
 
-        # 결과를 도착 순서대로 수거하기 위한 큐 (join 대신 사용)
-        q: queue.Queue = queue.Queue()
+        race = SearchRace()
+        for rank, source in enumerate(sources):
+            race.start(source, source, rank, searches[source])
 
-        def _run(name, fn):
-            try:
-                res = fn()
-            except Exception:
-                res = None
-            q.put((name, res))
+        retry_after = ["lrclib"] if "lrclib" in sources else sources
+        is_cover = extract_cover_source(track.title) is not None
+        retried = tried_azlyrics = not fallbacks
+        while True:
+            # lrclib에 없으면 다른 소스를 기다리지 않고 바로 재검색.
+            # 커버곡은 싱크 없는 가사만 찾았을 때도 원곡의 싱크 가사를 확인
+            if (not retried and not race.is_pending(*retry_after) and not race.found_any("lrc_text")
+                    and (is_cover or not race.found_any("plain_text"))):
+                retried = True
+                for i, search in enumerate(self._fallback_searches(track, artist, title, lrclib_search)):
+                    race.start(("fallback", i), "lrclib", len(sources) + i, search)
+            # azlyrics는 다른 소스가 모두 실패했을 때만 요청
+            if (not tried_azlyrics and "azlyrics" in priority and not race.is_pending(*sources)
+                    and not race.found_any("lrc_text") and not race.found_any("plain_text")):
+                tried_azlyrics = True
+                race.start("azlyrics", "azlyrics", _LAST_RANK, lambda: azlyrics.fetch(artist, title))
 
-        for name in active:
-            threading.Thread(target=_run, args=(name, _fetchers[name]), daemon=True).start()
+            choice = race.choice()
+            if choice or not race.wait():
+                return choice
 
-        pending = set(active)
-        done: dict = {}
-        for _ in range(len(active)):
-            name, res = q.get()        # 다음 응답이 올 때까지 대기 (도착 순)
-            done[name] = res
-            pending.discard(name)
+    @staticmethod
+    def _fallback_searches(track: TrackInfo, artist: str, title: str,
+                           search: lrclib.LrclibSearch) -> list[Callable[[], Optional[dict]]]:
+        """제목에 적힌 원곡·별칭 정보로 lrclib을 다시 찾는 방법들 (정확한 순서)"""
+        cover_src = extract_cover_source(track.title)  # 원본 제목(노이즈 포함)에 적용
+        embedded = extract_artist_from_title(title)
+        alias_artist_pair = split_trailing_paren(track.artist)  # 원본 아티스트(노이즈 포함)에 적용
+        alias_title_pair = split_trailing_paren(track.title)    # 원본 제목(노이즈 포함)에 적용
 
-            # 현재까지 도착한 싱크 후보 중 우선순위 최상위
-            synced = [(s, r) for s, r in done.items() if r and r.get("lrc_text")]
-            if synced:
-                best_src, best_r = min(synced, key=lambda x: prio(x[0]))
-                p = prio(best_src)
-                # 더 높은 우선순위 소스가 모두 끝났으면 즉시 확정
-                if not any(prio(ps) < p for ps in pending):
-                    return (best_src, best_r), done
+        def _by_original():
+            # 커버곡 제목에 박힌 원곡 정보로 재검색 (버추얼 유튜버 커버 등)
+            #   예: "무희 (vaundy) / 아오쿠모 린 cover" → 아티스트=vaundy, 곡명=무희
+            # 아티스트가 한글 음차라 불일치할 때는 곡명만으로 검색
+            return (search.fetch(normalize_artist(cover_src[0]), cover_src[1], "", track.duration)
+                    or search.search_by_title(cover_src[1]))
 
-        return None, done
+        def _by_embedded_artist():
+            # 제목이 "아티스트 - 곡명" 형식 (YouTube 채널명이 artist로 잡히는 경우)
+            return search.fetch(normalize_artist(embedded[0]), embedded[1], "", track.duration)
+
+        def _by_alias():
+            # 병기된 로마자·한글 별칭으로 재검색 (소스가 별칭 표기로 등록된 경우)
+            #   예: "진주 (jinju)" / "난 괜찮아 (i will survive)" → jinju / i will survive
+            # 병기 표기가 있는 쪽만 별칭으로 바꾸고, 없는 쪽은 기존 정규화값을 그대로 쓴다.
+            alias_artist = normalize_artist(alias_artist_pair[1]) if alias_artist_pair else artist
+            alias_title = normalize_title(alias_title_pair[1]) if alias_title_pair else title
+            return search.fetch(alias_artist, alias_title, "", track.duration)
+
+        searches = []
+        if cover_src:
+            searches.append(_by_original)
+        if embedded:
+            searches.append(_by_embedded_artist)
+        if alias_artist_pair or alias_title_pair:
+            searches.append(_by_alias)
+        searches.append(lambda: search.search_by_title(title))
+        return searches
 
     def _try_local(self, artist: str, title: str) -> Optional[tuple]:
         """로컬 폴더에서 LRC/txt 파일 탐색"""

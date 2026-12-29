@@ -183,41 +183,21 @@ def _bypass_cache() -> None:
     lyric_cache.put = lambda *a, **k: None
 
 
-def _active_sources(cfg):
-    """설정된 우선순위에서 실제로 호출 가능한 온라인 소스와 우선순위 함수 반환"""
-    prio_list = cfg.source_priority
-
-    def prio(src):
-        return prio_list.index(src) if src in prio_list else len(prio_list)
-
-    active = [
-        s for s in ("lrclib", "musixmatch", "netease", "genius")
-        if s in prio_list and (s != "genius" or bool(cfg.genius_api_key))
-    ]
-    return active, prio
-
-
-def _query_sources(fetcher, cfg, artist: str, title: str) -> tuple[str, str]:
+def _query_sources(fetcher, artist: str, title: str) -> tuple[str, str]:
     """정규화·폴백 없이 주어진 검색어 그대로 온라인 소스에 질의 → (등급, 소스명).
 
     old 검색어와 new 검색어를 완전히 같은 조건으로 비교하기 위한 경로다.
     """
     from src.media.base import TrackInfo
 
-    active, prio = _active_sources(cfg)
-    if not active:
-        return "none", "-"
     track = TrackInfo(title=title, artist=artist)
-    if not hasattr(fetcher, "_fetch_online"):
-        sys.exit("LyricsFetcher._fetch_online 이 없습니다. fetcher.py 변경에 맞춰 이 스크립트를 갱신하세요.")
-    synced, results = fetcher._fetch_online(artist, title, track, active, prio)
-    if synced:
-        return "synced", synced[0]
-    plains = [(s, r) for s, r in results.items() if r and r.get("plain_text")]
-    if plains:
-        src, _ = min(plains, key=lambda x: prio(x[0]))
-        return "plain", src
-    return "none", "-"
+    if not hasattr(fetcher, "search_online"):
+        sys.exit("LyricsFetcher.search_online 이 없습니다. fetcher.py 변경에 맞춰 이 스크립트를 갱신하세요.")
+    found = fetcher.search_online(artist, title, track, fallbacks=False)
+    if not found:
+        return "none", "-"
+    source, result = found
+    return ("synced" if result.get("lrc_text") else "plain"), source
 
 
 def _full_pipeline(fetcher, artist: str, title: str) -> tuple[str, str]:
@@ -255,7 +235,7 @@ def cmd_probe(args) -> int:
         artist, _, title = args.query.partition("|")
         if not title:
             sys.exit('형식: --query "아티스트|곡명"')
-        grade, src = _query_sources(fetcher, cfg, artist.strip(), title.strip())
+        grade, src = _query_sources(fetcher, artist.strip(), title.strip())
         print(f"{artist.strip()!r} / {title.strip()!r} → {grade} ({src})")
         return 0
 
@@ -277,8 +257,8 @@ def _probe_pairs(fetcher, cfg, args) -> int:
     jobs = [
         (lambda it=it: (
             it,
-            _query_sources(fetcher, cfg, it["old_artist"], it["old_title"]),
-            _query_sources(fetcher, cfg, it["new_artist"], it["new_title"]),
+            _query_sources(fetcher, it["old_artist"], it["old_title"]),
+            _query_sources(fetcher, it["new_artist"], it["new_title"]),
         ))
         for it in items
     ]

@@ -52,8 +52,9 @@ src/
 │   ├── translator.py        # LyricsTranslator: 발음+번역 조율, 캐시, 실패 시 재시도 정책
 │   ├── translators/         # 번역 서비스 (deepl, claude, google) — 선택한 서비스부터 PROVIDERS 순서로 자동 전환
 │   ├── fetcher.py           # LyricsFetcher: ThreadPoolExecutor로 비동기 패치
+│   ├── race.py              # SearchRace: 동시 검색 결과 중 무엇을 언제 보여 줄지 결정 (대기 시간 상수)
 │   └── sources/
-│       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, timeout 래핑)
+│       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, 연결 재사용)
 │       ├── lrclib.py        # LRCLIB API (무료, LRC 제공, 1차 소스)
 │       ├── musixmatch.py    # Musixmatch (syncedlyrics 경유, LRC, 간헐적)
 │       ├── netease.py       # NetEase (syncedlyrics 경유, LRC, 일본/중화권 강점)
@@ -91,9 +92,10 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
-- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 그래도 없으면 azlyrics(최후 수단) → lrclib 폴백(원곡추출/embedded/title-only). 캐시 히트 시 즉시 반환
+- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
 - **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리
-- **소스 추가 확장점**: `fetcher._fetch_parallel`의 `_fetchers` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
+- **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
+- **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
 
 ### 설정 파일 위치
 

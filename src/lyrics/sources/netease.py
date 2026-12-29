@@ -6,6 +6,7 @@ from src.lyrics.matching import Candidate, TrackMatcher
 from . import _synced
 
 _LIMIT = 10
+_SITE = "https://music.163.com/"
 
 
 def _to_candidate(song: dict) -> Candidate:
@@ -20,13 +21,23 @@ def _to_candidate(song: dict) -> Candidate:
     )
 
 
+def _load():
+    """syncedlyrics의 NetEase 제공자 생성"""
+    from syncedlyrics.providers.netease import NetEase
+    return NetEase()
+
+
+def warm_up() -> None:
+    """검색할 때 기다리지 않도록 라이브러리를 불러오고 서버에 미리 접속"""
+    _synced.provider(_load).session.head(_SITE, timeout=5)
+
+
 def fetch(artist: str, title: str, matcher: TrackMatcher) -> Optional[dict]:
     """NetEase에서 싱크 가사 조회. 미설치/타임아웃/실패 시 None."""
     try:
-        from syncedlyrics.providers.netease import NetEase
+        provider = _synced.provider(_load)
     except ImportError:
         return None
-    provider = NetEase()
 
     def _search() -> list[Candidate]:
         params = {"limit": _LIMIT, "type": 1, "offset": 0, "s": f"{artist} {title}".strip()}

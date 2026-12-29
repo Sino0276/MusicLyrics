@@ -23,6 +23,9 @@ from src.ui.main_window import MainWindow, provider_name
 from src.ui.tray import SystemTray
 from src.ui.hotkeys import HotkeyManager
 
+# 곡이 끝나기 이만큼 전에 다음 곡 검색을 준비 (초)
+_PREPARE_BEFORE_END_SEC = 20
+
 
 class AppController(QObject):
     def __init__(self, config: AppConfig):
@@ -31,6 +34,7 @@ class AppController(QObject):
         self._current_track_id: str | None = None
         self._current_track = None  # 재검색용 TrackInfo 보관
         self._current_lines: list[str] = []  # 재번역용 현재 가사
+        self._next_prepared = False  # 다음 곡 검색 준비를 곡마다 한 번만 하기 위함
         self._unknown_notified = False  # 구분 실패 알림을 곡마다 반복하지 않기 위함
 
         # 코어 컴포넌트
@@ -113,6 +117,7 @@ class AppController(QObject):
         self._current_track_id = track_id
         self._current_track = track
         self._current_lines = []
+        self._next_prepared = False
         self._sync.clear()
 
         self._overlay.set_track(track.title, track.artist)
@@ -211,12 +216,22 @@ class AppController(QObject):
 
     def _tick(self):
         """100ms마다 위치를 읽어 가사 상태를 갱신"""
+        pos = self._gsmtc.get_position()
+        self._prepare_next_track(pos)
         if not self._sync.has_lyrics():
             return
-        pos = self._gsmtc.get_position()
         state = self._sync.get_state(pos)
         self._overlay.update_state(state)
         self._main_window.update_lyrics_view(state.current)
+
+    def _prepare_next_track(self, position: float):
+        """곡이 끝날 무렵 다음 곡의 가사 검색을 미리 준비 (오버레이가 숨겨져 있으면 생략)"""
+        track = self._current_track
+        if self._next_prepared or track is None or not self._overlay.isVisible():
+            return
+        if track.duration > 0 and 0 < track.duration - position < _PREPARE_BEFORE_END_SEC:
+            self._next_prepared = True
+            self._fetcher.prepare_next()
 
     # ------------------------------------------------------------------
     # 컨트롤 API (단축키/트레이에서 호출)
