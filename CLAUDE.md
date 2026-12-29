@@ -14,6 +14,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # 앱 실행
 python main.py
 
+# 재시작 (실행 중인 앱을 정상 종료해 설정을 저장한 뒤 새로 시작)
+python main.py --restart
+
 # 의존성 설치 (syncedlyrics 미설치 시 musixmatch/netease 소스는 자동 비활성)
 pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics anthropic sudachipy sudachidict_core pykakasi pypinyin
 
@@ -30,6 +33,7 @@ python -c "from src.config import load_config; from src.app import AppController
 main.py                      # 진입점 — QApplication + AppController.start()
 src/
 ├── app.py                   # AppController: 모든 컴포넌트를 연결하는 중앙 조율자
+├── instance.py              # --restart용 종료 요청 통로 (QLocalServer)
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
