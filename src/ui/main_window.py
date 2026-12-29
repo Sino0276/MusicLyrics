@@ -366,9 +366,7 @@ class MainWindow(QMainWindow):
         self._spn_offset.setRange(-5000, 5000)
         self._spn_offset.setSingleStep(50)
         self._spn_offset.setValue(self._cfg.lyrics.default_offset_ms)
-        self._spn_offset.valueChanged.connect(
-            lambda v: setattr(self._cfg.lyrics, "default_offset_ms", v)
-        )
+        self._spn_offset.valueChanged.connect(self._on_default_offset_changed)
         off_hl.addWidget(self._spn_offset)
         card_lyrics.add_widget(offset_row)
         grid.addWidget(card_lyrics, 0, 1, 2, 1)
@@ -518,6 +516,13 @@ class MainWindow(QMainWindow):
         """설정 토글 → 오버레이 표시 on/off 즉시 반영"""
         if self._ctrl:
             self._ctrl.set_overlay_visible(enabled)
+
+    def _on_default_offset_changed(self, offset_ms: int):
+        """기본 싱크 오프셋 변경 → 컨트롤러에 전달"""
+        if self._ctrl:
+            self._ctrl.set_default_offset(offset_ms)
+        else:
+            self._cfg.lyrics.default_offset_ms = offset_ms
 
     def _on_overlay_size_changed(self):
         w = self._spn_overlay_w.value()

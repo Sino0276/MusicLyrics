@@ -49,6 +49,10 @@ class SyncEngine:
     def has_lyrics(self) -> bool:
         return bool(self._lines or self._plain_lines)
 
+    def is_synced(self) -> bool:
+        """오프셋이 의미 있는 싱크 가사가 로드됐는지 여부"""
+        return bool(self._lines)
+
     def set_offset(self, offset_ms: int) -> None:
         self._offset_ms = offset_ms
 

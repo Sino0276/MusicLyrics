@@ -6,7 +6,7 @@
 - 마우스 휠 → 스크롤 모드, "◎ 현재로" 버튼 → 트래킹 복귀
 - 언어 다를 때: 원본 아래에 발음(히라가나/병음) + 번역 표시
 """
-from PySide6.QtCore import Qt, QPoint, QSize, QRect, Signal, QEvent
+from PySide6.QtCore import Qt, QPoint, QSize, QRect, QTimer, Signal, QEvent
 from PySide6.QtGui import QPainter, QColor, QPainterPath, QPen, QGuiApplication
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QScrollArea, QPushButton, QSizePolicy,
@@ -20,6 +20,7 @@ from src.ui.theme import ACCENT
 _GRIP_SIZE = 18
 _MIN_W = 200
 _MIN_H = 80
+_OFFSET_FLASH_MS = 1800   # 오프셋 조정 직후 강조 표시 시간
 
 
 class LyricsOverlay(QWidget):
@@ -89,6 +90,18 @@ class LyricsOverlay(QWidget):
             "color: rgba(230,237,243,0.55); font-size: 11px;"
         )
         outer.addWidget(self._lbl_track)
+
+        # 싱크 오프셋 표시 (적용 중일 때만 노출)
+        self._lbl_offset = QLabel("")
+        self._lbl_offset.setAlignment(Qt.AlignCenter)
+        self._lbl_offset.hide()
+        outer.addWidget(self._lbl_offset)
+        self._offset_ms = 0
+        # 조정 직후 강조 표시를 되돌리는 타이머
+        self._offset_timer = QTimer(self)
+        self._offset_timer.setSingleShot(True)
+        self._offset_timer.setInterval(_OFFSET_FLASH_MS)
+        self._offset_timer.timeout.connect(self._show_offset_steady)
 
         # 가사 스크롤 영역
         self._scroll = QScrollArea()
@@ -300,10 +313,12 @@ class LyricsOverlay(QWidget):
         self._lbl_track.setText("")
         self._btn_back.hide()
         self._idle = True
+        self._clear_offset()
         self.update()
 
     def set_track(self, title: str, artist: str):
         self._idle = False
+        self._clear_offset()
         self.update()
         self._lbl_track.setText(f"{title}  ·  {artist}" if artist else title)
         self._tracking = True
@@ -352,13 +367,56 @@ class LyricsOverlay(QWidget):
         target = widget.y() - (vp_h - widget.height()) // 2
         sb.setValue(max(0, target))
 
-    def set_paused(self):
+    def set_paused(self, paused: bool):
+        """곡 이름 옆에 일시정지 표시를 붙이거나 제거"""
         if self._idle:
             return
-        self._lbl_track.setText(self._lbl_track.text().rstrip(" ⏸") + " ⏸")
+        name = self._lbl_track.text().removesuffix(" ⏸")
+        self._lbl_track.setText(name + " ⏸" if paused else name)
+
+    # ── 싱크 오프셋 표시 ─────────────────────────────────────────────────
+
+    def set_offset(self, offset_ms: int, flash: bool = False):
+        """적용 중인 오프셋 표시. flash=True면 잠시 강조 (방금 조정한 경우)"""
+        self._offset_ms = offset_ms
+        if flash:
+            self.flash_message(self._offset_text())
+        else:
+            self._show_offset_steady()
+
+    def flash_message(self, text: str):
+        """오프셋 자리에 강조 문구를 잠시 표시"""
+        if self._idle:
+            return
+        self._lbl_offset.setText(text)
+        self._lbl_offset.setStyleSheet(
+            f"color: {ACCENT}; font-size: 14px; font-weight: bold;"
+        )
+        self._lbl_offset.show()
+        self._offset_timer.start()
+
+    def _show_offset_steady(self):
+        """평상시 표시 — 오프셋이 0이면 숨김"""
+        self._offset_timer.stop()
+        self._lbl_offset.setText(self._offset_text())
+        self._lbl_offset.setStyleSheet("color: rgba(0,230,118,0.65); font-size: 11px;")
+        self._lbl_offset.setVisible(self._offset_ms != 0)
+
+    def _offset_text(self) -> str:
+        """오프셋을 초 단위와 방향으로 표현 (+는 가사가 늦게 나옴)"""
+        if self._offset_ms == 0:
+            return tr("offset_zero")
+        key = "offset_later" if self._offset_ms > 0 else "offset_earlier"
+        return tr(key, sec=f"{self._offset_ms / 1000:+g}")
+
+    def _clear_offset(self):
+        """곡이 바뀌거나 비워질 때 이전 곡의 오프셋 표시 제거"""
+        self._offset_ms = 0
+        self._show_offset_steady()
 
     def set_searching(self):
         """가사 검색 중 상태 표시"""
+        self._clear_offset()
         self._clear_labels()
         self._current_idx = -1
         self._tracking = True

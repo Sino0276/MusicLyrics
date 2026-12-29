@@ -129,8 +129,7 @@ class AppController(QObject):
         self._main_window.set_status(tr("status_fetching"))
 
     def _on_playback_changed(self, is_playing: bool):
-        if not is_playing:
-            self._overlay.set_paused()
+        self._overlay.set_paused(not is_playing)
 
     def _on_service_changed(self, service: str):
         """유튜브 뮤직 구분 실패 시 설정 화면과 트레이로 알림"""
@@ -161,6 +160,7 @@ class AppController(QObject):
         offset = self._cfg.track_offsets.get(track_id, self._cfg.lyrics.default_offset_ms)
         self._sync.load_lrc(lines, offset)
         self._overlay.load_lyrics(lines)
+        self._overlay.set_offset(offset)
         # UI 언어와 다른 언어의 가사면 발음+번역 비동기 요청
         texts = [getattr(l, "text", str(l)) for l in lines]
         self._translator.translate_async(track_id, texts, self._cfg.language)
@@ -249,10 +249,23 @@ class AppController(QObject):
         """현재 트랙의 오프셋을 delta_ms만큼 조정하고 즉시 적용"""
         if not self._current_track_id:
             return
-        current = self._cfg.track_offsets.get(self._current_track_id, 0)
-        new_offset = current + delta_ms
+        # 싱크 정보가 없는 가사에는 오프셋이 적용되지 않으므로 이유만 안내
+        if not self._sync.is_synced():
+            self._overlay.flash_message(tr("offset_unavailable"))
+            return
+        # 현재 적용 중인 값(트랙별 값 또는 기본 오프셋)을 기준으로 조정
+        new_offset = self._sync.get_offset() + delta_ms
         self._cfg.track_offsets[self._current_track_id] = new_offset
         self._sync.set_offset(new_offset)
+        self._overlay.set_offset(new_offset, flash=True)
+        save_config(self._cfg)
+
+    def set_default_offset(self, offset_ms: int):
+        """설정 스핀박스에서 호출 — 트랙별 값이 없는 현재 곡에도 즉시 적용"""
+        self._cfg.lyrics.default_offset_ms = offset_ms
+        if self._sync.is_synced() and self._current_track_id not in self._cfg.track_offsets:
+            self._sync.set_offset(offset_ms)
+            self._overlay.set_offset(offset_ms, flash=True)
 
     def set_overlay_size(self, width: int, height: int):
         """설정 스핀박스에서 호출 — 오버레이 크기 직접 지정"""
