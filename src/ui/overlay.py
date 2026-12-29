@@ -120,6 +120,8 @@ class LyricsOverlay(QWidget):
         self._lyrics_layout.setContentsMargins(0, 8, 0, 8)
         self._lyrics_layout.setSpacing(0)
         self._scroll.setWidget(self._lyrics_container)
+        # 가사 로드/번역 표시/글자 크기 변경으로 높이가 바뀌면 현재 줄에 다시 맞춤
+        self._scroll.verticalScrollBar().rangeChanged.connect(self._follow_current)
         outer.addWidget(self._scroll)
 
         # 트래킹 복귀 버튼 (절대 위치, 스크롤 모드에서만 표시)
@@ -357,8 +359,16 @@ class LyricsOverlay(QWidget):
                 if 0 <= nb < len(self._line_labels):
                     self._line_labels[nb].setStyleSheet(self._style_adjacent())
 
-            if self._tracking:
-                self._scroll_to_widget(self._containers[idx])
+        self._follow_current()
+
+    def _follow_current(self, *_):
+        """추적 중이면 현재 줄로 스크롤 (첫 줄 이전이면 맨 위)"""
+        if not self._tracking:
+            return
+        if 0 <= self._current_idx < len(self._containers):
+            self._scroll_to_widget(self._containers[self._current_idx])
+        else:
+            self._scroll.verticalScrollBar().setValue(0)
 
     def _scroll_to_widget(self, widget: QWidget):
         """위젯을 스크롤 뷰 중앙 근처로 이동"""
@@ -465,8 +475,7 @@ class LyricsOverlay(QWidget):
         """트래킹 모드 복귀 — 현재 가사로 즉시 스크롤"""
         self._tracking = True
         self._btn_back.hide()
-        if 0 <= self._current_idx < len(self._containers):
-            self._scroll_to_widget(self._containers[self._current_idx])
+        self._follow_current()
 
     def _enter_scroll_mode(self):
         """수동 스크롤 시작 — 트래킹 해제 + 복귀 버튼 표시"""

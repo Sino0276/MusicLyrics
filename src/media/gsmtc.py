@@ -4,14 +4,13 @@
 Qt Signal로 메인 스레드에 전달한다.
 """
 import asyncio
-import threading
-import time
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
 from PySide6.QtCore import QObject, Signal, QThread
 
 from .base import TrackInfo
+from .position import PositionTracker
 from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
 
 try:
@@ -54,14 +53,9 @@ class GsmtcWorker(QObject):
         super().__init__()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._running = False
-        self._lock = threading.Lock()
 
-        # 위치 외삽용 상태
-        self._position: float = 0.0
-        self._position_ts: float = 0.0   # time.monotonic() 기준
-        self._is_playing: bool = False
-        # 마지막으로 반영한 타임라인의 last_updated_time (stale 통지 판별용)
-        self._timeline_updated = None
+        # 재생 위치 추정 (자체 잠금으로 스레드 안전)
+        self._tracker = PositionTracker()
 
         # 현재 연결된 세션 토큰 (정리용)
         self._session = None
@@ -82,10 +76,7 @@ class GsmtcWorker(QObject):
 
     def get_position(self) -> float:
         """재생 위치를 외삽해 초 단위로 반환 (스레드 안전)"""
-        with self._lock:
-            if not self._is_playing:
-                return self._position
-            return self._position + (time.monotonic() - self._position_ts)
+        return self._tracker.position()
 
     def set_allowed_services(self, services: Iterable[str]) -> None:
         """허용 서비스 변경 — 다음 판정 주기에 반영"""
@@ -206,11 +197,13 @@ class GsmtcWorker(QObject):
         if cand.session is not self._session:
             self._detach_session()
             if new_track:
-                self._reset_position()
+                self._tracker.reset()
             self._attach_session(cand.session)
-            # live=False: 재연결 시 stale 위치로 덮어쓰기 방지
-            await self._fetch_timeline(cand.session, live=False)
+            # 재생 여부를 먼저 알아야 위치에 흐른 시간을 보정할 수 있음
             self._fetch_playback(cand.session)
+            self._fetch_timeline(cand.session)
+        elif new_track:
+            self._tracker.track_changed()
         if new_track or self._props_dirty:
             self._props_dirty = False
             self._track_key = cand.key
@@ -228,8 +221,7 @@ class GsmtcWorker(QObject):
             self._props_dirty = True
 
         def _timeline_changed(s, _a):
-            # 라이브 이벤트 — 사용자 seek 포함, 항상 신뢰
-            asyncio.run_coroutine_threadsafe(self._fetch_timeline(s, live=True), self._loop)
+            self._fetch_timeline(s)
 
         def _playback_changed(s, _a):
             self._fetch_playback(s)
@@ -239,14 +231,6 @@ class GsmtcWorker(QObject):
             session.add_timeline_properties_changed(_timeline_changed),
             session.add_playback_info_changed(_playback_changed),
         ]
-
-    def _reset_position(self):
-        """다른 곡의 세션으로 옮길 때 이전 세션의 위치 추정값을 버림"""
-        with self._lock:
-            self._position = 0.0
-            self._position_ts = 0.0
-            self._is_playing = False
-            self._timeline_updated = None
 
     def _detach_session(self):
         """이전 세션의 이벤트 핸들러 해제"""
@@ -286,57 +270,19 @@ class GsmtcWorker(QObject):
         if track.is_valid():
             self.track_changed.emit(track)
 
-    async def _fetch_timeline(self, session, live: bool = True):
+    def _fetch_timeline(self, session):
+        """플레이어가 알려 준 위치를 추정기에 반영"""
         try:
             tl = session.get_timeline_properties()
-        except Exception:
-            return
-        if not tl:
-            return
-        try:
             pos = tl.position.total_seconds()
+            end = tl.end_time.total_seconds()
         except Exception:
             return
-        # 위치가 실제로 갱신된 시각 — 갱신 없이 위치만 뒤로 점프하면 stale 통지로 판단
         try:
             updated = tl.last_updated_time
         except Exception:
             updated = None
-
-        with self._lock:
-            extrapolated = (
-                self._position + (time.monotonic() - self._position_ts)
-                if self._is_playing else self._position
-            )
-            # last_updated_time이 직전보다 새로우면 실제 갱신(재생 진행/사용자 seek)
-            updated_advanced = (
-                updated is not None and self._timeline_updated is not None
-                and updated > self._timeline_updated
-            )
-
-            if not live and self._position_ts > 0 and pos < extrapolated - 3.0:
-                # 세션 재연결 시 초기 읽기 — GSMTC가 stale(0/시작 시점) 위치를
-                # 반환할 수 있으므로, 외삽 위치보다 3초 이상 뒤면 무시
-                self._advance_timeline_ts(updated)
-                return
-
-            if live and not updated_advanced and pos < extrapolated - 1.0:
-                # 라이브 이벤트라도 last_updated_time 갱신 없이(=중복/stale 통지)
-                # 위치만 뒤로 점프하면 무시 → 가사가 처음으로 튀는 현상 방지.
-                # 실제 seek은 last_updated_time이 갱신되므로 아래에서 정상 반영된다.
-                self._advance_timeline_ts(updated)
-                return
-
-            self._position = pos
-            self._position_ts = time.monotonic()
-            self._advance_timeline_ts(updated)
-
-    def _advance_timeline_ts(self, updated):
-        """last_updated_time을 앞으로만 갱신 (lock 보유 상태에서 호출)"""
-        if updated is None:
-            return
-        if self._timeline_updated is None or updated > self._timeline_updated:
-            self._timeline_updated = updated
+        self._tracker.update(pos, end, updated)
 
     def _fetch_playback(self, session):
         try:
@@ -349,14 +295,7 @@ class GsmtcWorker(QObject):
             is_playing = (pb.playback_status == _PlaybackStatus.PLAYING)
         except Exception:
             return
-        with self._lock:
-            if not is_playing:
-                # 일시정지 시 외삽 없이 현재 위치를 고정
-                self._position = self._position + (
-                    time.monotonic() - self._position_ts
-                ) if self._is_playing else self._position
-                self._position_ts = time.monotonic()
-            self._is_playing = is_playing
+        self._tracker.set_playing(is_playing)
         self.playback_changed.emit(is_playing)
 
     @staticmethod

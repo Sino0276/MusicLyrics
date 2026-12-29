@@ -34,6 +34,7 @@ src/
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
 │   ├── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
+│   ├── position.py          # PositionTracker: 재생 위치 추정 + 잘못된 위치 통지 무시
 │   └── service_filter.py    # ServiceFilter: 재생 서비스 판별(앱 ID/창 제목 대조) + 허용 목록 적용
 ├── lyrics/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
@@ -75,7 +76,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 
 ### 핵심 설계 결정
 
-- **GSMTC 외삽**: `timeline.position + (monotonic() - update_ts)` 로 100ms마다 부드럽게 위치 추정 (GSMTC는 이벤트 기반으로 드물게 push)
+- **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함
 - **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
