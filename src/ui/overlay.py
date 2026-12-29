@@ -34,6 +34,7 @@ class LyricsOverlay(QWidget):
         self._click_through = cfg.click_through
         self._current_idx: int = -1
         self._tracking: bool = True
+        self._idle: bool = False   # True면 창은 유지하되 아무것도 그리지 않음
 
         # 라인별 위젯 (같은 인덱스로 대응)
         self._containers: list[QWidget] = []
@@ -292,7 +293,18 @@ class LyricsOverlay(QWidget):
 
     # ── 공개 업데이트 ────────────────────────────────────────────────────
 
+    def set_idle(self):
+        """표시할 곡이 없음 — 사용자의 표시/숨김 설정은 건드리지 않고 화면만 비움"""
+        self._clear_labels()
+        self._current_idx = -1
+        self._lbl_track.setText("")
+        self._btn_back.hide()
+        self._idle = True
+        self.update()
+
     def set_track(self, title: str, artist: str):
+        self._idle = False
+        self.update()
         self._lbl_track.setText(f"{title}  ·  {artist}" if artist else title)
         self._tracking = True
         self._btn_back.hide()
@@ -341,6 +353,8 @@ class LyricsOverlay(QWidget):
         sb.setValue(max(0, target))
 
     def set_paused(self):
+        if self._idle:
+            return
         self._lbl_track.setText(self._lbl_track.text().rstrip(" ⏸") + " ⏸")
 
     def set_searching(self):
@@ -413,6 +427,8 @@ class LyricsOverlay(QWidget):
         return super().eventFilter(obj, event)
 
     def paintEvent(self, event):
+        if self._idle:
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         path = QPainterPath()

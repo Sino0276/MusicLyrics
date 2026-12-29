@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from src.config import AppConfig, save_config
 from src.i18n import tr, I18n
 from src.media.base import TrackInfo
+from src.media.service_filter import SERVICES
 from src.ui.theme import (
     APP_STYLESHEET, BG_DARK, BG_CARD, BG_SIDEBAR,
     ACCENT, ACCENT_BLUE, TEXT_PRIMARY, TEXT_SECONDARY, BORDER,
@@ -46,6 +47,11 @@ class MainWindow(QMainWindow):
         self._lyrics_view: QLabel | None = None
 
         self._page_library: LibraryPage | None = None
+
+        # 허용 서비스 체크박스 / 유튜브 뮤직 구분 실패 표시 (재빌드 후에도 상태 유지)
+        self._chk_services: dict[str, QCheckBox] = {}
+        self._lbl_service_warning: QLabel | None = None
+        self._service_warning = False
 
         # 단축키/드래그 → UI 동기화 대상 위젯 (페이지 재빌드 시 재할당)
         self._toggle_click_through: ToggleSwitch | None = None
@@ -237,16 +243,7 @@ class MainWindow(QMainWindow):
 
         # Player & API Integration
         card_player = SectionCard(tr("section_player"))
-        src_row = QWidget()
-        src_hl = QHBoxLayout(src_row)
-        src_hl.setContentsMargins(0, 0, 0, 0)
-        src_hl.addWidget(QLabel(tr("primary_audio_source")))
-        src_hl.addStretch()
-        cmb_src = QComboBox()
-        cmb_src.addItems(["Spotify (GSMTC)", "YouTube Music (Web)", "Local Media"])
-        cmb_src.setMinimumWidth(160)
-        src_hl.addWidget(cmb_src)
-        card_player.add_widget(src_row)
+        self._add_service_rows(card_player)
 
         genius_row = QWidget()
         genius_hl = QHBoxLayout(genius_row)
@@ -416,6 +413,23 @@ class MainWindow(QMainWindow):
         scroll.setWidget(container)
         return scroll
 
+    def _add_service_rows(self, card: SectionCard):
+        """허용 서비스 체크박스 + 구분 실패 경고"""
+        card.add_widget(QLabel(tr("allowed_services_label")))
+        self._chk_services = {}
+        for service in SERVICES:
+            chk = QCheckBox(tr(f"service_{service}"))
+            chk.setChecked(service in self._cfg.allowed_services)
+            chk.toggled.connect(self._on_services_changed)
+            card.add_widget(chk)
+            self._chk_services[service] = chk
+
+        self._lbl_service_warning = QLabel(tr("service_unknown_notice"))
+        self._lbl_service_warning.setWordWrap(True)
+        self._lbl_service_warning.setStyleSheet("color: #f0b429; font-size: 11px;")
+        card.add_widget(self._lbl_service_warning)
+        self._lbl_service_warning.setVisible(self._service_warning)
+
     def _build_page_placeholder(self, msg_key: str) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -492,6 +506,14 @@ class MainWindow(QMainWindow):
         else:
             self._cfg.overlay.click_through = enabled
 
+    def _on_services_changed(self, _checked: bool):
+        """허용 서비스 체크박스 → 즉시 반영"""
+        services = [s for s, chk in self._chk_services.items() if chk.isChecked()]
+        if self._ctrl:
+            self._ctrl.set_allowed_services(services)
+        else:
+            self._cfg.allowed_services = services
+
     def _on_overlay_visible_toggled(self, enabled: bool):
         """설정 토글 → 오버레이 표시 on/off 즉시 반영"""
         if self._ctrl:
@@ -567,6 +589,23 @@ class MainWindow(QMainWindow):
         self._lbl_status.setText(tr("status_fetching"))
         if self._page_library:
             self._page_library.set_current_track_id(track.track_id())
+
+    def clear_now_playing(self, status: str):
+        """표시할 곡이 없을 때 상단 패널을 비우고 사유 표시"""
+        self._has_track = False
+        self._lbl_title.setText(tr("no_track"))
+        self._lbl_artist.setText("")
+        self._lbl_status.setText(status)
+        self._album_art.clear_image()
+        self.update_lyrics_view("")
+        if self._page_library:
+            self._page_library.set_current_track_id(None)
+
+    def set_service_warning(self, visible: bool):
+        """유튜브 뮤직 구분 실패 경고 표시/숨김"""
+        self._service_warning = visible
+        if self._lbl_service_warning:
+            self._lbl_service_warning.setVisible(visible)
 
     def set_status(self, msg: str):
         self._lbl_status.setText(msg)

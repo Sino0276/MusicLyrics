@@ -108,6 +108,11 @@ class AlbumArtLabel(QLabel):
             self.styleSheet() + f" color: {TEXT_SECONDARY}; font-size: 28px;"
         )
 
+    def clear_image(self):
+        """이미지를 지우고 기본 아이콘으로 복원"""
+        self.clear()
+        self.setText("♫")
+
     def set_image(self, data: bytes):
         """PNG/JPEG bytes를 표시"""
         px = QPixmap()

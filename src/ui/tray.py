@@ -51,6 +51,10 @@ class SystemTray(QSystemTrayIcon):
 
         self.setContextMenu(menu)
 
+    def notify(self, message: str):
+        """트레이 알림 표시"""
+        self.showMessage(tr("app_name"), message, QSystemTrayIcon.Warning)
+
     def _on_activated(self, reason):
         if reason == QSystemTrayIcon.DoubleClick:
             self._ctrl.show_main_window()

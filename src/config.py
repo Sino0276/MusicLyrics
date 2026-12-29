@@ -4,6 +4,8 @@ from pathlib import Path
 import json
 import sys
 
+from src.media.service_filter import DEFAULT_ALLOWED
+
 CONFIG_PATH = Path.home() / ".lyrics_overlay" / "config.json"
 
 
@@ -49,6 +51,8 @@ class AppConfig:
     launch_on_startup: bool = False
     minimize_to_tray: bool = True
     language: str = "ko"
+    # 가사를 표시할 서비스 (service_filter.SERVICES 중 선택)
+    allowed_services: list = field(default_factory=lambda: list(DEFAULT_ALLOWED))
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     lyrics: LyricsConfig = field(default_factory=LyricsConfig)
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)

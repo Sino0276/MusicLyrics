@@ -13,6 +13,7 @@ from src.i18n import tr
 from src.config import AppConfig, save_config
 from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
+from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
 from src.lyrics.fetcher import LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
@@ -29,6 +30,7 @@ class AppController(QObject):
         self._cfg = config
         self._current_track_id: str | None = None
         self._current_track = None  # 재검색용 TrackInfo 보관
+        self._unknown_notified = False  # 구분 실패 알림을 곡마다 반복하지 않기 위함
 
         # 코어 컴포넌트
         self._sync = SyncEngine()
@@ -43,7 +45,7 @@ class AppController(QObject):
 
         # GSMTC 워커 스레드
         self._gsmtc_thread = QThread()
-        self._gsmtc = GsmtcWorker()
+        self._gsmtc = GsmtcWorker(config.allowed_services)
         self._gsmtc.moveToThread(self._gsmtc_thread)
         self._gsmtc_thread.started.connect(self._gsmtc.run)
 
@@ -58,6 +60,8 @@ class AppController(QObject):
         self._gsmtc.track_changed.connect(self._on_track_changed)
         self._gsmtc.playback_changed.connect(self._on_playback_changed)
         self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
+        self._gsmtc.service_changed.connect(self._on_service_changed)
+        self._gsmtc.media_blocked.connect(self._on_media_blocked)
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
         self._fetcher.fetch_failed.connect(self._on_fetch_failed)
@@ -128,6 +132,26 @@ class AppController(QObject):
         if not is_playing:
             self._overlay.set_paused()
 
+    def _on_service_changed(self, service: str):
+        """유튜브 뮤직 구분 실패 시 설정 화면과 트레이로 알림"""
+        failed = service == UNKNOWN
+        self._main_window.set_service_warning(failed)
+        if failed and not self._unknown_notified:
+            self._unknown_notified = True
+            self._tray.notify(tr("service_unknown_notice"))
+        elif service == YOUTUBE_MUSIC:
+            # 다시 구분되기 시작했으므로 다음 실패는 새로 알림
+            self._unknown_notified = False
+
+    def _on_media_blocked(self):
+        """허용되지 않은 서비스만 재생 중 — 이전 곡의 가사를 비움"""
+        self._current_track_id = None
+        self._current_track = None
+        self._sync.clear()
+        self._overlay.set_idle()
+        self._main_window.set_service_warning(False)
+        self._main_window.clear_now_playing(tr("status_service_blocked"))
+
     def _on_thumbnail(self, data: bytes):
         self._main_window.set_thumbnail(data)
 
@@ -194,6 +218,11 @@ class AppController(QObject):
     def is_overlay_visible(self) -> bool:
         """설정 UI 토글 초기 상태용"""
         return self._overlay.isVisible()
+
+    def set_allowed_services(self, services: list[str]):
+        """설정 체크박스에서 호출 — 가사를 표시할 서비스 변경"""
+        self._cfg.allowed_services = services
+        self._gsmtc.set_allowed_services(services)
 
     def set_click_through(self, enabled: bool):
         """설정 UI / 단축키 공용 — 명시적 활성화/비활성화"""
