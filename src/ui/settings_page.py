@@ -42,7 +42,8 @@ def provider_name(provider: str) -> str:
 class SettingsPage(QWidget):
     """분류별 설정. 언어를 바꾸면 MainWindow가 새로 만듦"""
 
-    saved = Signal()   # 저장 버튼을 누름
+    saved = Signal()         # 저장 버튼을 누름
+    open_themes = Signal()   # 테마 화면 열기를 누름
 
     def __init__(self, cfg: AppConfig, controller=None, category: str = _CATEGORIES[0], parent=None):
         super().__init__(parent)
@@ -151,7 +152,7 @@ class SettingsPage(QWidget):
     # ── 오버레이 ─────────────────────────────────────────────────────────
 
     def _build_overlay(self) -> list[SectionCard]:
-        """표시 여부와 위치, 크기와 투명도"""
+        """표시 여부와 위치, 크기와 투명도, 테마 화면으로 가는 버튼"""
         cfg = self._cfg.overlay
         shown = SectionCard(tr("section_overlay_show"))
         self._toggle_overlay_visible = ToggleSwitch(self._ctrl.is_overlay_visible() if self._ctrl else True)
@@ -175,8 +176,13 @@ class SettingsPage(QWidget):
             size, tr("font_size"), 10, 48, 1, cfg.font_size, self._on_font_size_changed)
         self._spn_opacity = self._add_number(
             size, tr("overlay_opacity"), 10, 100, 1, int(cfg.opacity * 100), self._on_opacity_changed)
-        self._add_hint(size, tr("settings_look_hint"))
-        return [shown, size]
+
+        look = SectionCard(tr("section_overlay_look"))
+        self._add_hint(look, tr("settings_look_hint"))
+        self._btn_themes = QPushButton(tr("settings_open_themes"))
+        self._btn_themes.clicked.connect(self.open_themes)
+        look.add_widget(self._btn_themes)
+        return [shown, size, look]
 
     @staticmethod
     def _add_number(card: SectionCard, label: str, low: int, high: int, step: int, value: int,

@@ -194,12 +194,14 @@
   "settings_hotkeys": "단축키",
   "section_overlay_show": "표시",
   "section_overlay_size": "크기와 투명도",
-  "settings_look_hint": "색, 글꼴, 애니메이션은 왼쪽 끝 메뉴의 테마(◉) 화면에서 바꿉니다.",
+  "settings_look_hint": "색, 글꼴, 줄 전환 애니메이션, 위아래 흐리게는 테마 화면에서 바꿉니다.",
   "section_services": "가사를 표시할 서비스",
   "services_hint": "켠 서비스에서 재생할 때만 가사를 찾아 표시합니다.",
   "section_sources": "가사 소스",
   "source_priority_hint": "위에 있는 소스를 먼저 사용합니다. 끌어서 순서를 바꾸세요.",
   "section_local": "내 가사 파일",
   "section_sync": "싱크",
-  "translation_first": "먼저 쓸 서비스"
+  "translation_first": "먼저 쓸 서비스",
+  "section_overlay_look": "모양과 애니메이션",
+  "settings_open_themes": "테마 화면 열기"
 }

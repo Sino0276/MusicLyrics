@@ -194,12 +194,14 @@
   "settings_hotkeys": "ホットキー",
   "section_overlay_show": "表示",
   "section_overlay_size": "サイズと透明度",
-  "settings_look_hint": "色、フォント、アニメーションは左端のメニューのテーマ(◉)画面で変更します。",
+  "settings_look_hint": "色、フォント、行切り替えアニメーション、上下のぼかしはテーマ画面で変更します。",
   "section_services": "歌詞を表示するサービス",
   "services_hint": "オンにしたサービスで再生しているときだけ歌詞を探して表示します。",
   "section_sources": "歌詞ソース",
   "source_priority_hint": "上にあるソースを優先します。ドラッグで順番を変更できます。",
   "section_local": "自分の歌詞ファイル",
   "section_sync": "同期",
-  "translation_first": "優先するサービス"
+  "translation_first": "優先するサービス",
+  "section_overlay_look": "見た目とアニメーション",
+  "settings_open_themes": "テーマ画面を開く"
 }

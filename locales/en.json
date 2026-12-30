@@ -194,12 +194,14 @@
   "settings_hotkeys": "Hotkeys",
   "section_overlay_show": "Display",
   "section_overlay_size": "Size and opacity",
-  "settings_look_hint": "Change colors, font and animation on the Themes (◉) page in the far left menu.",
+  "settings_look_hint": "Change colors, font, line animation and edge fade on the Themes page.",
   "section_services": "Show lyrics for",
   "services_hint": "Lyrics are searched and shown only while one of these services is playing.",
   "section_sources": "Lyrics sources",
   "source_priority_hint": "Sources at the top are used first. Drag to change the order.",
   "section_local": "My lyrics files",
   "section_sync": "Sync",
-  "translation_first": "Use first"
+  "translation_first": "Use first",
+  "section_overlay_look": "Look and animation",
+  "settings_open_themes": "Open Themes page"
 }

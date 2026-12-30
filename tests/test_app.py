@@ -135,6 +135,14 @@ class AppTest(CacheCase):
         self.app._on_service_changed("youtube_music")
         self.assertNotIn("⚠", settings._buttons["services"].text())
 
+    def test_overlay_settings_open_themes(self):
+        """설정의 오버레이에서 테마 화면으로 이동. 언어를 바꿔 다시 만든 뒤에도 동작"""
+        for _ in range(2):
+            self.window._switch_page("settings")
+            self.window._page_settings._btn_themes.click()
+            self.assertEqual(self.window._current_page_id(), "themes")
+            self.window._retranslate()
+
     def _tray_themes(self) -> dict:
         """트레이의 테마 메뉴를 열었을 때의 항목"""
         self.app._tray.contextMenu().aboutToShow.emit()

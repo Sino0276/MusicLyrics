@@ -192,6 +192,7 @@ class MainWindow(QMainWindow):
         opened = {"category": self._page_settings.category()} if self._page_settings else {}
         page = SettingsPage(self._cfg, self._ctrl, **opened)
         page.set_service_warning(self._service_warning)
+        page.open_themes.connect(lambda: self._switch_page("themes"))
         page.saved.connect(lambda: self._lbl_status.setText(tr("status_saved")))
         return page
 
