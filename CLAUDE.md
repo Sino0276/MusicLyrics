@@ -121,10 +121,13 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것
 - **오버레이 색**: `OverlayColors`에서만 만들고 색을 직접 적지 않음. 오버레이에 새 라벨을 추가하면 `apply_style`에서도 다시 칠할 것. 테마 추가는 `PRESETS` 한 줄과 locales의 `theme_<이름>`
 - **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달
+- **그리기 비용**: 줄마다 그려 둔 그림(`LyricsView._sprites`)을 옮기기만 하고 강조가 바뀌는 줄만 새로 그림. 움직이는 동안에는 글자가 있는 세로 띠(`_band`)만 다시 칠함. 줄의 모습을 바꾸는 항목을 추가하면 `_relayout`을 거치게 해 그림을 버릴 것. 창 전체 크기의 그림을 매 장면 만들면 1600×900에서 CPU를 5배 씀
+- **재생 감지 비용**: 곡 정보 읽기가 가장 비싸므로 `gsmtc._Watched`가 변경 알림이 온 뒤 2초 동안과, 알림을 놓쳤을 때를 대비한 5초 간격으로만 읽음. 0.5초 주기에서는 재생 상태와 창 제목만 확인
+- **발음 사전 메모리**: pykakasi 사전은 메모리를 약 100MB 쓰므로 곡마다 `pronounce_lines`가 끝나면 내리고, 찾은 단어는 기억해 둠. 가사 전체의 발음은 `pronounce`를 직접 반복하지 말고 `pronounce_lines` 사용
 - **줄 전환 애니메이션**: `motion_duration`·`motion_curve`가 강도를 시간과 탄력으로 바꿈. 화면 높이보다 멀리 이동하거나 창이 숨겨져 있으면 움직이지 않음. 멈춰 있을 때는 타이머가 돌지 않음
 - **스타일시트 그림**: 화살표와 체크 표시는 `src/ui/icons/*.svg` (Qt 스타일시트는 테두리로 삼각형을 그리지 못함)
 - **내 테마**: `overlay.saved_themes`에 이름별로 저장(색·글꼴·굵기, 애니메이션 제외). 읽을 때는 `read_saved_theme` 사용. 저장할 항목을 늘리면 `SavedTheme`과 `looks.current_look`·`looks.use`를 함께 고칠 것
-- **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 창에 바로 그리면 배경까지 흐려지므로 `LyricsView._layer`에 따로 그림. 외곽선도 여기서 먼저 넣음
+- **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 창에 바로 그리면 배경까지 흐려지므로 흐린 부분만 `LyricsView._paint_edge`에서 따로 그림. 외곽선은 줄 그림에 미리 들어 있음
 - **관리 창 색**: 위젯에 색을 직접 적지 않음. 글자는 `text_style(위젯, 역할, 크기)`, 상태는 `set_state`, 직접 그리는 위젯은 `theme.colors()`를 사용. 기본 테마는 원래 색 그대로이고, 다른 테마는 `window_colors`가 읽을 수 있는 명암비로 맞춤
 - **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
 - **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음

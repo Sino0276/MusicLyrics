@@ -28,9 +28,16 @@ class FakeSession:
         self.title, self.status, self.pos, self.end = title, status, pos, end
         self.updated = updated
         self.source_app_user_model_id = app_id
-        self.on_properties_changed = None
+        self.reads = 0         # 곡 정보를 읽은 횟수
+        self._handlers = []
+
+    def on_properties_changed(self, *args):
+        """곡 정보가 바뀌었다고 알림"""
+        for handler in list(self._handlers):
+            handler(*args)
 
     async def try_get_media_properties_async(self):
+        self.reads += 1
         return SimpleNamespace(title=self.title, artist="x", album_title="", thumbnail=None)
 
     def get_playback_info(self):
@@ -42,8 +49,11 @@ class FakeSession:
                                last_updated_time=self.updated)
 
     def add_media_properties_changed(self, handler):
-        self.on_properties_changed = handler
-        return 1
+        self._handlers.append(handler)
+        return handler
+
+    def remove_media_properties_changed(self, handler):
+        self._handlers.remove(handler)
 
     def __getattr__(self, name):
         if name.startswith(("add_", "remove_")):
@@ -187,6 +197,56 @@ class PositionTest(GsmtcCase):
                 self._change_track()
                 self._timeline(0, end)
                 self._assert_position(0)
+
+
+class ReadingTest(GsmtcCase):
+    """곡 정보는 바뀌었을 때만 읽어 평소 CPU 사용을 줄임"""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1000.0
+        patcher = mock.patch.object(gsmtc.time, "monotonic", lambda: self.now)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.titles = []
+        self.session = FakeSession("A")
+        self.worker = GsmtcWorker()
+        self.worker.track_changed.connect(lambda track: self.titles.append(track.title))
+
+    def _pass(self, seconds):
+        """0.5초마다 다시 판정하며 시간을 보냄. 그동안 곡 정보를 읽은 횟수를 반환"""
+        before = self.session.reads
+        for _ in range(int(seconds / gsmtc._POLL_SEC)):
+            self.now += gsmtc._POLL_SEC
+            asyncio.run(self.worker._refresh(manager(self.session)))
+        return self.session.reads - before
+
+    def test_reads_rarely_while_nothing_changes(self):
+        self._pass(5)
+        self.assertLessEqual(self._pass(60), 60 / gsmtc._REREAD_SEC)
+        self.assertEqual(self.titles, ["A"])
+
+    def test_late_value_after_event_is_found(self):
+        """바뀌었다는 알림이 먼저 오고 값이 나중에 바뀌는 경우"""
+        self._pass(10)
+        self.session.on_properties_changed(self.session, None)
+        self._pass(1)
+        self.session.title = "B"
+        self._pass(0.5)
+        self.assertEqual(self.titles[-1], "B")
+
+    def test_missed_event_is_recovered(self):
+        self._pass(10)
+        self.session.title = "B"
+        self._pass(gsmtc._REREAD_SEC)
+        self.assertEqual(self.titles[-1], "B")
+
+    def test_handlers_do_not_pile_up(self):
+        """세션 목록을 다시 읽어도 이전 알림은 해제"""
+        for _ in range(5):
+            self.worker._sessions_dirty = True
+            self._pass(0.5)
+        self.assertLessEqual(len(self.session._handlers), 2)   # 지켜보기와 따라가기
 
 
 class DetectionSpeedTest(GsmtcCase):

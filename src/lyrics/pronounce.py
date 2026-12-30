@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
+import threading
 import unicodedata
 from functools import lru_cache
 
@@ -16,6 +18,7 @@ from src.lyrics.chinese_hangul import chinese_to_hangul
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
 
 log = logging.getLogger(__name__)
+_lock = threading.Lock()   # 발음을 만드는 도중에 다른 곡이 사전을 내리지 않게 함
 
 _JAPANESE = re.compile(r"[ぁ-ゖァ-ヺー一-鿿々]")
 _HALF_WIDTH_KANA = re.compile(r"[ｦ-ﾟ]+")
@@ -134,12 +137,26 @@ def _kakasi():
         return None
 
 
-def _kakasi_words(text: str) -> list[str]:
-    """pykakasi로 읽기를 구함 (분석기가 없거나 모르는 한자일 때)"""
+@lru_cache(maxsize=512)
+def _kakasi_words(text: str) -> tuple[str, ...]:
+    """pykakasi로 읽기를 구함 (분석기가 없거나 모르는 한자일 때).
+    같은 단어가 여러 곡에 나오므로 결과를 기억해 사전을 다시 읽지 않게 함"""
     kks = _kakasi()
     if kks is None:
-        return [text]
-    return [item["kana"] or item["orig"] for item in kks.convert(text)]
+        return (text,)
+    return tuple(item["kana"] or item["orig"] for item in kks.convert(text))
+
+
+def _release_kakasi():
+    """pykakasi의 사전을 메모리에서 내림 (약 80MB). 다시 필요하면 0.2초 걸려 새로 읽음.
+    라이브러리가 안쪽에 계속 들고 있어 직접 비움. 구조가 바뀌면 비우지 못할 뿐 동작은 같음"""
+    if not _kakasi.cache_info().currsize:
+        return
+    _kakasi.cache_clear()
+    kanwa = getattr(sys.modules.get("pykakasi.kanji"), "Kanwa", None)
+    state = getattr(kanwa, "_shared_state", {})
+    if "_jisyo_table" in state:
+        state["_jisyo_table"] = None
 
 
 def _attaches(pos: tuple, prev_pos: tuple | None, prev_surface: str) -> bool:
@@ -222,6 +239,15 @@ def _chinese_to_pinyin(text: str) -> str | None:
     except ImportError:
         return None
     return " ".join(lazy_pinyin(text))
+
+
+def pronounce_lines(lines: list[str], src_lang: str, ui_lang: str) -> list[str | None]:
+    """가사 전체의 줄별 발음 표기"""
+    with _lock:
+        prons = [pronounce(line.strip(), src_lang, ui_lang) for line in lines]
+        if ui_lang == "ko":   # 로마자는 모든 단어에 사전 객체를 쓰므로 계속 둠
+            _release_kakasi()
+        return prons
 
 
 def pronounce(text: str, src_lang: str, ui_lang: str) -> str | None:

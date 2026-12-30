@@ -3,7 +3,10 @@ import re
 import unittest
 from importlib.util import find_spec
 
-from src.lyrics.pronounce import japanese_words, pronounce
+from unittest import mock
+
+from src.lyrics import pronounce as pronounce_module
+from src.lyrics.pronounce import japanese_words, pronounce, pronounce_lines
 
 # 일본어 → 실제로 소리 나는 대로 읽은 가타카나
 READINGS = {
@@ -102,6 +105,46 @@ class ChineseTest(unittest.TestCase):
         syllables = {tuple(lazy_pinyin(c, style=s, strict=True)[0] for s in (Style.INITIALS, Style.FINALS))
                      for c in chars}
         self.assertEqual([s for s in syllables if s[1] and not re.fullmatch("[가-힣]+", _syllable(*s))], [])
+
+
+@unittest.skipUnless(find_spec("sudachipy") and find_spec("pykakasi"), "일본어 사전이 없음")
+class DictionaryMemoryTest(unittest.TestCase):
+    """메모리를 100MB 쓰는 보조 사전은 필요한 동안에만 둠"""
+    LINES = ["諂う", "眺める君", "", "hello"]   # 첫 줄은 기본 사전이 읽지 못하는 한자
+
+    def setUp(self):
+        pronounce_module._kakasi_words.cache_clear()
+        pronounce_module._release_kakasi()
+
+    def _loaded(self) -> bool:
+        from pykakasi.kanji import Kanwa
+        return Kanwa._shared_state["_jisyo_table"] is not None
+
+    def test_released_after_each_song(self):
+        pronounce_module._kakasi_words("諂")
+        self.assertTrue(self._loaded())
+        pronounce_lines(self.LINES, "ja", "ko")
+        self.assertFalse(self._loaded())
+
+    def test_works_again_after_release(self):
+        first = pronounce_module._kakasi_words("諂")
+        pronounce_module._release_kakasi()
+        pronounce_module._kakasi_words.cache_clear()
+        self.assertEqual(pronounce_module._kakasi_words("諂"), first)
+        self.assertNotEqual(first, ("諂",))
+
+    def test_known_words_do_not_load_it_again(self):
+        first = pronounce_lines(self.LINES, "ja", "ko")
+        with mock.patch.object(pronounce_module, "_kakasi", wraps=pronounce_module._kakasi) as load:
+            load.cache_info = pronounce_module._kakasi.cache_info
+            self.assertEqual(pronounce_lines(self.LINES, "ja", "ko"), first)
+        load.assert_not_called()
+
+    def test_same_as_line_by_line(self):
+        for ui_lang in ("ko", "en"):
+            with self.subTest(ui_lang):
+                self.assertEqual(pronounce_lines(self.LINES, "ja", ui_lang),
+                                 [pronounce(line, "ja", ui_lang) for line in self.LINES])
 
 
 if __name__ == "__main__":

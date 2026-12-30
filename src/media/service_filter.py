@@ -5,6 +5,7 @@
 브라우저/서비스의 표시 방식이 바뀌면 이 파일만 고치면 된다.
 """
 import ctypes
+import functools
 import re
 import sys
 import time
@@ -38,6 +39,8 @@ _IDLE_MUSIC_TITLE = re.compile(
 _GRACE_SEC = 3.0
 # 기억해 둘 판정 개수 상한
 _MAX_REMEMBERED = 500
+# 한 번에 확인할 창 개수 상한. 찾는 도중에 창 순서가 계속 바뀌어도 끝나게 함
+_MAX_WINDOWS = 500
 
 
 class Decision(Enum):
@@ -46,26 +49,34 @@ class Decision(Enum):
     PENDING = "pending"   # 아직 판단할 수 없음
 
 
+@functools.cache
+def _user32():
+    """창을 찾는 Windows 함수들"""
+    dll = ctypes.WinDLL("user32")
+    dll.FindWindowExW.restype = wintypes.HWND
+    dll.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    dll.IsWindowVisible.argtypes = [wintypes.HWND]
+    dll.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    return dll
+
+
 def browser_window_titles() -> list[str]:
     """화면에 있는 브라우저 창들의 제목 목록 (최소화된 창 포함)"""
     if sys.platform != "win32":
         return []
-    user32 = ctypes.windll.user32
+    user32 = _user32()
     titles: list[str] = []
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def _collect(hwnd, _lparam):
-        hwnd = wintypes.HWND(hwnd)
-        if user32.IsWindowVisible(hwnd):
-            cls = ctypes.create_unicode_buffer(64)
-            user32.GetClassNameW(hwnd, cls, 64)
-            if cls.value in _BROWSER_WINDOW_CLASSES:
-                title = ctypes.create_unicode_buffer(1024)
-                user32.GetWindowTextW(hwnd, title, 1024)
+    title = ctypes.create_unicode_buffer(1024)
+    # 모든 창을 하나씩 확인하지 않고 브라우저 창만 찾음 (0.5초마다 불리므로 가벼워야 함)
+    for window_class in _BROWSER_WINDOW_CLASSES:
+        window = None
+        for _ in range(_MAX_WINDOWS):
+            window = user32.FindWindowExW(None, window, window_class, None)
+            if not window:
+                break
+            if user32.IsWindowVisible(window):
+                user32.GetWindowTextW(window, title, 1024)
                 titles.append(title.value)
-        return True
-
-    user32.EnumWindows(_collect, 0)
     return titles
 
 

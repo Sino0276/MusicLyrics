@@ -5,8 +5,9 @@ Qt Signal로 메인 스레드에 전달한다.
 """
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from PySide6.QtCore import QObject, Signal, QThread
 
@@ -33,6 +34,8 @@ except ImportError:
 _POLL_SEC = 0.5
 _PENDING_POLL_SEC = 0.1   # 창 제목이 바뀌기를 기다리는 동안의 주기
 _SETTLE_SEC = 0.05        # 연달아 오는 변경 이벤트를 한 번에 처리하기 위한 대기
+_FOLLOW_UP_SEC = 2.0      # 변경 이벤트 뒤 값이 늦게 바뀔 수 있어 곡 정보를 계속 다시 읽는 시간
+_REREAD_SEC = 5.0         # 변경 이벤트를 놓쳤을 때를 대비해 곡 정보를 다시 읽는 간격
 
 
 @dataclass
@@ -43,6 +46,44 @@ class _Candidate:
     key: tuple      # (앱 ID, 제목, 아티스트)
     service: str
     playing: bool
+
+
+class _Watched:
+    """재생 세션 하나와 마지막으로 읽은 곡 정보.
+
+    곡 정보 읽기는 재생 감지에서 가장 비싼 호출이라 바뀌었을 때만 다시 읽는다.
+    """
+
+    def __init__(self, session, on_change: Callable[[], None]):
+        self.session = session
+        self._props = None
+        self._read_at = 0.0
+        self._changed_at = time.monotonic()
+
+        def _props_changed(_s, _a):
+            self._changed_at = time.monotonic()
+            on_change()
+
+        self._props_token = session.add_media_properties_changed(_props_changed)
+        self._playback_token = session.add_playback_info_changed(lambda _s, _a: on_change())
+
+    async def props(self):
+        """곡 정보. 바뀐 직후이거나 비어 있거나 읽은 지 오래됐으면 다시 읽음"""
+        now = time.monotonic()
+        if (self._props is None or not self._props.title
+                or now - self._changed_at < _FOLLOW_UP_SEC or now - self._read_at >= _REREAD_SEC):
+            self._props = await self.session.try_get_media_properties_async()
+            self._read_at = now
+        return self._props
+
+    def close(self):
+        """변경 알림을 그만 받음"""
+        for remove, token in ((self.session.remove_media_properties_changed, self._props_token),
+                              (self.session.remove_playback_info_changed, self._playback_token)):
+            try:
+                remove(token)
+            except Exception:
+                pass   # 이미 닫힌 세션
 
 
 class GsmtcWorker(QObject):
@@ -74,7 +115,7 @@ class GsmtcWorker(QObject):
 
         # 허용 서비스 판정 상태
         self._filter = ServiceFilter(allowed_services)
-        self._sessions: list = []
+        self._sessions: list[_Watched] = []
         self._sessions_dirty = True
         self._props_dirty = False
         self._track_key: Optional[tuple] = None
@@ -148,6 +189,7 @@ class GsmtcWorker(QObject):
             manager.remove_sessions_changed(token)
         except Exception:
             pass
+        self._watch([])
 
     async def _wait_for_change(self, timeout: float):
         """변경 이벤트가 오거나 시간이 지날 때까지 대기"""
@@ -168,15 +210,16 @@ class GsmtcWorker(QObject):
         """세션별 허용 여부를 판정하고, 따라갈 세션을 골라 연결. 재생 중인 곡의 판정이 보류됐으면 True"""
         if self._sessions_dirty:
             self._sessions_dirty = False
-            self._sessions = self._list_sessions(manager)
+            self._watch(self._list_sessions(manager))
 
         allowed: list[_Candidate] = []
         pending = False   # 곧 판정될 세션이 있으면 전환/차단을 보류
         pending_playing = False
         blocked = False
-        for session in self._sessions:
+        for watched in self._sessions:
+            session = watched.session
             try:
-                props = await session.try_get_media_properties_async()
+                props = await watched.props()
                 playing = (session.get_playback_info().playback_status
                            == _PlaybackStatus.PLAYING)
                 app_id = session.source_app_user_model_id or ""
@@ -209,6 +252,17 @@ class GsmtcWorker(QObject):
                 self._blocked = True
                 self.media_blocked.emit()
         return pending_playing
+
+    def _watch(self, sessions: list):
+        """지켜볼 세션을 바꿈"""
+        for watched in self._sessions:
+            watched.close()
+        self._sessions = []
+        for session in sessions:
+            try:
+                self._sessions.append(_Watched(session, self._request_refresh))
+            except Exception:
+                self._sessions_dirty = True   # 닫히는 중인 세션 — 다음 주기에 목록을 다시 읽음
 
     @staticmethod
     def _list_sessions(manager) -> list:

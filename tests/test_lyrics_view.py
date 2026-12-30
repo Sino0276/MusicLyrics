@@ -1,8 +1,9 @@
 """가사 표시 위젯 — 현재 줄 따라가기, 줄 전환 애니메이션, 넘겨 보기"""
 import unittest
+from unittest import mock
 
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -203,6 +204,60 @@ class LyricsViewTest(unittest.TestCase):
                 self.assertGreater(_edge_difference(), 30)
                 self.view.set_style(LyricsStyle(theme=theme, fade=True))
                 self.assertLess(_edge_difference(), 8)
+
+    def _picture(self, view=None) -> QImage:
+        return (view or self.view).grab().toImage().convertToFormat(QImage.Format_RGB32)
+
+    def test_nothing_changes_outside_repainted_area(self):
+        """움직일 때 다시 칠하는 띠 밖에서는 그림이 달라지지 않음 (달라지면 화면에 잔상이 남음)"""
+        self.view.load(["짧음" if i % 3 else "길게 이어지는 가사 한 줄 " * 3 for i in range(40)])
+        for theme in (ThemeConfig(), ThemeConfig(background_opacity=0)):
+            self.view.set_style(LyricsStyle(theme=theme, fade=True))
+            for index in (3, 4, 5, 12, 11, 30):
+                with self.subTest(theme=theme, index=index):
+                    before, areas = self._picture(), []
+                    with mock.patch.object(self.view, "update", areas.append):
+                        self._go(index)
+                    after = self._picture()
+                    self.assertEqual(len(areas), 1)
+                    self.assertNotEqual(before, after)
+                    for image in (before, after):   # 띠 안쪽을 지우면 남는 부분은 같아야 함
+                        painter = QPainter(image)
+                        painter.fillRect(areas[0], Qt.black)
+                        painter.end()
+                    self.assertEqual(before, after)
+
+    def test_only_changed_lines_are_drawn_again(self):
+        """줄이 바뀔 때 강조가 달라진 줄과 새로 보이는 줄만 다시 그림"""
+        self._go(20)
+        self._picture()
+        seen = set(self.view._sprites)
+        with mock.patch.object(self.view, "_draw_sprite", wraps=self.view._draw_sprite) as draw:
+            self._picture()
+            self.assertEqual(draw.call_count, 0)
+            self._go(21)
+            self._picture()
+        self.assertEqual(draw.call_count, 4 + len(set(self.view._sprites) - seen))   # 19~22번째 줄
+
+    def test_reused_pictures_are_not_stale(self):
+        """모양·번역·가사·크기가 바뀌면 새로 그린 것과 똑같이 보임"""
+        texts = [f"가사 {i}" for i in range(50)]
+        self._go(20)
+        self._picture()
+        for name, change in [
+            ("모양", lambda view: view.set_style(LyricsStyle(theme=ThemeConfig(text="#ff0000"), font_size=22))),
+            ("번역", lambda view: view.set_translations([("발음", "번역")] * 50)),
+            ("크기", lambda view: view.resize(400, 260)),
+        ]:
+            with self.subTest(name):
+                change(self.view)
+                fresh = LyricsView(self.view._style)
+                self.addCleanup(fresh.deleteLater)
+                fresh.resize(self.view.size())
+                fresh.load(texts)
+                fresh.set_translations([(line.pron, line.trans) for line in self.view._lines])
+                fresh.update_state(LyricState(line_index=20))
+                self.assertEqual(self._picture(), self._picture(fresh))
 
     def test_message_replaces_lyrics(self):
         self.view.show_message("없음", "error", "안내")

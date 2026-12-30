@@ -18,7 +18,7 @@ from src.config import TranslationConfig
 from src.log import describe
 from src.lyrics import cache as lyric_cache
 from src.lyrics.language import detect_lyrics_lang
-from src.lyrics.pronounce import pronounce
+from src.lyrics.pronounce import pronounce_lines
 from src.lyrics.race import run_in_background
 from src.lyrics.translators import PROVIDERS, fallback_order
 from src.lyrics.translators.base import (
@@ -86,7 +86,7 @@ class LyricsTranslator(QObject):
             self._recent_errors.pop((cfg.provider, cfg.api_key(cfg.provider)), None)
             has_saved = self._load_saved(track_id, lines, ui_lang) is not None
             providers = [cfg.provider] if has_saved else fallback_order(cfg.provider)
-            prons = [pronounce(l.strip(), src_lang, ui_lang) for l in lines]
+            prons = pronounce_lines(lines, src_lang, ui_lang)
             provider = self._translate_online(
                 track_id, lines, prons, src_lang, ui_lang, cfg, providers)
             if provider:
@@ -103,7 +103,7 @@ class LyricsTranslator(QObject):
         if not self.should_translate(src_lang, ui_lang):
             return
         # 발음은 빠르고 규칙이 개선될 수 있으므로 저장된 값 대신 매번 새로 만듦
-        prons = [pronounce(l.strip(), src_lang, ui_lang) for l in lines]
+        prons = pronounce_lines(lines, src_lang, ui_lang)
 
         saved = self._load_saved(track_id, lines, ui_lang)
         self.translation_ready.emit(track_id, list(zip(prons, saved or [None] * len(prons))))
