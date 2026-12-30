@@ -23,6 +23,7 @@ from src.lyrics.normalizer import (
     split_trailing_paren,
 )
 from src.lyrics.race import SearchRace, run_in_background
+from src.lyrics.romaji import is_japanese_version, is_romaji
 from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ class LyricsFetcher(QObject):
 
         싱크 없는 가사: 싱크 가사가 올라왔는지 가끔 확인.
         이전 판정 규칙으로 저장한 싱크 가사: 다른 노래의 가사였을 때만 바꾸고, 맞으면 다시 확인하지 않음.
+        로마자로 적은 일본어 가사: 같은 노래의 일본어 가사가 올라왔는지 가끔 확인.
         """
         track_id = track.track_id()
         before = lyric_cache.get(track_id)
@@ -84,9 +86,13 @@ class LyricsFetcher(QObject):
         if not before or before["chosen"] or before["source"] in ("local", "none"):
             return
         old_lrc = before["lrc_text"]
+        old = [line.text for line in parse_lrc(old_lrc or "")]
+        may_be_wrong = lyric_cache.is_review_due(track_id, _RECHECK_SEC)
         if old_lrc:
+            if not may_be_wrong and not (is_romaji(old) and lyric_cache.is_recheck_due(track_id, _RECHECK_SEC)):
+                return
             # 길이를 모르면 동명이곡을 잘못 고를 수 있어 확인하지 않음
-            if not lyric_cache.is_review_due(track_id, _RECHECK_SEC) or not self._wait_for_duration(track):
+            if not self._wait_for_duration(track):
                 return
         elif not before["plain_text"] or not lyric_cache.is_recheck_due(track_id, _RECHECK_SEC):
             return
@@ -95,11 +101,13 @@ class LyricsFetcher(QObject):
         lrc_text = found[1].get("lrc_text") if found else None
         if not lrc_text or not sync_quality(lrc_text) or lyric_cache.get(track_id) != before:
             return   # 찾지 못했거나, 검색하는 사이 가사가 바뀜
-        if old_lrc:
-            old, new = ([line.text for line in parse_lrc(lrc)] for lrc in (old_lrc, lrc_text))
-            if same_lyrics(old, new):
+        new = [line.text for line in parse_lrc(lrc_text)]
+        if old_lrc and not is_japanese_version(new, old):
+            if same_lyrics(old, new) or is_japanese_version(old, new):
                 lyric_cache.mark_reviewed(track_id)   # 번역과 오프셋을 유지하도록 저장된 가사를 그대로 둠
                 return
+            if not may_be_wrong:
+                return   # 이미 이 곡의 가사로 확인했으므로 다른 가사로 바꾸지 않음
             if detect_lyrics_lang(new) == "en" != detect_lyrics_lang(old):
                 return   # 같은 가사를 로마자로 적은 것일 수 있어 비교할 수 없음
         source = found[0]

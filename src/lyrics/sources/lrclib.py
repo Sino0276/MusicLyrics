@@ -1,6 +1,7 @@
 """LRCLIB API 소스 (https://lrclib.net) — 무료, 인증 불필요, LRC 제공"""
 import logging
 import threading
+import time
 from concurrent.futures import Future
 from typing import Optional
 
@@ -10,6 +11,7 @@ from src.log import describe
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
 from src.lyrics.race import run_in_background
+from src.lyrics.romaji import is_japanese_version, is_romaji
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +19,7 @@ _BASE = "https://lrclib.net/api"
 _SESSION = requests.Session()
 _SESSION.headers["User-Agent"] = "LyricsOverlay/0.1 (github.com/example/lyrics-overlay)"
 _TIMEOUT = 8
+_JAPANESE_WAIT = 2.0   # 로마자 가사를 찾은 뒤 일본어 가사를 더 찾아보는 시간 (초)
 
 
 def warm_up() -> None:
@@ -77,7 +80,8 @@ class LrclibSearch:
                 return (self._search({"artist_name": artist, "track_name": title})
                         or self.search_by_title(title))
             resp.raise_for_status()
-            return _to_result(resp.json())
+            found = _to_candidates([resp.json()])
+            return self._in_japanese(found[0], found, self._matcher).data if found else None
         except Exception as e:
             log.warning("lrclib 조회 실패: %s", describe(e))
             return None
@@ -113,7 +117,40 @@ class LrclibSearch:
         chosen = matcher.choose(candidates)
         if chosen is None:
             return None
-        return chosen.data if matcher.accepts_lyrics(chosen, _lines(chosen.data)) else None
+        if not matcher.accepts_lyrics(chosen, _lines(chosen.data)):
+            return None
+        return self._in_japanese(chosen, candidates, matcher).data
+
+    def _in_japanese(self, chosen: Candidate, candidates: list[Candidate], matcher: TrackMatcher) -> Candidate:
+        """고른 가사가 로마자면 같은 노래를 일본어로 적은 등록본을 찾아 대신 반환. 없으면 그대로 반환"""
+        romaji = _lines(chosen.data)
+        if not is_romaji(romaji):
+            return chosen
+
+        def _best(found: list[Candidate]) -> Optional[Candidate]:
+            # 가사로 같은 노래임을 확인하므로 가수와 제목의 표기가 달라도 됨
+            same = [c for c in found if (c.data["lrc_text"] or not chosen.data["lrc_text"])
+                    and matcher.same_length(c, chosen) and is_japanese_version(_lines(c.data), romaji)]
+            return next(iter(matcher.rank_order(same)), None)
+
+        better = _best(candidates)
+        if better:
+            return better
+        # 커버는 원곡의 가수와 제목으로 등록되어 있으므로 고른 등록본에 적힌 정보로 검색
+        artist, title = chosen.artists[0], chosen.titles[0]
+        deadline = time.monotonic() + _JAPANESE_WAIT
+        searches = [self._request("/search", params) for params in (
+            {"artist_name": artist, "track_name": title}, {"track_name": title})]
+        for search in searches:
+            try:
+                resp = search.result(timeout=max(0, deadline - time.monotonic()))
+                resp.raise_for_status()
+                better = _best(_to_candidates(resp.json()))
+            except Exception as e:
+                log.warning("lrclib 일본어 가사 검색 실패: %s", describe(e))
+            if better:
+                return better
+        return chosen
 
 
 def _to_candidates(items: list[dict]) -> list[Candidate]:

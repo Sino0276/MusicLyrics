@@ -185,6 +185,12 @@ class TrackMatcher:
             return title, artist, *rest
         return sorted(candidates, key=_title_first, reverse=True)
 
+    def same_length(self, candidate: Candidate, chosen: Candidate) -> bool:
+        """이미 고른 후보 대신 써도 싱크가 어긋나지 않는 길이인지"""
+        if self._track.duration > 0:
+            return self._closeness(candidate) >= self._closeness(chosen)
+        return abs(candidate.duration - chosen.duration) <= _CLOSE_SEC
+
     def accepts(self, candidate: Candidate) -> bool:
         """후보가 재생 중인 곡인지. 가수와 제목이 뒤바뀐 등록본도 가수가 확인되면 허용"""
         if self.artist_matches(candidate):
@@ -273,12 +279,19 @@ class TrackMatcher:
             return None
         return abs(self._track.duration - candidate.duration)
 
+    def _closeness(self, candidate: Candidate) -> int:
+        """곡 길이가 맞는 정도: 2 같은 음원, 1 모르거나 커버일 수 있음, 0 다름"""
+        gap = self._duration_gap(candidate)
+        return 1 if gap is None or _CLOSE_SEC < gap <= _COVER_SEC else 2 if gap <= _CLOSE_SEC else 0
+
     def _rank(self, candidate: Candidate) -> tuple:
         """가수 일치 → 제목 → 길이 → 싱크 가사 품질 순으로 우선"""
-        gap = self._duration_gap(candidate)
-        closeness = 1 if gap is None or _CLOSE_SEC < gap <= _COVER_SEC else 2 if gap <= _CLOSE_SEC else 0
         return (self.artist_matches(candidate), round(self._title_similarity(candidate), 1),
-                closeness, candidate.sync_quality)
+                self._closeness(candidate), candidate.sync_quality)
+
+    def rank_order(self, candidates: Iterable[Candidate]) -> list[Candidate]:
+        """이미 같은 노래로 확인된 후보를 거르지 않고 잘 맞는 순서로 정렬"""
+        return sorted(candidates, key=self._rank, reverse=True)
 
 
 class GuessMatcher(TrackMatcher):

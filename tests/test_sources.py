@@ -71,7 +71,9 @@ def lrclib_item(artist, title, synced, duration=0):
             "plainLyrics": "\n".join(line[10:] for line in synced.splitlines())}
 
 
-class SearchTest(CacheCase):
+class ServerCase(CacheCase):
+    """가짜 서버에 연결한 검색"""
+
     def setUp(self):
         super().setUp()
         self.servers = FakeServers()
@@ -91,6 +93,8 @@ class SearchTest(CacheCase):
         _, lrc_text, _, source = self.fetcher._fetch_blocking(TrackInfo(title, artist, duration=duration))
         return source, lrc_text
 
+
+class SearchTest(ServerCase):
     def test_netease_picks_the_right_song(self):
         self.servers.lrclib_down = True
         wrong = netease_song(1, "LADY", "陈卓", duration=207)

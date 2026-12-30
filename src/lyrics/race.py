@@ -1,6 +1,7 @@
 """여러 검색을 동시에 실행하고, 도착한 결과 중 무엇을 언제 보여 줄지 정한다.
 
 싱크 가사를 우선하되, 순위가 더 높은 검색이 늦어지면 정해진 시간까지만 기다린다.
+로마자로 적은 일본어 가사는 같은 노래의 일본어 가사가 없을 때만 고른다.
 """
 import logging
 import queue
@@ -8,7 +9,11 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Callable, Hashable, Optional
+
+from src.lyrics.lrc_parser import parse_lrc
+from src.lyrics.romaji import is_japanese_version, is_romaji
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +49,16 @@ class _Entry:
 
     def age(self) -> float:
         return time.monotonic() - self.started
+
+    @cached_property
+    def lines(self) -> list[str]:
+        """찾은 싱크 가사의 줄"""
+        return [line.text for line in parse_lrc(self.result["lrc_text"])]
+
+    @cached_property
+    def is_romaji(self) -> bool:
+        """일본어 가사를 로마자로 적은 것인지"""
+        return is_romaji(self.lines)
 
 
 class SearchRace:
@@ -91,9 +106,13 @@ class SearchRace:
             if not found:
                 continue
             best = min(found, key=lambda e: e.rank)
-            # 싱크 가사는 순위가 더 높은 검색만, 싱크 없는 가사는 나머지 전부를 기다림
-            rivals = [e for e in self._pending.values()
-                      if field == "plain_text" or e.rank < best.rank]
+            wait_for_all = field == "plain_text"
+            if field == "lrc_text" and best.is_romaji:
+                japanese = [e for e in found if is_japanese_version(e.lines, best.lines)]
+                best = min(japanese, key=lambda e: e.rank, default=best)
+                wait_for_all = not japanese
+            # 싱크 가사는 순위가 더 높은 검색만, 싱크 없는 가사와 로마자 가사는 나머지 전부를 기다림
+            rivals = [e for e in self._pending.values() if wait_for_all or e.rank < best.rank]
             if any(e.age() < wait for e in rivals):
                 return None
             return best.source, best.result
