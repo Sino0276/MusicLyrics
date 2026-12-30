@@ -1,0 +1,27 @@
+"""자동 테스트. 프로젝트 루트에서 `python -m unittest`로 실행.
+
+어떤 테스트도 사용자의 설정·가사 캐시를 건드리거나 인터넷에 접속하지 않도록,
+테스트 모듈을 불러오기 전에 여기에서 경로를 임시 폴더로 바꾸고 접속을 막는다.
+"""
+import os
+import socket
+import tempfile
+from pathlib import Path
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
+
+from src import config
+from src.lyrics import cache
+
+_temp_dir = tempfile.TemporaryDirectory(prefix="musiclyrics-test-", ignore_cleanup_errors=True)
+TEMP = Path(_temp_dir.name)
+config.CONFIG_PATH = TEMP / "config.json"
+cache.CACHE_PATH = TEMP / "cache.db"
+
+
+def _blocked(host, *_args, **_kwargs):
+    raise OSError(f"테스트 중 인터넷 접속 시도: {host}")
+
+
+socket.getaddrinfo = _blocked

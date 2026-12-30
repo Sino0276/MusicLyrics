@@ -23,6 +23,10 @@ from src.ui.theme import (
 )
 from src.ui.widgets import ToggleSwitch, SectionCard, AlbumArtLabel
 from src.ui.library import LibraryPage
+from src.ui.overlay import MIN_W, MIN_H
+
+# 오버레이 크기 입력칸의 상한. 드래그로 키운 크기가 잘리지 않도록 모니터보다 넉넉하게 둠
+_MAX_OVERLAY_SIZE = 9999
 
 _LANG_CODES = ["ko", "en", "ja"]
 _LANG_NAMES = ["한국어", "English", "日本語"]
@@ -296,7 +300,7 @@ class MainWindow(QMainWindow):
 
         # 너비
         self._spn_overlay_w = QSpinBox()
-        self._spn_overlay_w.setRange(200, 1920)
+        self._spn_overlay_w.setRange(MIN_W, _MAX_OVERLAY_SIZE)
         self._spn_overlay_w.setSingleStep(20)
         self._spn_overlay_w.setValue(self._cfg.overlay.width)
         self._spn_overlay_w.valueChanged.connect(self._on_overlay_size_changed)
@@ -304,7 +308,7 @@ class MainWindow(QMainWindow):
 
         # 높이
         self._spn_overlay_h = QSpinBox()
-        self._spn_overlay_h.setRange(60, 400)
+        self._spn_overlay_h.setRange(MIN_H, _MAX_OVERLAY_SIZE)
         self._spn_overlay_h.setSingleStep(10)
         self._spn_overlay_h.setValue(self._cfg.overlay.height)
         self._spn_overlay_h.valueChanged.connect(self._on_overlay_size_changed)
@@ -652,6 +656,8 @@ class MainWindow(QMainWindow):
         self._lbl_title.setText(track.title)
         self._lbl_artist.setText(track.artist)
         self._lbl_status.setText(tr("status_fetching"))
+        # 그림은 나중에 따로 도착하며, 없는 곡도 있으므로 이전 곡의 그림을 지움
+        self._album_art.clear_image()
         if self._page_library:
             self._page_library.set_current_track_id(track.track_id())
 

@@ -46,7 +46,7 @@ class Candidate:
     titles: Sequence[str]
     artists: Sequence[str]
     duration: float = 0.0     # 초, 모르면 0
-    synced: bool = True
+    sync_quality: int = 2     # 싱크 가사의 품질 (lrc_parser.sync_quality)
     data: object = None       # 소스가 가사를 가져올 때 쓸 원본
 
 
@@ -244,8 +244,8 @@ class TrackMatcher:
         return abs(self._track.duration - candidate.duration)
 
     def _rank(self, candidate: Candidate) -> tuple:
-        """가수 일치 → 제목 → 길이 → 싱크 가사 보유 순으로 우선"""
+        """가수 일치 → 제목 → 길이 → 싱크 가사 품질 순으로 우선"""
         gap = self._duration_gap(candidate)
         closeness = 1 if gap is None or _CLOSE_SEC < gap <= _COVER_SEC else 2 if gap <= _CLOSE_SEC else 0
         return (self.artist_matches(candidate), round(self._title_similarity(candidate), 1),
-                closeness, candidate.synced)
+                closeness, candidate.sync_quality)

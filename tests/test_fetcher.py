@@ -1,0 +1,168 @@
+"""여러 소스 동시 검색의 선택 규칙과 대기 시간, 결과 알림 (네트워크 없음)"""
+import time
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+
+from src.config import LyricsConfig
+from src.lyrics import cache, fetcher as fetcher_module
+from src.lyrics.fetcher import LyricsFetcher
+from src.lyrics.normalizer import extract_cover_source
+from src.media.base import TrackInfo
+from tests import TEMP
+from tests.support import CacheCase, record, wait_until
+
+ARTIST = "A"
+
+
+def synced(name):
+    return {"lrc_text": name, "plain_text": None}
+
+
+def plain(name):
+    return {"lrc_text": None, "plain_text": name}
+
+
+# (설명, {소스: (응답까지 초, 결과)}, 기대 결과, 최소 초, 최대 초, 요청하면 안 되는 소스)
+RACES = [
+    ("1순위가 오면 바로", {"netease": (.3, synced("n")), "lrclib": (.1, synced("l")), "musixmatch": (9, None)},
+     ("netease", "n"), .3, .8, ("title", "azlyrics")),
+    ("1순위가 멈추면 1.5초에 2순위", {"netease": (9, synced("n")), "lrclib": (.1, synced("l"))},
+     ("lrclib", "l"), 1.4, 2.0, ()),
+    ("1순위에 없으면 바로 2순위", {"netease": (.4, None), "lrclib": (.1, synced("l")), "musixmatch": (9, None)},
+     ("lrclib", "l"), .4, .9, ()),
+    ("1순위만 느리게 성공", {"netease": (2.5, synced("n"))}, ("netease", "n"), 2.5, 3.1, ()),
+    ("싱크 없는 가사는 싱크 가사를 기다림", {"netease": (.8, synced("n")), "lrclib": (.1, plain("p"))},
+     ("netease", "n"), .8, 1.3, ("title",)),
+    ("싱크 없는 가사는 3초까지만 기다림", {"lrclib": (.1, plain("p")), "musixmatch": (9, None)},
+     ("lrclib", "p"), 2.9, 3.6, ("title", "azlyrics")),
+    ("재검색은 lrclib 실패 직후 시작", {"netease": (.7, None), "lrclib": (.2, None), "title": (.3, synced("t")),
+                              "musixmatch": (.9, None)}, ("lrclib", "t"), .9, 1.4, ("azlyrics",)),
+    ("재검색보다 정식 소스 우선", {"netease": (.9, synced("n")), "title": (.1, synced("t"))},
+     ("netease", "n"), .9, 1.4, ()),
+    ("모두 실패한 뒤에만 azlyrics", {"azlyrics": (.2, plain("z")), "netease": (.3, None)},
+     ("azlyrics", "z"), .5, 1.0, ()),
+    ("오류는 실패로 처리", {"netease": (.1, RuntimeError), "lrclib": (.1, RuntimeError)}, None, .1, .8, ()),
+    ("응답이 없으면 10초에 포기", {"netease": (14, None)}, None, 9.9, 10.7, ()),
+]
+
+
+class FakeSources:
+    """제목별로 정해 둔 시간과 결과로 응답"""
+
+    def __init__(self):
+        self.plans: dict[str, dict] = {}
+        self.called: dict[str, list] = {}
+
+    def fetch(self, source: str):
+        def _fetch(_artist, title, *_):
+            self.called.setdefault(title, []).append(source)
+            delay, result = self.plans.get(title, {}).get(source, (0, None))
+            time.sleep(delay)
+            if result is RuntimeError:
+                raise RuntimeError
+            return result
+        return _fetch
+
+    def lrclib_search(self, _matcher):
+        """LrclibSearch 대역. 가수가 다르면 원곡 재검색으로 봄"""
+        sources = self
+
+        class Search:
+            def fetch(self, artist, title, *_):
+                return sources.fetch("lrclib" if artist == ARTIST else "original")(artist, title)
+
+            def search_by_title(self, title):
+                return sources.fetch("title")("", title)
+        return Search()
+
+
+class FetcherCase(CacheCase):
+    def setUp(self):
+        super().setUp()
+        self.sources = FakeSources()
+        for patcher in (
+            mock.patch.object(fetcher_module, "_WARM_UPS", {}),
+            mock.patch.object(fetcher_module.lrclib, "LrclibSearch", self.sources.lrclib_search),
+            *(mock.patch.object(getattr(fetcher_module, name), "fetch", self.sources.fetch(name))
+              for name in ("netease", "musixmatch", "azlyrics")),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.config = LyricsConfig(source_priority=["netease", "lrclib", "musixmatch", "azlyrics"])
+        self.fetcher = LyricsFetcher(self.config)
+        self.addCleanup(self.fetcher.shutdown)
+
+
+class SearchOnlineTest(FetcherCase):
+    def _race(self, title, plan):
+        """(결과, 걸린 시간)"""
+        self.sources.plans[title] = plan
+        started = time.monotonic()
+        found = self.fetcher.search_online(ARTIST, title, TrackInfo(title, ARTIST))
+        elapsed = time.monotonic() - started
+        return found and (found[0], found[1]["lrc_text"] or found[1]["plain_text"]), elapsed
+
+    def test_choice_and_waiting_time(self):
+        with ThreadPoolExecutor(len(RACES)) as pool:
+            results = list(pool.map(lambda i: self._race(f"song{i}", RACES[i][1]), range(len(RACES))))
+        for i, (name, _, expected, shortest, longest, unwanted) in enumerate(RACES):
+            with self.subTest(name):
+                found, elapsed = results[i]
+                self.assertEqual(found, expected)
+                self.assertGreaterEqual(elapsed, shortest - 0.02)
+                self.assertLessEqual(elapsed, longest)
+                self.assertFalse(set(unwanted) & set(self.sources.called[f"song{i}"]))
+
+    def test_cover_looks_for_synced_original(self):
+        """커버곡은 싱크 없는 가사만 있으면 원곡의 싱크 가사를 확인"""
+        track = TrackInfo("무희 (vaundy) / 린 cover", ARTIST)
+        title = extract_cover_source(track.title)[1]
+        self.sources.plans[title] = {"original": (.2, synced("o")), "lrclib": (.1, plain("p"))}
+        self.assertEqual(self.fetcher.search_online(ARTIST, title, track), ("lrclib", synced("o")))
+
+
+class NotificationTest(FetcherCase):
+    """검색이 어떻게 끝나든 화면에 결과를 알려야 함"""
+
+    def setUp(self):
+        super().setUp()
+        self.log = []
+        for name in ("lyrics_ready", "plain_ready", "fetch_failed"):
+            record(self.log, name, getattr(self.fetcher, name))
+
+    def _fetch(self, title="곡") -> str:
+        """알림 이름"""
+        self.fetcher.fetch_async(TrackInfo(title, ARTIST))
+        self.assertTrue(wait_until(lambda: self.log))
+        self.assertEqual(self.log[0][1], TrackInfo(title, ARTIST).track_id())
+        return self.log.pop()[0]
+
+    def test_found(self):
+        self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]a"))}
+        self.assertEqual(self._fetch(), "lyrics_ready")
+        self.assertEqual(cache.get("a::곡")["source"], "netease")
+
+    def test_not_found(self):
+        self.assertEqual(self._fetch(), "fetch_failed")
+        self.assertEqual(cache.get("a::곡")["source"], "none")
+
+    def test_unexpected_error(self):
+        """예상하지 못한 오류로 끝나도 "검색 중"에 머물지 않음"""
+        with mock.patch.object(self.fetcher, "search_online", side_effect=RuntimeError):
+            self.assertEqual(self._fetch(), "fetch_failed")
+        self.assertIsNone(cache.get("a::곡"))   # 다음에 다시 검색할 수 있어야 함
+
+    def test_unreadable_synced_lyrics(self):
+        """시각을 하나도 읽지 못하면 싱크 없는 가사나 실패로 처리"""
+        cache.put("a::곡", "lrclib", "[ti:x]", "가사")
+        self.assertEqual(self._fetch(), "plain_ready")
+        cache.put("a::곡", "lrclib", "[ti:x]", None)
+        self.assertEqual(self._fetch(), "fetch_failed")
+
+    def test_local_file(self):
+        folder = TEMP / "lrc"
+        folder.mkdir(exist_ok=True)
+        (folder / "곡.lrc").write_text("[00:01.00]a", encoding="utf-8")
+        self.config.use_local_folder, self.config.local_folder = True, str(folder)
+        self.assertEqual(self._fetch(), "lyrics_ready")
+        self.assertEqual(cache.get("a::곡")["source"], "local")

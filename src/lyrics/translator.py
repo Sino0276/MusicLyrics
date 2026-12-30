@@ -1,7 +1,9 @@
 """가사 번역·발음 조율.
 
 발음(pronounce.py)은 로컬에서 바로 만들어 먼저 보내고, 번역(translators/)은 온라인
-결과가 오면 이어서 보낸다. 선택한 서비스가 실패하면 다음 서비스로 넘어간다. 실패한 번역은 저장하지 않아 다음 재생 때 다시 시도한다.
+결과가 오면 이어서 보낸다. 온라인 번역은 따로 실행해 느려도 다음 곡의 발음을 막지 않는다.
+선택한 서비스가 실패하면 다음 서비스로 넘어간다. 실패한 번역은 저장하지 않아 다음 재생 때
+다시 시도한다.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from src.config import TranslationConfig
 from src.lyrics import cache as lyric_cache
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.pronounce import pronounce
+from src.lyrics.race import run_in_background
 from src.lyrics.translators import PROVIDERS, fallback_order
 from src.lyrics.translators.base import (
     AUTH, BUSY, NO_KEY, QUOTA, TranslationError, TranslationRequest,
@@ -41,6 +44,7 @@ class LyricsTranslator(QObject):
         super().__init__()
         self._cfg = config
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lyr-xlat")
+        self._latest = 0   # 마지막 요청의 번호. 이보다 앞선 요청은 이미 지나간 곡
         # 최근 오류: (서비스, 키) → (오류 종류, 재시도 가능 시각)
         self._recent_errors: dict[tuple[str, str], tuple[str, float]] = {}
 
@@ -49,30 +53,40 @@ class LyricsTranslator(QObject):
 
     def translate_async(self, track_id: str, lines: list[str], ui_lang: str):
         """비동기 번역 요청. 처리 중 설정이 바뀌어도 섞이지 않도록 복사본 사용"""
-        self._pool.submit(self._run, track_id, list(lines), ui_lang, replace(self._cfg))
+        self._latest += 1
+        self._pool.submit(
+            self._run, self._latest, track_id, list(lines), ui_lang, replace(self._cfg))
 
-    def _run(self, track_id: str, lines: list[str], ui_lang: str, cfg: TranslationConfig):
-        """발음 → 저장된 번역 → 온라인 번역 순으로 처리"""
+    def _run(self, number: int, track_id: str, lines: list[str], ui_lang: str,
+             cfg: TranslationConfig):
+        """발음과 저장된 번역을 바로 보내고, 저장된 번역이 없으면 온라인 번역을 시작"""
+        if number != self._latest:
+            return   # 기다리는 사이 다른 곡으로 넘어감
         src_lang = detect_lyrics_lang(lines)
         if not self.should_translate(src_lang, ui_lang):
             return
         # 발음은 빠르고 규칙이 개선될 수 있으므로 저장된 값 대신 매번 새로 만듦
         prons = [pronounce(l.strip(), src_lang, ui_lang) for l in lines]
 
-        translations = self._load_saved(track_id, lines, ui_lang)
-        if translations is None:
-            self.translation_ready.emit(track_id, [(p, None) for p in prons])
-            try:
-                translations, provider = self._translate(
-                    track_id, lines, src_lang, ui_lang, cfg)
-            except TranslationError as e:
-                self.translation_failed.emit(track_id, e.kind)
-                return
-            lyric_cache.put_translation(
-                track_id, ui_lang, list(zip(prons, translations)))
-            if provider != cfg.provider:
-                self.translation_fallback.emit(track_id, provider)
-        self.translation_ready.emit(track_id, list(zip(prons, translations)))
+        saved = self._load_saved(track_id, lines, ui_lang)
+        self.translation_ready.emit(track_id, list(zip(prons, saved or [None] * len(prons))))
+        if saved is None and number == self._latest:
+            run_in_background(lambda: self._translate_online(
+                track_id, lines, prons, src_lang, ui_lang, cfg))
+
+    def _translate_online(self, track_id: str, lines: list[str], prons: list[str | None],
+                          src_lang: str, ui_lang: str, cfg: TranslationConfig):
+        """온라인 번역을 요청해 저장하고 알림. 곡이 넘어가도 이미 받은 번역은 저장해 둠"""
+        try:
+            translations, provider = self._translate(track_id, lines, src_lang, ui_lang, cfg)
+        except TranslationError as e:
+            self.translation_failed.emit(track_id, e.kind)
+            return
+        result = list(zip(prons, translations))
+        lyric_cache.put_translation(track_id, ui_lang, result)
+        if provider != cfg.provider:
+            self.translation_fallback.emit(track_id, provider)
+        self.translation_ready.emit(track_id, result)
 
     @staticmethod
     def _load_saved(track_id: str, lines: list[str], ui_lang: str) -> list | None:

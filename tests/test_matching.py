@@ -1,0 +1,112 @@
+"""검색 후보가 재생 중인 곡인지 판정 — 실제로 잘못 찾았던 사례 모음"""
+import unittest
+
+from src.lyrics.language import detect_lyrics_lang
+from src.lyrics.matching import Candidate, TrackMatcher
+from src.media.base import TrackInfo
+
+
+def matcher(artist, title, duration=0) -> TrackMatcher:
+    return TrackMatcher(TrackInfo(title=title, artist=artist, duration=duration))
+
+
+def candidate(title, artist, duration=0, sync_quality=2) -> Candidate:
+    return Candidate([title], artist if isinstance(artist, list) else [artist], duration, sync_quality)
+
+
+LADY = matcher("Kenshi Yonezu", "LADY", 207)
+LIZE = matcher("아카네 리제 AKANE LIZE", "Drowning (WOODZ)ㅣ아카네 리제 (AKANE LIZE) 【COVER】")
+YOASOBI_COVER = matcher("아카네 리제", "舞台に立って(무대에 서서) - yoasobiㅣ아카네 리제(akane lize) 【cover】")
+
+# (설명, 재생 중인 곡, 후보)
+ACCEPTED = [
+    ("별칭 일치", LADY, candidate("LADY", ["米津玄師", "Kenshi Yonezu"], 207)),
+    ("다른 문자, 길이 일치", LADY, candidate("LADY", "米津玄師", 208)),
+    ("이름 순서", matcher("Kyung Ho Kim", "Tunnel"), candidate("Tunnel", "Kim Kyung Ho")),
+    ("커버 원곡 가수", matcher("이라온", "Brain / Kanaria┃Raon cover", 150), candidate("BRAIN", "Kanaria", 149)),
+    ("제목의 원제", matcher("하나코 나나 Hanako Nana", "[4K] 飛行艇(비행정) - King Gnu / 하나코 나나 3D Live Cover"),
+     candidate("飛行艇", "King Gnu", 260)),
+    ("괄호 속 원제와 가수", matcher("토키노 메리", "도쿄 테디베어 [東京テディベア l Neru] / 토키노 메리 (Tokino Mary) Cover"),
+     candidate("東京テディベア", ["Neru", "鏡音リン"])),
+    ("가수 이름 병기", matcher("버즈(Buzz)", "가시"), candidate("가시", "Buzz")),
+    ("유튜브 채널명", matcher("1theK (원더케이)", "아이유 - 좋은 날"), candidate("좋은 날", "아이유")),
+    ("특징적인 제목", matcher("자전거 탄 풍경", "너에게 난 나에게 넌"), candidate("너에게 난 나에게 넌", "KOI", 220)),
+    ("covered by", matcher("nonononono", "死神 covered by 音ノ乃のの"), candidate("死神", "大森靖子")),
+    ("커버 원곡", LIZE, candidate("Drowning", "WOODZ", 245)),
+    ("가수·제목이 바뀐 등록본", LIZE, candidate("21. Drowning - WOODZ", "21. Drowning", 245)),
+    ("셀프 타이틀", matcher("Black Sabbath", "Black Sabbath"), candidate("Black Sabbath", "Black Sabbath", 380)),
+    ("번역 제목 병기", matcher("아라하시 타비 ARAHASHI TABI", "死神(사신) / 아라하시 타비 cover"),
+     candidate("死神", "米津玄師", 181)),
+    ("커버 참여자만 적힘", matcher("유니콘겨털도둑", "애상 (covered by - 징버거, 뢴트게늄, 권민) 녹화본"),
+     candidate("애상", "COOL", 213)),
+    ("곱하기 기호 합작", matcher("하나코 나나 HANAKO NANA", "LOVEIT? - biz×ZERA(feat.LOLUET) / 하나코 나나 cover"),
+     candidate("Loveit?  / biz×ZERA feat LOLUET", "biz", 155)),
+    ("번역 제목은 길이로 확인", matcher("SEHUN", "무중력", 200), candidate("失重色", "SEHUN", 201)),
+    ("해시태그 제목", matcher("ISEGYE IDOL", "NAMELESS with #아이네 #INE 💜 #이세계아이돌"),
+     candidate("Nameless", "ISEGYE IDOL", 185)),
+]
+REJECTED = [
+    ("동명이곡", LADY, candidate("LADY", "陈卓", 190)),
+    ("같은 문자 다른 가수", matcher("Kenshi Yonezu", "LADY"), candidate("Lady", "Styx")),
+    ("다른 가수", matcher("Kyung Ho Kim", "Tunnel"), candidate("Tunnel", "Third Day", 258)),
+    ("가수명이 곡명과 같은 후보", matcher("Kyung Ho Kim", "Tunnel"), candidate("Tunnel", "Tunnel", 200)),
+    ("제목 다름", matcher("아이유", "좋은 날"), candidate("분홍신", "아이유")),
+    ("원곡 가수의 다른 곡", YOASOBI_COVER, candidate("YOASOBI「アイドル」", "YOASOBI")),
+    ("바뀐 등록본의 다른 곡", YOASOBI_COVER, candidate("YOASOBI", "Monster", 205)),
+    ("원곡 가수가 다름", matcher("이라온", "Error / niki┃raon cover"), candidate("Error", "VIXX", 225)),
+    ("원곡 가수를 아는 커버", matcher("이라온", "Error / niki┃raon cover"),
+     candidate("! ERROR !", "三好夏凜 (長妻樹里)", 222)),
+    ("같은 커버 가수의 다른 곡", LIZE,
+     candidate("출항 [抜錨] / 아카네 리제 (AKANE LIZE) cover", "아카네 리제 AKANE LIZE", 208)),
+    ("cover라는 곡", matcher("꽃감이", "【 꽃감이 】 - 『 발묘 (抜錨)  』 ( cover )"), candidate("Cover", "quannnic", 168)),
+    ("원곡 가수 이름을 곡명으로 착각", matcher("아카네 리제", "청록[Blue Rock] - IT'Sㅣ아카네 리제(AKANE LIZE) 【COVER】"),
+     candidate("IT'S", "キンヤ", 290)),
+    ("같은 가수의 다른 곡", matcher("SEHUN", "Love War - 징버거 (feat. 고단씨)"), candidate("失重色", "SEHUN", 200)),
+    ("이름 일부가 같은 가수", matcher("정소연 JUNG SOYEON", "너 뿐이야 - 정소연 (JUNG SOYEON)"),
+     candidate("Let Him Go", "JUNG", 200)),
+]
+
+
+class MatchingTest(unittest.TestCase):
+    def test_accepts(self):
+        for name, track, found in ACCEPTED:
+            with self.subTest(name):
+                self.assertTrue(track.accepts(found))
+
+    def test_rejects(self):
+        for name, track, found in REJECTED:
+            with self.subTest(name):
+                self.assertFalse(track.accepts(found))
+
+    def test_chooses_version_by_duration(self):
+        chosen = LADY.choose([candidate("LADY", "Kenshi Yonezu", 244), candidate("LADY", "Kenshi Yonezu", 207)])
+        self.assertEqual(chosen.duration, 207)
+
+    def test_prefers_better_sync(self):
+        """조건이 같으면 표준 싱크 → 다른 형식의 싱크 → 싱크 없는 가사 순"""
+        found = [candidate("LADY", "Kenshi Yonezu", 207, quality) for quality in (0, 1, 2)]
+        self.assertEqual([c.sync_quality for c in LADY.ranked(found)], [2, 1, 0])
+
+    def test_chooses_right_artist(self):
+        for track, found, expected in [
+            (matcher("아이리 칸나", "The Last Flower"),
+             [candidate("The Last Flower", "Shores Of Null", 299), candidate("The Last Flower", "AIRI KANNA")], "AIRI KANNA"),
+            (matcher("ぴにょ", "Bunny Girl / バニーガール AKASAKI bass cover by ぴにょ"),
+             [candidate("Bunny Girl", "1nonly"), candidate("Bunny Girl", "AKASAKI")], "AKASAKI"),
+            (matcher("Cool - Topic", "애상"),
+             [candidate("Control Of Me", "Topic", 200), candidate("애상", "COOL", 213)], "COOL"),
+        ]:
+            with self.subTest(expected):
+                self.assertEqual(track.choose(found).artists, [expected])
+
+    def test_rejects_unexpected_chinese_lyrics(self):
+        lines = ["我爱你", "你好吗", "天空"]
+        self.assertFalse(matcher("이라온", "Darling").accepts_lyrics(candidate("Darling", "空匪"), lines))
+        self.assertTrue(matcher("周杰倫", "晴天").accepts_lyrics(candidate("晴天", "周杰伦"), lines))
+
+    def test_language_ignores_production_credits(self):
+        self.assertEqual(detect_lyrics_lang(["作词 : A", "作曲 : B", "hello there"]), "en")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,7 +5,7 @@ from typing import Optional
 
 import requests
 
-from src.lyrics.lrc_parser import parse_lrc
+from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
 from src.lyrics.race import run_in_background
 
@@ -78,7 +78,7 @@ class LrclibSearch:
             if result:
                 candidates.append(Candidate(
                     [item.get("trackName") or ""], [item.get("artistName") or ""],
-                    item.get("duration") or 0, bool(result["lrc_text"]), result))
+                    item.get("duration") or 0, sync_quality(result["lrc_text"] or ""), result))
         chosen = self._matcher.choose(candidates)
         if chosen is None:
             return None
@@ -88,7 +88,7 @@ class LrclibSearch:
 def _to_result(item: dict) -> Optional[dict]:
     """등록본 → 결과. 내용이 빈 가사는 없는 것으로 처리"""
     lrc, plain = item.get("syncedLyrics") or "", item.get("plainLyrics") or ""
-    if not any(line.text.strip() for line in parse_lrc(lrc)):
+    if not sync_quality(lrc):
         lrc = ""
     if not lrc and not plain.strip():
         return None

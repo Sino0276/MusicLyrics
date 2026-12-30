@@ -52,7 +52,7 @@ class LyricsFetcher(QObject):
     def fetch_async(self, track: TrackInfo) -> None:
         """가사를 백그라운드 스레드에서 비동기로 패치"""
         future = self._executor.submit(self._fetch_blocking, track)
-        future.add_done_callback(self._on_done)
+        future.add_done_callback(lambda f: self._on_done(track.track_id(), f))
 
     def shutdown(self):
         self._executor.shutdown(wait=False)
@@ -193,15 +193,17 @@ class LyricsFetcher(QObject):
                 return None, text
         return None
 
-    def _on_done(self, future):
-        """스레드 풀 콜백 — Qt Signal 발행 (크로스스레드 안전)"""
+    def _on_done(self, track_id: str, future):
+        """스레드 풀 콜백 — Qt Signal 발행 (크로스스레드 안전). 어떤 경우든 결과를 알림"""
         try:
-            track_id, lrc_text, plain_text, source = future.result()
+            _, lrc_text, plain_text, source = future.result()
+            lines = parse_lrc(lrc_text) if lrc_text else []
         except Exception:
+            # 예상하지 못한 오류 — "검색 중"에 머물지 않도록 실패로 알림
+            self.fetch_failed.emit(track_id)
             return
 
-        if lrc_text:
-            lines = parse_lrc(lrc_text)
+        if lines:
             self.lyrics_ready.emit(track_id, lines, source)
         elif plain_text:
             self.plain_ready.emit(track_id, plain_text, source)

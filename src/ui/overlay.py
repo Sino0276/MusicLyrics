@@ -18,15 +18,15 @@ from src.sync.engine import LyricState
 from src.ui.theme import ACCENT
 
 _GRIP_SIZE = 18
-_MIN_W = 200
-_MIN_H = 80
+MIN_W = 200
+MIN_H = 80
 _OFFSET_FLASH_MS = 1800   # 오프셋 조정 직후 강조 표시 시간
 
 
 class LyricsOverlay(QWidget):
     """반투명 프레임리스 가사 오버레이"""
 
-    # 드래그/리사이즈 완료 시 발생 → 컨트롤러가 sync_state() 호출
+    # 창에서 직접 조작(드래그/리사이즈/더블클릭)한 뒤 발생 → 설정 창이 sync_state() 호출
     geometry_changed = Signal()
 
     def __init__(self, cfg: OverlayConfig, parent=None):
@@ -36,6 +36,8 @@ class LyricsOverlay(QWidget):
         self._current_idx: int = -1
         self._tracking: bool = True
         self._idle: bool = False   # True면 창은 유지하되 아무것도 그리지 않음
+        self._track_name = ""
+        self._paused = False
 
         # 라인별 위젯 (같은 인덱스로 대응)
         self._containers: list[QWidget] = []
@@ -61,20 +63,23 @@ class LyricsOverlay(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setWindowOpacity(self._cfg.opacity)
-        self.setMinimumSize(_MIN_W, _MIN_H)
+        self.setMinimumSize(MIN_W, MIN_H)
         self.resize(self._cfg.width, self._cfg.height)
         if self._click_through:
             self._enable_click_through(True)
 
     def _enable_click_through(self, enabled: bool):
         """클릭 투과 플래그 전환"""
+        visible = self.isVisible()
         flags = self.windowFlags()
         if enabled:
             flags |= Qt.WindowTransparentForInput
         else:
             flags &= ~Qt.WindowTransparentForInput
         self.setWindowFlags(flags)
-        self.show()
+        # 플래그를 바꾸면 창이 숨겨지므로, 원래 보이던 경우에만 다시 표시
+        if visible:
+            self.show()
 
     # ── UI 구성 ──────────────────────────────────────────────────────────
 
@@ -312,7 +317,8 @@ class LyricsOverlay(QWidget):
         """표시할 곡이 없음 — 사용자의 표시/숨김 설정은 건드리지 않고 화면만 비움"""
         self._clear_labels()
         self._current_idx = -1
-        self._lbl_track.setText("")
+        self._track_name = ""
+        self._show_track_name()
         self._btn_back.hide()
         self._idle = True
         self._clear_offset()
@@ -322,7 +328,8 @@ class LyricsOverlay(QWidget):
         self._idle = False
         self._clear_offset()
         self.update()
-        self._lbl_track.setText(f"{title}  ·  {artist}" if artist else title)
+        self._track_name = f"{title}  ·  {artist}" if artist else title
+        self._show_track_name()
         self._tracking = True
         self._btn_back.hide()
 
@@ -378,11 +385,14 @@ class LyricsOverlay(QWidget):
         sb.setValue(max(0, target))
 
     def set_paused(self, paused: bool):
-        """곡 이름 옆에 일시정지 표시를 붙이거나 제거"""
-        if self._idle:
-            return
-        name = self._lbl_track.text().removesuffix(" ⏸")
-        self._lbl_track.setText(name + " ⏸" if paused else name)
+        """일시정지 여부 반영"""
+        self._paused = paused
+        self._show_track_name()
+
+    def _show_track_name(self):
+        """곡 이름 표시. 일시정지 중이면 표시를 덧붙임"""
+        mark = " ⏸" if self._paused and self._track_name else ""
+        self._lbl_track.setText(self._track_name + mark)
 
     # ── 싱크 오프셋 표시 ─────────────────────────────────────────────────
 
@@ -446,8 +456,8 @@ class LyricsOverlay(QWidget):
         self._reapply_all_styles()
 
     def set_size(self, width: int, height: int):
-        self._cfg.width = max(_MIN_W, width)
-        self._cfg.height = max(_MIN_H, height)
+        self._cfg.width = max(MIN_W, width)
+        self._cfg.height = max(MIN_H, height)
         self.resize(self._cfg.width, self._cfg.height)
 
     def set_opacity(self, opacity: float):
@@ -544,8 +554,8 @@ class LyricsOverlay(QWidget):
         if self._resize_start_global is not None and self._resize_start_size is not None:
             delta = event.globalPosition().toPoint() - self._resize_start_global
             self.resize(
-                max(_MIN_W, self._resize_start_size.width() + delta.x()),
-                max(_MIN_H, self._resize_start_size.height() + delta.y()),
+                max(MIN_W, self._resize_start_size.width() + delta.x()),
+                max(MIN_H, self._resize_start_size.height() + delta.y()),
             )
         elif self._drag_pos is not None:
             self.move(event.globalPosition().toPoint() - self._drag_pos)
@@ -559,11 +569,12 @@ class LyricsOverlay(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         self.toggle_click_through()
+        self.geometry_changed.emit()   # 설정 창의 토글도 함께 바뀌도록 알림
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # _setup_window의 show()가 _build_ui(_btn_back 생성) 전에 resizeEvent를
-        # 트리거할 수 있으므로, 위젯이 아직 없으면 건너뛴다.
+        # _setup_window는 _build_ui(_btn_back 생성)보다 먼저 크기를 정하므로,
+        # 위젯이 아직 없으면 건너뛴다.
         if getattr(self, "_btn_back", None) is not None and not self._btn_back.isHidden():
             self._reposition_btn()
 

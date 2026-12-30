@@ -20,6 +20,9 @@ python main.py --restart
 # 의존성 설치 (syncedlyrics 미설치 시 musixmatch/netease 소스는 자동 비활성)
 pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics anthropic deep-translator sudachipy sudachidict_core pykakasi pypinyin
 
+# 자동 테스트 (약 20초, 사용자 설정·캐시와 인터넷은 사용하지 않음). 일부만: python -m unittest tests.test_fetcher
+python -m unittest
+
 # 코어 모듈 빠른 검증 (UI 없이)
 python -c "from src.config import AppConfig; from src.sync.engine import SyncEngine; print('OK')"
 
@@ -69,6 +72,7 @@ src/
     ├── main_window.py       # MainWindow: 사이드바 네비 + 설정 2단 카드 레이아웃
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
     └── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키
+tests/                       # 자동 테스트 (표준 unittest). __init__.py가 설정·캐시 경로를 임시 폴더로 바꾸고 접속을 차단
 ```
 
 ### 신호 흐름
@@ -106,5 +110,6 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 
 - 함수에는 동작 설명용 간략한 주석 추가
 - K&R 스타일 중괄호 (Python에는 해당 없으나 다른 언어 작성 시 적용)
+- 버그를 고치거나 규칙을 바꾸면 `tests/`에 재현 테스트를 함께 추가
 - 유지보수성 우선 — 기능 추가 시 기존 모듈 경계(media/lyrics/sync/ui) 준수
 - `ui → sync → {media, lyrics}` 단방향 의존 유지

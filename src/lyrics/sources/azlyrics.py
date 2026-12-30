@@ -1,4 +1,5 @@
 """AZLyrics 스크래퍼 — 마지막 수단, plain 가사만 제공"""
+import re
 import time
 import threading
 import requests
@@ -34,8 +35,11 @@ def fetch(artist: str, title: str) -> Optional[dict]:
     AZLyrics에서 plain 가사를 반환.
     반환값: {"lrc_text": None, "plain_text": str, "source": "azlyrics"}
     """
-    artist_slug = to_slug(artist).lstrip("the")
+    # 주소에는 맨 앞의 관사 The가 빠짐 (The Beatles → beatles)
+    artist_slug = to_slug(re.sub(r"^the\s+", "", artist.strip(), flags=re.IGNORECASE))
     title_slug = to_slug(title)
+    if not artist_slug or not title_slug:
+        return None   # 한글 등 로마자가 없는 곡은 주소를 만들 수 없음
     url = f"https://www.azlyrics.com/lyrics/{artist_slug}/{title_slug}.html"
 
     try:

@@ -1,7 +1,8 @@
 """앱 전체 설정을 dataclass로 관리하고 JSON으로 영속화"""
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, fields, asdict
 from pathlib import Path
 import json
+import os
 import sys
 
 from src.media.service_filter import DEFAULT_ALLOWED
@@ -89,37 +90,55 @@ def _migrate_source_priority(priority: list) -> None:
         priority.insert(idx, "netease")
 
 
+def _apply(target, data: dict) -> None:
+    """저장된 값을 dataclass에 채움. 모르는 항목과 형식이 다른 값은 건너뛰고 기본값 유지"""
+    for f in fields(target):
+        if f.name not in data:
+            continue
+        value, default = data[f.name], getattr(target, f.name)
+        if hasattr(default, "__dataclass_fields__"):
+            if isinstance(value, dict):
+                _apply(default, value)
+        elif _same_kind(value, default):
+            setattr(target, f.name, value)
+
+
+def _same_kind(value, default) -> bool:
+    """저장된 값을 기본값 자리에 넣을 수 있는지 (정수와 실수는 서로 허용)"""
+    if isinstance(default, bool) or isinstance(value, bool):
+        return isinstance(default, bool) and isinstance(value, bool)
+    if isinstance(default, (int, float)):
+        return isinstance(value, (int, float))
+    return isinstance(value, type(default))
+
+
 def load_config() -> AppConfig:
     """저장된 설정을 불러오고, 없으면 기본값 반환"""
+    cfg = AppConfig()
     if not CONFIG_PATH.exists():
-        return AppConfig()
+        return cfg
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        cfg = AppConfig()
-        if "overlay" in data:
-            cfg.overlay = OverlayConfig(**data.pop("overlay"))
-        if "lyrics" in data:
-            cfg.lyrics = LyricsConfig(**data.pop("lyrics"))
-        if "translation" in data:
-            cfg.translation = TranslationConfig(**data.pop("translation"))
-        if "hotkeys" in data:
-            cfg.hotkeys = HotkeyConfig(**data.pop("hotkeys"))
-        for k, v in data.items():
-            if hasattr(cfg, k):
-                setattr(cfg, k, v)
-        # 신규 소스가 기존 저장 config에 없을 경우 적절한 위치에 삽입
-        _migrate_source_priority(cfg.lyrics.source_priority)
+        if not isinstance(data, dict):
+            raise ValueError("설정 파일의 형식이 다름")
+    except ValueError:
+        # 읽을 수 없는 파일은 기본값으로 덮어쓰지 않도록 따로 보관
+        os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
         return cfg
-    except Exception:
-        return AppConfig()
+    _apply(cfg, data)
+    # 신규 소스가 기존 저장 config에 없을 경우 적절한 위치에 삽입
+    _migrate_source_priority(cfg.lyrics.source_priority)
+    return cfg
 
 
 def save_config(cfg: AppConfig) -> None:
-    """현재 설정을 JSON으로 저장"""
+    """현재 설정을 JSON으로 저장. 쓰는 도중 꺼져도 기존 파일이 깨지지 않도록 다 쓴 뒤 교체"""
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(
+    temp = CONFIG_PATH.with_suffix(".tmp")
+    temp.write_text(
         json.dumps(asdict(cfg), indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    os.replace(temp, CONFIG_PATH)
 
 
 def set_startup_registry(enabled: bool) -> None:
