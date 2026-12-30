@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 현재 PC에서 재생 중인 음악을 감지해, 화면 위에 **클릭 투과(click-through)·항상 위(always-on-top)** 오버레이로 가사를 음악 흐름에 맞춰 실시간 트래킹하며 표시하는 Windows 전용 데스크톱 앱.
 
-**기술 스택**: Python 3.14 · PySide6 6.11 · winsdk 1.0.0b10 · keyboard · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
+**기술 스택**: Python 3.14 · PySide6 6.11 · winrt 4 (winsdk는 Python 3.13부터 설치 파일이 없어 사용하지 않음) · keyboard · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
 
 ## 개발 명령
 
@@ -17,8 +17,8 @@ python main.py
 # 재시작 (실행 중인 앱을 정상 종료해 설정을 저장한 뒤 새로 시작)
 python main.py --restart
 
-# 의존성 설치 (syncedlyrics 미설치 시 musixmatch/netease 소스는 자동 비활성)
-pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics anthropic deep-translator sudachipy sudachidict_core pykakasi pypinyin
+# 의존성 설치 (목록은 pyproject.toml의 dependencies에서만 관리)
+pip install -e .
 
 # 자동 테스트 (약 20초, 사용자 설정·캐시와 인터넷은 사용하지 않음). 일부만: python -m unittest tests.test_fetcher
 python -m unittest
@@ -38,6 +38,7 @@ src/
 ├── app.py                   # AppController: 모든 컴포넌트를 연결하는 중앙 조율자
 ├── instance.py              # --restart용 종료 요청 통로 (QLocalServer), exit_process(충돌 없이 바로 종료)
 ├── log.py                   # 오류 기록 파일 설정 (app.log), describe(오류)
+├── protect.py               # API 키 암호화 (Windows DPAPI)
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
@@ -107,6 +108,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
+- **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것
 - **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)

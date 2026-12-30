@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 
+from src import protect
 from src.media.service_filter import DEFAULT_ALLOWED
 
 log = logging.getLogger(__name__)
@@ -116,6 +117,30 @@ def _same_kind(value, default) -> bool:
     return isinstance(value, type(default))
 
 
+def _api_keys(data: dict):
+    """저장할 데이터에서 비어 있지 않은 API 키의 (구역, 항목 이름)을 찾음"""
+    for section in data.values():
+        if isinstance(section, dict):
+            for name, value in section.items():
+                if name.endswith("_api_key") and value and isinstance(value, str):
+                    yield section, name
+
+
+def _decrypt_keys(data: dict) -> bool:
+    """암호화된 API 키를 풀고, 암호화하지 않은 키가 있었는지 반환"""
+    found_plain = False
+    for section, name in _api_keys(data):
+        if not protect.is_encrypted(section[name]):
+            found_plain = True
+            continue
+        try:
+            section[name] = protect.decrypt(section[name])
+        except OSError:
+            log.warning("저장된 %s를 풀 수 없어 비움 (다른 PC나 계정의 설정이면 다시 입력해야 함)", name)
+            section[name] = ""
+    return found_plain
+
+
 def load_config() -> AppConfig:
     """저장된 설정을 불러오고, 없으면 기본값 반환"""
     cfg = AppConfig()
@@ -130,18 +155,28 @@ def load_config() -> AppConfig:
         # 읽을 수 없는 파일은 기본값으로 덮어쓰지 않도록 따로 보관
         os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
         return cfg
+    found_plain = _decrypt_keys(data)
     _apply(cfg, data)
     # 신규 소스가 기존 저장 config에 없을 경우 적절한 위치에 삽입
     _migrate_source_priority(cfg.lyrics.source_priority)
+    if found_plain:
+        # 예전 버전이 그대로 저장한 키가 파일에 남지 않도록 바로 암호화해 저장
+        try:
+            save_config(cfg)
+        except OSError:
+            log.exception("API 키를 암호화해 저장하지 못함")
     return cfg
 
 
 def save_config(cfg: AppConfig) -> None:
-    """현재 설정을 JSON으로 저장. 쓰는 도중 꺼져도 기존 파일이 깨지지 않도록 다 쓴 뒤 교체"""
+    """현재 설정을 JSON으로 저장 (API 키는 암호화). 쓰는 도중 꺼져도 기존 파일이 깨지지 않도록 다 쓴 뒤 교체"""
+    data = asdict(cfg)
+    for section, name in _api_keys(data):
+        section[name] = protect.encrypt(section[name])
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     temp = CONFIG_PATH.with_suffix(".tmp")
     temp.write_text(
-        json.dumps(asdict(cfg), indent=2, ensure_ascii=False), encoding="utf-8"
+        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     os.replace(temp, CONFIG_PATH)
 

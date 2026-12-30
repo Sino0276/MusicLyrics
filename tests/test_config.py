@@ -28,6 +28,39 @@ class ConfigTest(unittest.TestCase):
         save_config(self.cfg)
         self.assertEqual(asdict(load_config()), asdict(self.cfg))
 
+    def test_keys_are_encrypted_in_file(self):
+        self.cfg.translation.claude_api_key = "한글 key"
+        self.cfg.lyrics.genius_api_key = "genius-key"
+        save_config(self.cfg)
+        text = config.CONFIG_PATH.read_text(encoding="utf-8")
+        for key in ("test-key", "한글 key", "genius-key"):
+            self.assertNotIn(key, text)
+        self.assertEqual(asdict(load_config()), asdict(self.cfg))
+
+    def test_plain_key_is_encrypted_on_load(self):
+        """예전 버전이 그대로 저장한 키는 값을 유지한 채 바로 암호화"""
+        self._edit(lambda data: data["translation"].update(deepl_api_key="old-key"))
+        self.cfg.translation.deepl_api_key = "old-key"
+        self.assertEqual(asdict(load_config()), asdict(self.cfg))
+        self.assertNotIn("old-key", config.CONFIG_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(asdict(load_config()), asdict(self.cfg))
+
+    def test_failed_encryption_keeps_previous_file(self):
+        """암호화하지 못하면 키를 그대로 적지 않고, 기존 파일을 유지"""
+        self._edit(lambda data: data["translation"].update(deepl_api_key="old-key"))
+        before = config.CONFIG_PATH.read_bytes()
+        with mock.patch("src.protect.encrypt", side_effect=OSError):
+            self.assertEqual(load_config().translation.deepl_api_key, "old-key")
+        self.assertEqual(config.CONFIG_PATH.read_bytes(), before)
+
+    def test_unreadable_key_is_cleared(self):
+        """다른 PC에서 옮긴 설정은 키만 비우고 나머지는 유지"""
+        self.cfg.translation.deepl_api_key = ""
+        for value in ("dpapi:AAAA", "dpapi:***"):
+            with self.subTest(value):
+                self._edit(lambda data: data["translation"].update(deepl_api_key=value))
+                self.assertEqual(asdict(load_config()), asdict(self.cfg))
+
     def test_missing_file(self):
         self.assertEqual(asdict(load_config()), asdict(AppConfig()))
 

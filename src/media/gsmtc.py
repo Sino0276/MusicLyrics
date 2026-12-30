@@ -17,11 +17,11 @@ from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
 log = logging.getLogger(__name__)
 
 try:
-    from winsdk.windows.media.control import (
+    from winrt.windows.media.control import (
         GlobalSystemMediaTransportControlsSessionManager as _Manager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as _PlaybackStatus,
     )
-    from winsdk.windows.storage.streams import (
+    from winrt.windows.storage.streams import (
         Buffer,
         InputStreamOptions,
     )
@@ -106,7 +106,7 @@ class GsmtcWorker(QObject):
     def run(self):
         """asyncio 루프를 시작해 GSMTC를 구독"""
         if not _AVAILABLE:
-            log.error("winsdk를 불러올 수 없어 재생 중인 곡을 감지하지 못함")
+            log.error("winrt를 불러올 수 없어 재생 중인 곡을 감지하지 못함")
             return
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)

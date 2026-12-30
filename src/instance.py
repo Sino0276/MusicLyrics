@@ -41,7 +41,7 @@ class InstanceServer(QObject):
 def exit_process(code: int) -> None:
     """프로세스를 바로 끝냄. 설정을 저장한 뒤 마지막에 호출.
 
-    os._exit는 실행 중인 스레드를 멈춘 채 Qt와 winsdk를 정리하다가 자주 충돌해
+    os._exit는 실행 중인 스레드를 멈춘 채 Qt와 winrt를 정리하다가 자주 충돌해
     Windows에 오류 기록을 남기므로, 정리 과정 없이 끝낸다.
     """
     kernel32 = ctypes.WinDLL("kernel32")

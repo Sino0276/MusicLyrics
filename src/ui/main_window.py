@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QPushButton, QLabel, QStackedWidget, QScrollArea,
     QFrame, QSizePolicy, QSpinBox, QLineEdit, QCheckBox,
     QComboBox, QListWidget, QListWidgetItem, QFileDialog,
-    QGridLayout,
 )
 
 from src.config import AppConfig, save_config
@@ -241,11 +240,10 @@ class MainWindow(QMainWindow):
 
         container = QWidget()
         container.setStyleSheet(f"background-color: {BG_DARK};")
-        grid = QGridLayout(container)
-        grid.setContentsMargins(20, 20, 20, 20)
-        grid.setSpacing(14)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        columns = QHBoxLayout(container)
+        columns.setContentsMargins(20, 20, 20, 20)
+        columns.setSpacing(14)
+        left, right = self._add_card_column(columns), self._add_card_column(columns)
 
         # ── 왼쪽 칼럼 ──────────────────────────────────────────────────
 
@@ -278,7 +276,7 @@ class MainWindow(QMainWindow):
         self._cmb_lang.currentIndexChanged.connect(self._on_lang_changed)
         lang_hl.addWidget(self._cmb_lang)
         card_gen.add_widget(lang_row)
-        grid.addWidget(card_gen, 0, 0)
+        left.addWidget(card_gen)
 
         # Player & API Integration
         card_player = SectionCard(tr("section_player"))
@@ -297,7 +295,7 @@ class MainWindow(QMainWindow):
         genius_hl.addWidget(self._edit_genius)
         card_player.add_widget(genius_row)
         self._add_translation_rows(card_player)
-        grid.addWidget(card_player, 1, 0)
+        left.addWidget(card_player)
 
         # Advanced Overlay Options
         card_overlay = SectionCard(tr("section_overlay"))
@@ -354,7 +352,8 @@ class MainWindow(QMainWindow):
         self._spn_opacity.valueChanged.connect(self._on_opacity_changed)
         card_overlay.add_row(tr("overlay_opacity"), self._spn_opacity)
 
-        grid.addWidget(card_overlay, 2, 0)
+        left.addWidget(card_overlay)
+        left.addStretch()
 
         # ── 오른쪽 칼럼 ────────────────────────────────────────────────
 
@@ -391,6 +390,7 @@ class MainWindow(QMainWindow):
 
         self._lst_priority = QListWidget()
         self._lst_priority.setMaximumHeight(110)
+        self._lst_priority.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)   # 남는 높이를 차지하지 않게
         self._lst_priority.setDragDropMode(QListWidget.InternalMove)
         for src in self._cfg.lyrics.source_priority:
             item = QListWidgetItem(tr(f"source_{src}"))
@@ -411,14 +411,15 @@ class MainWindow(QMainWindow):
         self._spn_offset.valueChanged.connect(self._on_default_offset_changed)
         off_hl.addWidget(self._spn_offset)
         card_lyrics.add_widget(offset_row)
-        grid.addWidget(card_lyrics, 0, 1, 2, 1)
+        right.addWidget(card_lyrics)
 
         # Global Hotkeys
         card_hk = HotkeyCard(self._cfg.hotkeys)
         if self._ctrl:
             card_hk.changed.connect(self._ctrl.set_hotkey)
             card_hk.capturing_changed.connect(self._ctrl.pause_hotkeys)
-        grid.addWidget(card_hk, 2, 1)
+        right.addWidget(card_hk)
+        right.addStretch()
 
         scroll.setWidget(container)
 
@@ -440,6 +441,14 @@ class MainWindow(QMainWindow):
         page_vl.addWidget(scroll, 1)
         page_vl.addWidget(btn_row)
         return page
+
+    @staticmethod
+    def _add_card_column(columns: QHBoxLayout) -> QVBoxLayout:
+        """카드를 위에서부터 쌓는 칼럼 추가. 칼럼끼리 높이를 맞추지 않아 카드 사이가 벌어지지 않음"""
+        column = QVBoxLayout()
+        column.setSpacing(14)
+        columns.addLayout(column, 1)
+        return column
 
     def _add_service_rows(self, card: SectionCard):
         """허용 서비스 체크박스 + 구분 실패 경고"""

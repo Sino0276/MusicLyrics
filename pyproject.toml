@@ -1,32 +1,37 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.backends.legacy:build"
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "music-lyrics-overlay"
 version = "0.1.0"
-requires-python = ">=3.11"
+description = "재생 중인 음악의 가사를 화면 위에 실시간으로 표시하는 Windows 앱"
+requires-python = ">=3.13"
 dependencies = [
     "PySide6>=6.7",
-    "winsdk>=1.0.0b10",
+    "winrt-Windows.Media.Control>=4!10.0.28000.3231",     # 재생 중인 곡 감지
+    "winrt-Windows.Storage.Streams>=4!10.0.28000.3231",   # 앨범 표지 읽기
+    "keyboard>=0.13.5",
     "requests>=2.31",
     "beautifulsoup4>=4.12",
-    "keyboard>=0.13.5",
-]
-
-[project.optional-dependencies]
-translate = [
+    # 아래는 없어도 실행되지만 해당 기능이 꺼짐
+    "syncedlyrics>=1.0.1",      # Musixmatch·NetEase 가사
     "anthropic>=2.25",          # Claude 번역 (DeepL은 requests만 사용)
     "deep-translator>=1.11.4",  # Google 번역 (키 없이 쓰는 마지막 대안)
     "sudachipy>=0.6.8",         # 일본어 문맥별 읽기 분석
     "sudachidict_core",         # sudachipy 사전 (약 190MB)
     "pykakasi>=2.2.1",          # 로마자 변환, sudachipy 미설치 시 대체
-    "pypinyin>=0.50.0",         # 중국어 → 병음 발음
+    "pypinyin>=0.50.0",         # 중국어 발음
 ]
 
-[project.scripts]
+[project.gui-scripts]
 lyrics-overlay = "main:main"
 
+[tool.setuptools]
+py-modules = ["main"]
+
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["src*"]
+include = ["src*", "locales"]
+
+[tool.setuptools.package-data]
+locales = ["*.json"]

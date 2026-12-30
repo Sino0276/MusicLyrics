@@ -23,21 +23,23 @@ Spotify, YouTube Music, 브라우저 등 Windows 미디어 세션(GSMTC)을 지�
 
 ### 요구 사항
 - Windows 10/11
-- Python 3.14
+- Python 3.13 또는 3.14 (설치할 때 **Add python.exe to PATH** 선택)
 
-### 의존성 설치
+### 설치
+
+이 저장소를 내려받은 폴더에서 한 번만 실행하면 필요한 라이브러리가 모두 설치됩니다. 일본어 사전이 포함되어 몇 분 걸릴 수 있습니다.
 
 ```bash
-pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics
+pip install -e .
 ```
-
-> `syncedlyrics`는 Musixmatch·NetEase 가사 소스에 필요합니다. 설치하지 않으면 해당 소스만 자동 비활성화되고 나머지 기능은 정상 동작합니다.
 
 ### 실행
 
 ```bash
 python main.py
 ```
+
+`MusicLyrics.bat`을 더블클릭해도 됩니다. 이미 실행 중이면 정상 종료한 뒤 다시 시작합니다.
 
 ---
 
@@ -91,7 +93,7 @@ python main.py
 
 | 파일 | 용도 |
 |------|------|
-| `~/.lyrics_overlay/config.json` | 앱 설정 (오버레이 위치·크기·단축키·소스 우선순위 등) |
+| `~/.lyrics_overlay/config.json` | 앱 설정 (오버레이 위치·크기·단축키·소스 우선순위 등). API 키는 암호화되어 이 PC의 현재 Windows 계정에서만 읽을 수 있으므로, 다른 PC로 옮기면 키를 다시 입력해야 함 |
 | `~/.lyrics_overlay/cache.db` | 가사 SQLite 캐시 |
 | `~/.lyrics_overlay/app.log` | 오류 기록 (가사·API 키 제외). 설정의 **오류 기록 열기**로 확인 |
 
@@ -118,7 +120,7 @@ src/
 
 ## 기술 스택
 
-Python 3.14 · PySide6 · winsdk(GSMTC) · keyboard · requests · beautifulsoup4 · syncedlyrics
+Python 3.14 · PySide6 · winrt(GSMTC) · keyboard · requests · beautifulsoup4 · syncedlyrics
 
 ---
 

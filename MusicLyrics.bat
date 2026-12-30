@@ -1,4 +1,4 @@
 @echo off
-cd C:\Users\truec\Desktop\code\MyGitHub\Python\MusicLyrics
+cd /d "%~dp0"
 start "" pythonw "main.py" --restart
 exit

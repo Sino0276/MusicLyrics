@@ -13,6 +13,7 @@ from src.i18n import tr
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
 from src.media.base import TrackInfo
+from src.ui.widgets import SectionCard
 from tests.support import CacheCase
 
 
@@ -55,6 +56,19 @@ class AppTest(CacheCase):
         track = TrackInfo(title, "가수", duration=duration)
         self.app._on_track_changed(track)
         return track
+
+    def test_settings_cards_do_not_spread(self):
+        """창을 크게 늘려도 설정 카드의 높이와 간격은 그대로"""
+        def heights():
+            self.window.show()
+            QTest.qWait(1)
+            return [(card.height(), card.y()) for card in cards]
+        cards = self.window._pages["settings"].findChildren(SectionCard)
+        self.addCleanup(self.window.hide)
+        self.window.resize(1200, 1200)
+        before = heights()
+        self.window.resize(1200, 1700)
+        self.assertEqual(heights(), before)
 
     def test_hidden_overlay_searches_when_shown(self):
         self.app.set_overlay_visible(False)
