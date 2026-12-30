@@ -9,12 +9,15 @@ from __future__ import annotations
 import gc
 import logging
 import re
+import sqlite3
 import sys
 import threading
 import unicodedata
 from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 
 from src.log import describe
+from src.lyrics import cache as lyric_cache
 from src.lyrics.chinese_hangul import chinese_to_hangul
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
 
@@ -138,14 +141,40 @@ def _kakasi():
         return None
 
 
-@lru_cache(maxsize=512)
-def _kakasi_words(text: str) -> tuple[str, ...]:
-    """pykakasi로 읽기를 구함 (분석기가 없거나 모르는 한자일 때).
-    같은 단어가 여러 곡에 나오므로 결과를 기억해 사전을 다시 읽지 않게 함"""
+def _kakasi_words(text: str) -> list[str]:
+    """pykakasi로 읽기를 구함 (분석기가 없거나 모르는 한자일 때)"""
     kks = _kakasi()
     if kks is None:
-        return (text,)
-    return tuple(item["kana"] or item["orig"] for item in kks.convert(text))
+        return [text]
+    return [item["kana"] or item["orig"] for item in kks.convert(text)]
+
+
+@lru_cache(maxsize=1)
+def _kakasi_version() -> str:
+    """읽기를 저장할 때 함께 적는 사전의 이름과 버전. 미설치 시 빈 문자열"""
+    try:
+        return f"pykakasi {version('pykakasi')}"
+    except PackageNotFoundError:
+        return ""
+
+
+@lru_cache(maxsize=512)
+def _rare_reading(word: str) -> str:
+    """기본 사전이 모르는 한자의 읽기. 사전을 읽는 동안 화면이 멈칫하므로 찾은 결과를 파일에 저장"""
+    dictionary = _kakasi_version()
+    try:
+        saved = lyric_cache.get_reading(word, dictionary)
+        if saved is not None:
+            return saved
+    except sqlite3.Error as e:
+        log.warning("저장된 읽기를 불러오지 못함: %s", describe(e))
+    reading = "".join(_kakasi_words(word))
+    if _kakasi() is not None:
+        try:
+            lyric_cache.put_reading(word, reading, dictionary)
+        except sqlite3.Error as e:
+            log.warning("읽기를 저장하지 못함: %s", describe(e))
+    return reading
 
 
 def _release_kakasi():
@@ -184,7 +213,7 @@ def _dictionary_reading(morph) -> str:
         return _to_katakana(surface)
     reading = morph.reading_form()
     if not reading or KANJI.search(reading):
-        return "".join(_kakasi_words(surface))
+        return _rare_reading(surface)
     return reading
 
 

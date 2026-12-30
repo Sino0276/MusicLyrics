@@ -1,12 +1,14 @@
 """발음 표기 — 일본어 읽기, 한글 표기, 중국어 외래어 표기법"""
 import re
+import sqlite3
 import sys
 import unittest
+from contextlib import contextmanager
 from importlib.util import find_spec
 
 from unittest import mock
 
-from src.lyrics import pronounce as pronounce_module
+from src.lyrics import cache, pronounce as pronounce_module
 from src.lyrics.pronounce import japanese_words, pronounce, pronounce_lines
 
 # 일본어 → 실제로 소리 나는 대로 읽은 가타카나
@@ -114,8 +116,22 @@ class DictionaryMemoryTest(unittest.TestCase):
     LINES = ["諂う", "眺める君", "", "hello"]   # 첫 줄은 기본 사전이 읽지 못하는 한자
 
     def setUp(self):
-        pronounce_module._kakasi_words.cache_clear()
+        with cache._lock:
+            cache._get_con().execute("DELETE FROM readings")
+        self._restart()
+
+    @staticmethod
+    def _restart():
+        """앱을 다시 켠 것처럼 메모리에 기억한 것을 비움"""
+        pronounce_module._rare_reading.cache_clear()
         pronounce_module._release_kakasi()
+
+    @contextmanager
+    def _count_loads(self):
+        """사전을 쓴 횟수를 셈"""
+        with mock.patch.object(pronounce_module, "_kakasi", wraps=pronounce_module._kakasi) as load:
+            load.cache_info, load.cache_clear = pronounce_module._kakasi.cache_info, pronounce_module._kakasi.cache_clear
+            yield load
 
     def _loaded(self) -> bool:
         from pykakasi.kanji import Kanwa
@@ -141,16 +157,41 @@ class DictionaryMemoryTest(unittest.TestCase):
     def test_works_again_after_release(self):
         first = pronounce_module._kakasi_words("諂")
         pronounce_module._release_kakasi()
-        pronounce_module._kakasi_words.cache_clear()
         self.assertEqual(pronounce_module._kakasi_words("諂"), first)
-        self.assertNotEqual(first, ("諂",))
+        self.assertNotEqual(first, ["諂"])
 
     def test_known_words_do_not_load_it_again(self):
         first = pronounce_lines(self.LINES, "ja", "ko")
-        with mock.patch.object(pronounce_module, "_kakasi", wraps=pronounce_module._kakasi) as load:
-            load.cache_info = pronounce_module._kakasi.cache_info
+        for name, prepare in (("같은 실행", lambda: None), ("앱을 다시 켬", self._restart),
+                              ("가사를 모두 지움", lambda: (self._restart(), cache.clear_all()))):
+            with self.subTest(name):
+                prepare()
+                with self._count_loads() as load:
+                    self.assertEqual(pronounce_lines(self.LINES, "ja", "ko"), first)
+                load.assert_not_called()
+
+    def test_updated_dictionary_is_read_again(self):
+        """사전 버전이 바뀌면 예전 읽기를 쓰지 않음"""
+        first = pronounce_module._rare_reading("諂")
+        cache.put_reading("諂", "틀린 읽기", "pykakasi 0.1")
+        self._restart()
+        self.assertEqual(pronounce_module._rare_reading("諂"), first)
+
+    def test_works_without_cache_file(self):
+        """저장소를 쓸 수 없어도 발음은 나옴"""
+        first = pronounce_lines(self.LINES, "ja", "ko")
+        self._restart()
+        broken = mock.Mock(side_effect=sqlite3.OperationalError("locked"))
+        with mock.patch.object(cache, "get_reading", broken), mock.patch.object(cache, "put_reading", broken):
             self.assertEqual(pronounce_lines(self.LINES, "ja", "ko"), first)
-        load.assert_not_called()
+        self.assertEqual(broken.call_count, 2 * pronounce_module._rare_reading.cache_info().currsize)
+
+    def test_missing_dictionary_is_not_remembered_in_file(self):
+        """사전이 없을 때의 결과(원문 그대로)를 저장하면 설치한 뒤에도 읽지 못함"""
+        with mock.patch.object(pronounce_module, "_kakasi", return_value=None):
+            self.assertEqual(pronounce_module._rare_reading("諂"), "諂")
+        self._restart()
+        self.assertNotEqual(pronounce_module._rare_reading("諂"), "諂")
 
     def test_same_as_line_by_line(self):
         for ui_lang in ("ko", "en"):
