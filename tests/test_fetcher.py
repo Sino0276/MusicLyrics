@@ -6,6 +6,7 @@ from unittest import mock
 from src.config import LyricsConfig
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.fetcher import LyricsFetcher
+from src.lyrics.matching import RULES_VERSION
 from src.lyrics.normalizer import extract_cover_source
 from src.media.base import TrackInfo
 from tests import TEMP
@@ -203,10 +204,55 @@ class NotificationTest(FetcherCase):
         self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]새"))}
         for age, saved, expected in [
             (6, {}, "가사"), (8, {"chosen": True}, "가사"), (8, {"source": "local"}, "가사"),
-            (8, {"lrc_text": "[00:01.00]이전"}, "[00:01.00]이전"), (8, {}, "[00:01.00]새"),
+            (8, {}, "[00:01.00]새"),
         ]:
             with self.subTest(age=age, **saved):
                 self.assertEqual(self._recheck(age, **saved), expected)
+
+    def _review(self, found, rules=0, duration=200.0, **saved) -> tuple[str, bool]:
+        """이전 규칙으로 저장한 싱크 가사를 재생할 때 확인. (남은 가사, 확인할 일이 남았는지) 반환"""
+        entry = {"source": "netease", "lrc_text": self.OLD, "plain_text": None, "chosen": False, **saved}
+        cache.delete("a::곡")
+        cache.replace("a::곡", *entry.values())
+        with cache._lock:
+            cache._get_con().execute("UPDATE lyrics SET rules = ?", (rules,))
+        cache.put_translation("a::곡", "ko", [["발음", "번역"]])
+        self.sources.called.clear()
+        self.sources.plans["곡"] = {"netease": (0, found)}
+        with mock.patch.object(fetcher_module, "_DURATION_WAIT_SEC", .3):
+            self.fetcher._recheck(TrackInfo("곡", ARTIST, duration=duration))
+        return cache.get("a::곡")["lrc_text"], cache.is_review_due("a::곡", -1)
+
+    OLD = "[00:01.00]처음 저장된 노래의 가사\n[00:05.00]두 번째 줄도 있음"
+    OTHER = "[00:01.00]전혀 다른 곡에서 가져온 내용\n[00:05.00]겹치는 부분이 없는 문장"
+
+    def test_wrong_song_saved_by_old_rules_is_replaced(self):
+        """이전 규칙으로 저장한 다른 노래의 가사는 재생할 때 바꾸고 번역도 버림"""
+        self.assertEqual(self._review(synced(self.OTHER)), (self.OTHER, False))
+        self.assertIsNone(cache.get_translation("a::곡", "ko"))
+        self.assertTrue(wait_until(lambda: [entry[0] for entry in self.log] == ["lyrics_ready"]))
+
+    def test_right_song_saved_by_old_rules_is_kept(self):
+        """같은 노래면 저장된 가사와 번역을 그대로 두고 다시 확인하지 않음"""
+        shifted = self.OLD.replace("00:0", "00:1")
+        self.assertEqual(self._review(synced(shifted)), (self.OLD, False))
+        self.assertIsNotNone(cache.get_translation("a::곡", "ko"))
+        self.assertEqual(self.log, [])
+
+    def test_review_not_finished_keeps_lyrics(self):
+        """찾지 못하거나 로마자 표기라 비교할 수 없으면 가사를 두고 일주일 뒤에 다시 확인"""
+        romanized = synced("[00:01.00]cheoeum jeojangdoen noraeui gasa")
+        for found in (None, plain("싱크 없는 가사"), romanized):
+            with self.subTest(found=found):
+                self.assertEqual(self._review(found), (self.OLD, True))
+                self.assertFalse(cache.is_review_due("a::곡", 7 * 86400))
+
+    def test_review_is_skipped(self):
+        """확인을 마쳤거나, 사용자가 정했거나, 곡 길이를 모르면 검색하지 않음"""
+        for case in ({"rules": RULES_VERSION}, {"chosen": True}, {"source": "local"}, {"duration": 0}):
+            with self.subTest(**case):
+                self.assertEqual(self._review(synced(self.OTHER), **case)[0], self.OLD)
+                self.assertEqual(self.sources.called, {})
 
     def test_recheck_after_showing_saved_lyrics(self):
         with mock.patch.object(cache.time, "time", return_value=time.time() - 8 * 86400):

@@ -5,6 +5,7 @@
 실패한 검색도 캐시에 저장해 재시도를 줄인다.
 """
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
@@ -14,8 +15,9 @@ from PySide6.QtCore import QObject, Signal
 from src.media.base import TrackInfo
 from src.config import LyricsConfig
 from src.lyrics import cache as lyric_cache
+from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
-from src.lyrics.matching import TrackMatcher
+from src.lyrics.matching import TrackMatcher, same_lyrics
 from src.lyrics.normalizer import (
     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
     split_trailing_paren,
@@ -28,7 +30,8 @@ log = logging.getLogger(__name__)
 # 검색 전에 미리 준비할 수 있는 소스
 _WARM_UPS = {"netease": netease.warm_up, "lrclib": lrclib.warm_up, "musixmatch": musixmatch.warm_up}
 _LAST_RANK = 1000   # 다른 모든 결과보다 뒤에 두는 순위
-_RECHECK_SEC = 7 * 24 * 3600   # 싱크 없는 가사를 저장한 곡에서 싱크 가사를 다시 찾아보는 간격
+_RECHECK_SEC = 7 * 24 * 3600   # 저장된 곡에서 더 나은 가사를 찾지 못했을 때 다시 찾아보는 간격
+_DURATION_WAIT_SEC = 10        # 저장된 가사를 다시 확인할 때 곡 길이를 기다리는 시간
 
 # 재검색 결과
 CHANGED = "changed"       # 새 가사로 바꿈
@@ -66,27 +69,51 @@ class LyricsFetcher(QObject):
         future.add_done_callback(lambda _: self._recheck_async(track))
 
     def _recheck_async(self, track: TrackInfo) -> None:
-        """저장된 가사를 보여 준 뒤, 그 사이 싱크 가사가 올라왔는지 가끔 확인"""
+        """저장된 가사를 보여 준 뒤, 더 나은 가사로 바꿔야 하는지 확인"""
         run_in_background(lambda: self._recheck(track))
 
     def _recheck(self, track: TrackInfo) -> None:
-        """싱크 없는 가사를 저장한 지 오래된 곡이면 다시 검색해, 싱크 가사를 찾았을 때만 바꿈"""
+        """다시 확인할 때가 된 곡을 검색해, 싱크 가사를 찾았을 때만 바꿈.
+
+        싱크 없는 가사: 싱크 가사가 올라왔는지 가끔 확인.
+        이전 판정 규칙으로 저장한 싱크 가사: 다른 노래의 가사였을 때만 바꾸고, 맞으면 다시 확인하지 않음.
+        """
         track_id = track.track_id()
         before = lyric_cache.get(track_id)
         # 사용자가 정한 가사(직접 선택, 로컬 파일)는 바꾸지 않음
-        if (not before or before["lrc_text"] or not before["plain_text"] or before["chosen"]
-                or before["source"] == "local"
-                or not lyric_cache.is_recheck_due(track_id, _RECHECK_SEC)):
+        if not before or before["chosen"] or before["source"] in ("local", "none"):
+            return
+        old_lrc = before["lrc_text"]
+        if old_lrc:
+            # 길이를 모르면 동명이곡을 잘못 고를 수 있어 확인하지 않음
+            if not lyric_cache.is_review_due(track_id, _RECHECK_SEC) or not self._wait_for_duration(track):
+                return
+        elif not before["plain_text"] or not lyric_cache.is_recheck_due(track_id, _RECHECK_SEC):
             return
         lyric_cache.mark_checked(track_id)
         found = self.search_online(normalize_artist(track.artist), normalize_title(track.title), track)
         lrc_text = found[1].get("lrc_text") if found else None
         if not lrc_text or not sync_quality(lrc_text) or lyric_cache.get(track_id) != before:
             return   # 찾지 못했거나, 검색하는 사이 가사가 바뀜
+        if old_lrc:
+            old, new = ([line.text for line in parse_lrc(lrc)] for lrc in (old_lrc, lrc_text))
+            if same_lyrics(old, new):
+                lyric_cache.mark_reviewed(track_id)   # 번역과 오프셋을 유지하도록 저장된 가사를 그대로 둠
+                return
+            if detect_lyrics_lang(new) == "en" != detect_lyrics_lang(old):
+                return   # 같은 가사를 로마자로 적은 것일 수 있어 비교할 수 없음
         source = found[0]
         lyric_cache.replace(track_id, source, lrc_text, None)
         self.refetched.emit(track_id, CHANGED)
         self.announce(track_id, source, lrc_text, None)
+
+    @staticmethod
+    def _wait_for_duration(track: TrackInfo) -> bool:
+        """재생이 시작된 뒤 채워지는 곡 길이를 기다림. 끝내 모르면 False"""
+        deadline = time.monotonic() + _DURATION_WAIT_SEC
+        while track.duration <= 0 and time.monotonic() < deadline:
+            time.sleep(0.2)
+        return track.duration > 0
 
     def refetch_async(self, track: TrackInfo) -> None:
         """저장된 가사를 두고 다시 검색. 새 가사를 찾았을 때만 바꿈"""

@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from src.lyrics.matching import RULES_VERSION
+
 CACHE_PATH = Path.home() / ".lyrics_overlay" / "cache.db"
 _FAIL_TTL = 600  # 실패 캐시(source="none") 10분 만료
 
@@ -21,12 +23,13 @@ CREATE TABLE IF NOT EXISTS lyrics (
     plain_text  TEXT,
     fetched_at  INTEGER NOT NULL,
     chosen      INTEGER NOT NULL DEFAULT 0,  -- 1이면 사용자가 직접 고른 가사
-    checked_at  INTEGER NOT NULL DEFAULT 0   -- 더 좋은 가사가 있는지 마지막으로 확인한 시각
+    checked_at  INTEGER NOT NULL DEFAULT 0,  -- 더 좋은 가사가 있는지 마지막으로 확인한 시각
+    rules       INTEGER NOT NULL DEFAULT 0   -- 이 곡의 가사가 맞는지 확인한 판정 규칙 (matching.RULES_VERSION)
 )
 """
 
 # 이전 버전이 만든 파일에 없는 열
-_ADDED_COLUMNS = ("chosen", "checked_at")
+_ADDED_COLUMNS = ("chosen", "checked_at", "rules")
 
 # 번역/발음 영속 캐시 — UI 언어별로 분리 저장 (data 는 JSON 직렬화한 [[pron, trans], …])
 _DDL_TRANS = """
@@ -103,22 +106,39 @@ def mark_checked(track_id: str) -> None:
         con.commit()
 
 
+def is_review_due(track_id: str, interval_sec: float) -> bool:
+    """이전 판정 규칙으로 저장해 다른 노래의 가사일 수 있고, 확인을 시도한 지 오래됐는지"""
+    with _lock:
+        row = _get_con().execute(
+            "SELECT rules, checked_at FROM lyrics WHERE track_id = ?", (track_id,)).fetchone()
+    return row is not None and row[0] < RULES_VERSION and time.time() - row[1] > interval_sec
+
+
+def mark_reviewed(track_id: str) -> None:
+    """저장된 가사가 이 곡의 가사임을 지금 규칙으로 확인했다고 기록"""
+    with _lock:
+        con = _get_con()
+        con.execute("UPDATE lyrics SET rules = ? WHERE track_id = ?", (RULES_VERSION, track_id))
+        con.commit()
+
+
 def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str]) -> None:
     """자동으로 찾은 가사를 저장/갱신 (실패 시 source="none"). 사용자가 고른 가사는 덮어쓰지 않음"""
     with _lock:
         con = _get_con()
         con.execute(
             """
-            INSERT INTO lyrics (track_id, source, lrc_text, plain_text, fetched_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO lyrics (track_id, source, lrc_text, plain_text, fetched_at, rules)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(track_id) DO UPDATE SET
                 source=excluded.source,
                 lrc_text=excluded.lrc_text,
                 plain_text=excluded.plain_text,
-                fetched_at=excluded.fetched_at
+                fetched_at=excluded.fetched_at,
+                rules=excluded.rules
             WHERE lyrics.chosen = 0
             """,
-            (track_id, source, lrc_text, plain_text, int(time.time())),
+            (track_id, source, lrc_text, plain_text, int(time.time()), RULES_VERSION),
         )
         con.commit()
 
@@ -134,9 +154,9 @@ def replace(track_id: str, source: str, lrc_text: Optional[str], plain_text: Opt
         if changed:
             con.execute("DELETE FROM translations WHERE track_id = ?", (track_id,))
         con.execute(
-            "INSERT OR REPLACE INTO lyrics (track_id, source, lrc_text, plain_text, fetched_at, chosen)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (track_id, source, lrc_text, plain_text, int(time.time()), int(chosen)),
+            "INSERT OR REPLACE INTO lyrics (track_id, source, lrc_text, plain_text, fetched_at, chosen, rules)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (track_id, source, lrc_text, plain_text, int(time.time()), int(chosen), RULES_VERSION),
         )
         con.commit()
     return changed

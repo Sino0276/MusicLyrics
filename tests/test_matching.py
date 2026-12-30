@@ -2,7 +2,7 @@
 import unittest
 
 from src.lyrics.language import detect_lyrics_lang
-from src.lyrics.matching import Candidate, TrackMatcher
+from src.lyrics.matching import Candidate, TrackMatcher, same_lyrics
 from src.media.base import TrackInfo
 
 
@@ -16,6 +16,7 @@ def candidate(title, artist, duration=0, sync_quality=2) -> Candidate:
 
 LADY = matcher("Kenshi Yonezu", "LADY", 207)
 LIZE = matcher("아카네 리제 AKANE LIZE", "Drowning (WOODZ)ㅣ아카네 리제 (AKANE LIZE) 【COVER】")
+ERROR_COVER = matcher("아이리 칸나 music official", "ERROR (nikiP) / 藍璃かんな cover", 236)
 YOASOBI_COVER = matcher("아카네 리제", "舞台に立って(무대에 서서) - yoasobiㅣ아카네 리제(akane lize) 【cover】")
 
 # (설명, 재생 중인 곡, 후보)
@@ -44,8 +45,17 @@ ACCEPTED = [
     ("번역 제목은 길이로 확인", matcher("SEHUN", "무중력", 200), candidate("失重色", "SEHUN", 201)),
     ("해시태그 제목", matcher("ISEGYE IDOL", "NAMELESS with #아이네 #INE 💜 #이세계아이돌"),
      candidate("Nameless", "ISEGYE IDOL", 185)),
+    ("커버 자체의 가사", ERROR_COVER, candidate("ERROR (nikiP) / 藍璃かんな Cover", "아이리 칸나", 236)),
+    ("원곡의 가사", ERROR_COVER, candidate("-ERROR", "niki", 239)),
 ]
 REJECTED = [
+    ("채널 이름만 같은 다른 커버",
+     matcher("스텔라이브 StelLive Official", "StelLive | ' Tell Your World (livetune) ' Cover"),
+     candidate("セカイ(SEKAI) / 스텔라이브(StelLive) cover", "스텔라이브 StelLive Official", 259)),
+    ("제목만 같은 다른 노래", ERROR_COVER, candidate("ERROR", "范丞丞", 159)),
+    ("커버 가수의 다른 곡", ERROR_COVER, Candidate(["最終花", "The Last Flower"], ["아이리 칸나"], 247)),
+    ("커버 가수의 다른 곡, 길이 모름", matcher("아이리 칸나", "新時代（Ado） / 藍璃かんな cover"),
+     candidate("ADDICT!ON", "아이리 칸나", 206)),
     ("동명이곡", LADY, candidate("LADY", "陈卓", 190)),
     ("같은 문자 다른 가수", matcher("Kenshi Yonezu", "LADY"), candidate("Lady", "Styx")),
     ("다른 가수", matcher("Kyung Ho Kim", "Tunnel"), candidate("Tunnel", "Third Day", 258)),
@@ -103,6 +113,14 @@ class MatchingTest(unittest.TestCase):
         lines = ["我爱你", "你好吗", "天空"]
         self.assertFalse(matcher("이라온", "Darling").accepts_lyrics(candidate("Darling", "空匪"), lines))
         self.assertTrue(matcher("周杰倫", "晴天").accepts_lyrics(candidate("晴天", "周杰伦"), lines))
+
+    def test_same_lyrics(self):
+        """줄 나눔·기호·제작 정보가 달라도 같은 노래, 짧은 말만 겹치면 다른 노래"""
+        song = ["첫 번째 줄은 이렇게 시작해", "두 번째 줄이 이어지고", "세 번째 줄에서 끝나"]
+        other = ["전혀 관계없는 노래의 가사", "두 번째도 다른 내용이야", "마지막까지 겹치지 않아"]
+        self.assertTrue(same_lyrics(song, ["作词 : 누군가", "첫 번째 줄은 이렇게 시작해, 두 번째", "줄이 이어지고!", song[2]]))
+        self.assertFalse(same_lyrics(song, other))
+        self.assertFalse(same_lyrics(song, []))
 
     def test_language_ignores_production_credits(self):
         self.assertEqual(detect_lyrics_lang(["作词 : A", "作曲 : B", "hello there"]), "en")

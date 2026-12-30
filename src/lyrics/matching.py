@@ -11,9 +11,13 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import Iterable, Optional, Sequence
 
-from src.lyrics.language import is_chinese_lyrics
+from src.lyrics.language import is_chinese_lyrics, is_credit
 from src.lyrics.normalizer import extract_cover_source, is_cover, normalize_title
 from src.media.base import TrackInfo
+
+# 곡 판정 규칙의 버전. 엉뚱한 가사를 받아들이던 규칙을 고치면 올림
+# → 이전 규칙으로 저장한 가사를 재생할 때 다시 확인 (LyricsFetcher._recheck)
+RULES_VERSION = 1
 
 _SEPARATORS = re.compile(r"[()\[\]{}（）［］【】「」『』〈〉《》<>/／|｜ㅣ┃,、;&×#]|\s[-–—xl]\s|\bfeat\.?|\bft\.?", re.I)
 _COVER_WORDS = re.compile(r"歌ってみた|불러\s*보았다|불러봤|弾いてみた")
@@ -22,6 +26,8 @@ _COVER_WORDS = re.compile(r"歌ってみた|불러\s*보았다|불러봤|弾い�
 _SEGMENTS = re.compile(r"[/／|｜ㅣ┃]|\s[-–—]\s")
 # 커버한 사람을 적은 부분 (cover by …) — 원곡 정보가 아니므로 제거
 _COVERED_BY = re.compile(r"\bcover(?:ed)?\s+by\b[^/／|｜ㅣ┃()\[\]【】]*", re.I)
+# 채널 이름에 붙는 말
+_CHANNEL_WORDS = re.compile(r"\b(?:official|music|channel|topic)\b", re.I)
 # 유튜브가 자동 생성한 가수 채널의 꼬리말
 _TOPIC_SUFFIX = re.compile(r"\s+-\s+topic\s*$", re.I)
 # 곡명도 가수도 아닌 조각
@@ -33,6 +39,7 @@ _TITLE_ALONE = 0.85       # 제목만으로 판단할 때 필요한 유사도
 _CLOSE_SEC = 3.0          # 같은 음원으로 볼 길이 차이
 _COVER_SEC = 12.0         # 커버·편곡까지 고려한 길이 차이
 _LOOSE_SEC = 30.0         # 제목이 특징적이어서 같은 노래로 볼 수 있을 때의 길이 차이
+_SAME_LYRICS = 0.5        # 같은 노래의 가사로 볼 겹침 비율 (저장된 444곡에서 같은 노래는 0.7 이상, 다른 노래는 0.26 이하)
 _MIN_CONTAINED_NAME = 4   # 긴 제목 속에서 가수 이름을 찾을 때의 최소 글자 수
 
 _ROMAN_INITIALS = "g kk n d tt r m b pp s ss  j jj ch k t p h".split(" ")
@@ -94,7 +101,8 @@ def _similarity(a: Iterable[str], b: Iterable[str]) -> float:
 def _own_names(artist: str) -> set[str]:
     """가수 이름 조각 + 문자별로 나눈 이름 (아카네 리제 akane lize → 아카네리제, akanelize)"""
     runs = re.findall(r"[A-Za-z][A-Za-z\s]*|[가-힣][가-힣\s]*|[぀-ヿ一-鿿][぀-ヿ一-鿿\s]*", artist)
-    return _pieces([artist, *runs])
+    # 제목에는 채널 꼬리말 없이 적힘 (StelLive Official → stellive)
+    return _pieces([artist, *runs, *(_CHANNEL_WORDS.sub(" ", run) for run in runs)])
 
 
 def _name_words(name: str) -> frozenset[str]:
@@ -114,6 +122,15 @@ def _scripts(texts: Iterable[str]) -> set[str]:
             elif "぀" <= c <= "ヿ" or "一" <= c <= "鿿":
                 found.add("cjk")
     return found
+
+
+def same_lyrics(a: Iterable[str], b: Iterable[str]) -> bool:
+    """같은 노래의 가사인지. 줄 나눔과 일부 표기가 달라도 되도록 네 글자 조각이 겹치는 비율로 판단"""
+    def _fragments(lines: Iterable[str]) -> set[str]:
+        text = _key("".join(line for line in lines if not is_credit(line)))
+        return {text[i:i + 4] for i in range(len(text) - 3)}
+    a, b = _fragments(a), _fragments(b)
+    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= _SAME_LYRICS
 
 
 class TrackMatcher:

@@ -152,7 +152,7 @@
   "help_move_title": "Moving and resizing the overlay",
   "help_move_body": "Normally the mouse passes through the overlay. Unlock it first to move it.\n\n1. Unlock: {lock_position}\n2. Drag to move it, or drag the bottom-right corner to resize it.\n3. Press the same hotkey or double-click the overlay to lock it again.\n\nWhile it is unlocked, you can scroll through the lyrics with the mouse wheel.\nLarger text: {increase_size}\nSmaller text: {decrease_size}",
   "help_missing_title": "No lyrics, or lyrics from another song",
-  "help_missing_body": "Choose lyrics yourself: {choose_lyrics}\nYou can preview several candidates, or change the title or artist and search again. The lyrics you choose are saved and automatic search will not replace them.\n\n'Search Lyrics Again' in the tray menu looks for new lyrics automatically.",
+  "help_missing_body": "Choose lyrics yourself: {choose_lyrics}\nYou can preview several candidates, or change the title or artist and search again. The lyrics you choose are saved and automatic search will not replace them.\n\n'Search Lyrics Again' in the tray menu looks for new lyrics automatically.\n\nLyrics saved by older versions are checked again when you play the song, and are replaced automatically if they belong to a different song.",
   "help_sync_title": "Lyrics out of time with the song",
   "help_sync_body": "Show lyrics 0.1 s later: {offset_plus}\nShow lyrics 0.1 s earlier: {offset_minus}\nThe adjustment is saved for each song.\n\nLyrics without timing scroll roughly along the length of the song and cannot be adjusted. Look for a synced candidate under 'Choose lyrics'.",
   "help_translation_title": "Pronunciation and translation",
