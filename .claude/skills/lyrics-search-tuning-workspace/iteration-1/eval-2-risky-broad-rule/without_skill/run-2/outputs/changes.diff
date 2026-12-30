@@ -1,0 +1,85 @@
+diff --git a/src/lyrics/fetcher.py b/src/lyrics/fetcher.py
+index 05acba9..d31d5af 100644
+--- a/src/lyrics/fetcher.py
++++ b/src/lyrics/fetcher.py
+@@ -18,6 +18,7 @@ from src.lyrics import cache as lyric_cache
+ from src.lyrics.lrc_parser import LrcLine, parse_lrc
+ from src.lyrics.normalizer import (
+     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
++    strip_trailing_paren,
+ )
+ from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
+ 
+@@ -104,9 +105,14 @@ class LyricsFetcher(QObject):
+         # 폴백 2: 제목에 "아티스트 - 곡명" 형식 내장 → 실제 아티스트+곡명으로 재검색
+         #         (YouTube 채널명이 GSMTC artist로 잡히는 경우)
+         # 폴백 3: title-only 재검색 — 커버곡/채널명 artist 케이스 모두 동일 호출이므로 1회로 통합
++        # 폴백 4: 제목 끝 영문 병기 괄호 제거 후 재검색 — 예: "난 괜찮아 (i will survive)" → "난 괜찮아"
++        #         (1차 검색 단계에는 적용 안 함. "캔디 (candy)"류처럼 괄호가 실제 정식 영문 제목인
++        #          케이스가 캐시 실측상 다수라 1차 정규화에 넣으면 기존 성공 검색을 깨뜨릴 위험이 큼.
++        #          그래서 다른 모든 시도가 실패했을 때만 마지막으로 한 번 더 시도한다.)
+         cover_src = extract_cover_source(track.title)  # 원본 제목(노이즈 포함)에 적용
+         embedded = extract_artist_from_title(title)
+-        fb_results = [None, None, None]  # [cover_src, embedded, title_only]
++        paren_stripped = strip_trailing_paren(title)
++        fb_results = [None, None, None, None]  # [cover_src, embedded, title_only, paren_stripped]
+ 
+         def _run_cover_src():
+             # 1차: 원곡 아티스트+곡명, 2차: 곡명만(아티스트가 한글 음차라 불일치할 때 대응)
+@@ -123,18 +129,23 @@ class LyricsFetcher(QObject):
+         def _run_title_only():
+             fb_results[2] = lrclib.search_by_title(title)
+ 
++        def _run_paren_stripped():
++            fb_results[3] = lrclib.search_by_title(paren_stripped)
++
+         fb_threads = []
+         if cover_src:
+             fb_threads.append(threading.Thread(target=_run_cover_src, daemon=True))
+         if embedded:
+             fb_threads.append(threading.Thread(target=_run_embedded, daemon=True))
+         fb_threads.append(threading.Thread(target=_run_title_only, daemon=True))
++        if paren_stripped and paren_stripped != title:
++            fb_threads.append(threading.Thread(target=_run_paren_stripped, daemon=True))
+         for t in fb_threads:
+             t.start()
+         for t in fb_threads:
+             t.join()
+ 
+-        # 우선순위: 원곡추출(가장 정확) → embedded → title-only
++        # 우선순위: 원곡추출(가장 정확) → embedded → title-only → 괄호 제거 재검색
+         for fb in fb_results:
+             if fb and (fb.get("lrc_text") or fb.get("plain_text")):
+                 lrc_text = fb.get("lrc_text")
+diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
+index fd99baa..fe4b02b 100644
+--- a/src/lyrics/normalizer.py
++++ b/src/lyrics/normalizer.py
+@@ -192,6 +192,27 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
+     return None
+ 
+ 
++# 제목 끝 영문 병기 괄호 감지 — 예: "난 괜찮아 (i will survive)"
++# 주의: normalize_title 본 규칙에는 넣지 않는다. "캔디 (candy)", "잘못된 만남 (wrongful meeting)"처럼
++# 괄호 안이 실제 검색에 쓰이는 영문/로마자 정식 제목인 곡이 캐시에 다수 존재해(실측 23/161, 14%),
++# 1차 검색 단계에서 무조건 제거하면 기존에 성공하던 검색이 깨질 위험이 크다.
++# 그래서 fetcher의 최후 폴백(다른 모든 시도가 실패한 뒤)에서만 1회 추가 시도로 사용한다.
++_TRAILING_LATIN_PAREN_RE = re.compile(r"\s*\(([^()]*[A-Za-z][^()]*)\)\s*$")
++
++
++def strip_trailing_paren(title: str) -> str | None:
++    """제목 끝의 영문 포함 괄호를 제거한 버전 반환.
++
++    변화가 없거나(괄호 없음) 제거 후 남는 텍스트가 없으면 None.
++    커버곡 폴백 전용 — normalize_title과 별개로, fetcher의 마지막 재시도 단계에서만 사용.
++    """
++    m = _TRAILING_LATIN_PAREN_RE.search(title)
++    if not m:
++        return None
++    stripped = title[: m.start()].strip()
++    return stripped or None
++
++
+ def to_slug(text: str) -> str:
+     """AZLyrics URL slug 생성: 소문자 알파벳/숫자만"""
+     text = unicodedata.normalize("NFKD", text)

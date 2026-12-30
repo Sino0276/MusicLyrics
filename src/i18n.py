@@ -4,8 +4,11 @@
 각 UI 컴포넌트가 이를 수신해 텍스트를 재설정한다.
 """
 import json
+import logging
 from pathlib import Path
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QLibraryInfo, QObject, QTranslator, Signal
+
+log = logging.getLogger(__name__)
 
 _LOCALES_DIR = Path(__file__).parent.parent / "locales"
 
@@ -19,6 +22,7 @@ class I18n(QObject):
         super().__init__()
         self._lang = "ko"
         self._strings: dict = {}
+        self._qt_translator = QTranslator(self)   # 색 고르기, 예/아니요 같은 Qt 기본 창의 문구
         self._load("ko")
 
     @classmethod
@@ -44,12 +48,17 @@ class I18n(QObject):
         return text.format(**kwargs) if kwargs else text
 
     def _load(self, lang: str) -> None:
+        """앱과 Qt 기본 창의 문구를 불러옴"""
+        self._qt_translator.load(f"qtbase_{lang}", QLibraryInfo.path(QLibraryInfo.TranslationsPath))
+        if QCoreApplication.instance():
+            QCoreApplication.installTranslator(self._qt_translator)
         path = _LOCALES_DIR / f"{lang}.json"
         if not path.exists():
             path = _LOCALES_DIR / "ko.json"
         try:
             self._strings = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
+            log.exception("문구 파일을 읽을 수 없음")
             self._strings = {}
 
 

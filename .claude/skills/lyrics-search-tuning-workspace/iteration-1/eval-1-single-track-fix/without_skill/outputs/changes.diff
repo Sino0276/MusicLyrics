@@ -1,0 +1,28 @@
+diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
+index fd99baa..535eb65 100644
+--- a/src/lyrics/normalizer.py
++++ b/src/lyrics/normalizer.py
+@@ -13,6 +13,11 @@ _NOISE_PATTERNS = [
+     r"\(visualizer\)",
+     r"\(feat\.?[^)]*\)",
+     r"\(ft\.?[^)]*\)",
++    # 괄호형 협연 표기 — 예: "아버지 (with 김경호)", "Song [With Someone]"
++    # 괄호 밖의 "with"("always with you" 등)는 곡명의 일부이므로 건드리지 않는다
++    r"\(with\s+[^)]*\)",
++    r"\[with\s+[^\]]*\]",
++    r"\(와\s*함께[^)]*\)",
+     r"\[official\s*(music\s*)?video\]",
+     r"\[official\s*audio\]",
+     r"\[lyrics?\]",
+@@ -104,8 +109,9 @@ _FEAT_RE = re.compile(
+     r"\s*(feat\.?|ft\.?|with|featuring|피처링)\s+.*",
+     re.IGNORECASE,
+ )
+-# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x "
+-_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b)\s+.*", re.IGNORECASE)
++# 다중 아티스트 구분자: GSMTC는 ";" 사용(한국어 로케일은 "및"으로 연결), 협업 표기는 " & " / " x "
++# "및"은 앞뒤 공백을 강제해 단어 내부 우연 일치를 막는다 — 예: "김경호 및 백청강" -> "김경호"
++_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b)\s+.*|\s+및\s+.*", re.IGNORECASE)
+ # 아티스트명 뒤 로마자 표기 괄호 — 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool)
+ _ROMAN_SUFFIX_RE = re.compile(r"\s*\([A-Za-z][A-Za-z0-9\s.]*\)\s*$")
+ 

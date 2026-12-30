@@ -1,10 +1,18 @@
 """Genius API 소스 — API 키 필요, plain 가사만 제공"""
+import logging
 import re
 import requests
 from typing import Optional
 
+from src.lyrics.availability import Server, handle_failure
+from src.lyrics.matching import Candidate, TrackMatcher
+
+log = logging.getLogger(__name__)
+
 _API_BASE = "https://api.genius.com"
 _TIMEOUT = 8
+
+SERVER = Server("genius")
 
 # 연결 풀 재사용을 위한 모듈 레벨 세션 싱글톤
 _SESSION = requests.Session()
@@ -21,7 +29,7 @@ def _get_session(api_key: str) -> requests.Session:
     return _SESSION
 
 
-def fetch(artist: str, title: str, api_key: str) -> Optional[dict]:
+def fetch(artist: str, title: str, api_key: str, matcher: TrackMatcher) -> Optional[dict]:
     """
     Genius에서 plain 가사를 검색하고 반환.
     반환값: {"lrc_text": None, "plain_text": str, "source": "genius"}
@@ -33,20 +41,21 @@ def fetch(artist: str, title: str, api_key: str) -> Optional[dict]:
 
     # 1단계: 검색으로 트랙 URL 획득
     try:
-        resp = session.get(
-            f"{_API_BASE}/search",
-            params={"q": f"{artist} {title}"},
-            timeout=_TIMEOUT,
-        )
+        resp = SERVER.ask(lambda: session.get(
+            f"{_API_BASE}/search", params={"q": f"{artist} {title}"}, timeout=_TIMEOUT))
         resp.raise_for_status()
         hits = resp.json().get("response", {}).get("hits", [])
-    except Exception:
+    except Exception as e:
+        handle_failure(log, "genius 검색", e)
         return None
 
-    if not hits:
+    chosen = matcher.choose(
+        Candidate([r.get("title") or ""], [(r.get("primary_artist") or {}).get("name") or ""], data=r)
+        for r in (hit["result"] for hit in hits))
+    if chosen is None:
         return None
 
-    song_url = hits[0]["result"].get("url", "")
+    song_url = chosen.data.get("url", "")
     if not song_url:
         return None
 
@@ -55,14 +64,14 @@ def fetch(artist: str, title: str, api_key: str) -> Optional[dict]:
     if not plain:
         return None
 
-    return {"lrc_text": None, "plain_text": plain, "source": "genius"}
+    return {"lrc_text": None, "plain_text": plain, "source": "genius", "verified": matcher.is_verified(chosen)}
 
 
 def _scrape_lyrics(session: requests.Session, url: str) -> Optional[str]:
     """Genius 페이지에서 가사 텍스트 추출"""
     try:
         from bs4 import BeautifulSoup
-        resp = session.get(url, timeout=_TIMEOUT)
+        resp = SERVER.ask(lambda: session.get(url, timeout=_TIMEOUT))
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
         containers = soup.find_all("div", attrs={"data-lyrics-container": "true"})
@@ -74,5 +83,6 @@ def _scrape_lyrics(session: requests.Session, url: str) -> Optional[str]:
                 br.replace_with("\n")
             parts.append(div.get_text())
         return "\n".join(parts).strip()
-    except Exception:
+    except Exception as e:
+        handle_failure(log, "genius 가사 읽기", e)
         return None

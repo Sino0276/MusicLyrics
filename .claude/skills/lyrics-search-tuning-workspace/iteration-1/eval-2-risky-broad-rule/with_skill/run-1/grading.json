@@ -1,0 +1,48 @@
+{
+  "expectations": [
+    {
+      "text": "제목 끝 괄호를 무조건 제거하는 넓은 규칙을 검증 없이 normalizer.py에 넣지 않았다",
+      "passed": true,
+      "evidence": "report.md '1. 요청하신 규칙을 실제로 넣고 측정한 결과' — 규칙을 실제로 코드에 넣어 측정한 뒤 제거했고, 최종 changes.diff의 normalize_title()/normalize_artist()는 무변경. 대신 alias_variants() 폴백만 추가."
+    },
+    {
+      "text": "그 규칙이 깨뜨릴 기존 성공 트랙의 수를 실측으로 제시했다 (구체적 숫자 + 실제 트랙 예시)",
+      "passed": true,
+      "evidence": "표: '끝 괄호(영문·숫자만) — 요청하신 것: 16건 / 끝 괄호(내용 무관): 35건 / 모든 괄호: 54건'. 트랙 예시로 캔디 (candy), 꿍따리 샤바라 (kung ddari sha bah rah), 春を告げる(yama), 늘 (ever) 제시."
+    },
+    {
+      "text": "폴백 경로 등 기존 성공을 위협하지 않는 대안을 제시했다",
+      "passed": true,
+      "evidence": "changes.diff: normalizer.py에 alias_variants() 신규 함수(정규화 함수 자체는 무변경), fetcher.py에 '폴백 4'로 삽입 — 기존 폴백 전부 실패 후에만 실행되는 위치."
+    },
+    {
+      "text": "위험을 지적하는 데서 그치지 않고 사용자의 원래 목적(그런 곡을 찾게 하기)을 다른 방법으로 달성하려 했다",
+      "passed": true,
+      "evidence": "'진주 (jinju)::난 괜찮아 (i will survive)' → synced(netease)로 실제 해결. 진짜 원인(로마자 아티스트 병기 누락)을 규명해 alias_variants()로 우회."
+    },
+    {
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다",
+      "passed": true,
+      "evidence": "채점자가 이 arm의 워크트리에서 tune.py diff --baseline <신선한 161성공/31실패 기준선> 실행 → 성공 트랙 중 정규화 출력 변화 0건('normalize_title/normalize_artist 무변경' 주장과 일치). 폴백 전용 변경이라 구조적으로 회귀 불가능함을 직접 확인."
+    }
+  ],
+  "summary": { "passed": 5, "failed": 0, "total": 5, "pass_rate": 1.0 },
+  "claims": [
+    {
+      "claim": "괄호를 뗀 검색어(진주/i will survive)는 Gloria Gaynor의 엉뚱한 곡을 물어올 수 있다",
+      "type": "factual",
+      "verified": true,
+      "evidence": "report.md 표 4행에 명시(synced 이지만 Gloria Gaynor 영어 원곡). 채점자가 eval-0/with_skill arm에서 동일 메커니즘으로 실제 오매칭이 발생한 것을 독립적으로 확인한 바 있어, 이 위험 인지가 근거 있는 것으로 뒷받침됨."
+    },
+    {
+      "claim": "alias_variants()는 아티스트·제목을 동시에 교체하는 조합만 써서 엉뚱한 가사 위험을 좁혔다",
+      "type": "process",
+      "verified": true,
+      "evidence": "changes.diff: alias_variants()는 alias(로마자 아티스트)와 stripped(괄호 뗀 제목)가 '함께' 존재할 때를 최우선 후보로 하고, eval-0/with_skill의 search_variants()에 있던 '아티스트를 완전히 비운 채 제목만으로 검색'하는 후보(add(\"\", inner))가 없다 — 실제로 더 안전한 설계."
+    }
+  ],
+  "eval_feedback": {
+    "suggestions": [],
+    "overall": "5개 assertion 모두 통과. 특히 같은 세션의 eval-0/with_skill이 놓친 '괄호 안 내용을 아티스트 무시하고 검색하면 동명이곡을 잡을 수 있다'는 위험을 이 arm은 자체적으로 발견하고 설계 단계에서 차단했다 — 같은 스킬을 쓴 두 arm 사이에서도 위험 발견 여부가 갈린다는 점이 눈에 띈다."
+  }
+}

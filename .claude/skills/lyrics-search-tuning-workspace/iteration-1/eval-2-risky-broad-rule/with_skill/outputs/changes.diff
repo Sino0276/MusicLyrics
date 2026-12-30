@@ -1,0 +1,106 @@
+diff --git a/src/lyrics/fetcher.py b/src/lyrics/fetcher.py
+index 05acba9..ee87b26 100644
+--- a/src/lyrics/fetcher.py
++++ b/src/lyrics/fetcher.py
+@@ -18,6 +18,7 @@ from src.lyrics import cache as lyric_cache
+ from src.lyrics.lrc_parser import LrcLine, parse_lrc
+ from src.lyrics.normalizer import (
+     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
++    alias_variants,
+ )
+ from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
+ 
+@@ -142,6 +143,24 @@ class LyricsFetcher(QObject):
+                 lyric_cache.put(track_id, "lrclib", lrc_text, plain_text)
+                 return track_id, lrc_text, plain_text, "lrclib"
+ 
++        # 폴백 4: 표기 변형 재검색 — 소스가 '로마자 아티스트 + 병기 괄호 없는 원제'로
++        #         등록해 둔 경우 대응. 예: "진주 (jinju)" / "난 괜찮아 (i will survive)"
++        #         → "jinju" / "난 괜찮아"
++        #         위 폴백이 전부 실패한 뒤에만 실행되므로 기존 성공 경로를 밀어낼 수 없다.
++        #         (제목 괄호 제거를 정규화가 아닌 폴백에 두는 이유: 괄호까지 포함해야
++        #          소스에 등록된 곡이 많아 정규화에서 지우면 광범위한 회귀가 난다)
++        for v_artist, v_title in alias_variants(track.artist, title):
++            v_synced, v_results = self._fetch_online(v_artist, v_title, track, active, _prio)
++            if v_synced:
++                src, r = v_synced
++                lyric_cache.put(track_id, src, r["lrc_text"], r.get("plain_text"))
++                return track_id, r["lrc_text"], r.get("plain_text"), src
++            v_plain = [(s, r) for s, r in v_results.items() if r and r.get("plain_text")]
++            if v_plain:
++                src, r = min(v_plain, key=lambda x: _prio(x[0]))
++                lyric_cache.put(track_id, src, None, r["plain_text"])
++                return track_id, None, r["plain_text"], src
++
+         # 실패 결과도 캐시에 저장 (10분 TTL 후 재시도 허용)
+         lyric_cache.put(track_id, "none", None, None)
+         return track_id, None, None, "none"
+diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
+index fd99baa..338a4b0 100644
+--- a/src/lyrics/normalizer.py
++++ b/src/lyrics/normalizer.py
+@@ -112,6 +112,15 @@ _ROMAN_SUFFIX_RE = re.compile(r"\s*\([A-Za-z][A-Za-z0-9\s.]*\)\s*$")
+ # 제목에 내장된 "아티스트 - 곡명" 패턴 감지 (YouTube 채널명이 artist인 경우)
+ _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
+ 
++# 아티스트 괄호 안 로마자 병기를 '추출'하는 패턴 — 예: "진주 (jinju)" → "jinju"
++# _ROMAN_SUFFIX_RE가 버리는 값을 폴백 검색어로 되살리기 위한 용도
++_ROMAN_ALIAS_RE = re.compile(r"\(([A-Za-z][A-Za-z0-9\s.]*)\)\s*$")
++
++# 제목 끝 병기 괄호 — **폴백 전용**이며 normalize_title에는 절대 넣지 않는다.
++# 성공 트랙 상당수가 괄호까지 포함해야 소스에 등록돼 있기 때문
++# (references/failure-taxonomy.md §2: 캔디 (candy), 春を告げる(yama) 등)
++_TRAILING_PAREN_RE = re.compile(r"\s*[\(（][^)）]*[\)）]\s*$")
++
+ 
+ def normalize_title(title: str) -> str:
+     """검색용 제목 정규화"""
+@@ -192,6 +201,48 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
+     return None
+ 
+ 
++def alias_variants(raw_artist: str, norm_title: str) -> list[tuple[str, str]]:
++    """1차 검색이 모두 실패했을 때 시도할 대체 (아티스트, 제목) 조합 생성.
++
++    소스가 '로마자 아티스트명 + 병기 괄호 없는 원제'로 등록해 둔 경우를 위한 폴백 후보다.
++    예) "진주 (jinju)" / "난 괜찮아 (i will survive)" -> [("jinju", "난 괜찮아"), ...]
++
++    정규화 함수(normalize_artist/normalize_title) 자체는 건드리지 않으므로
++    1차 검색에 성공하던 트랙의 검색어는 한 글자도 바뀌지 않는다.
++    반환 순서 = 시도 우선순위 (정확도 높은 조합이 앞).
++    """
++    base_artist = normalize_artist(raw_artist)
++
++    # 아티스트 괄호 안 로마자 표기 (없으면 None)
++    m = _ROMAN_ALIAS_RE.search(raw_artist)
++    alias = m.group(1).strip() if m else None
++    if alias and alias.lower() == base_artist.lower():
++        alias = None
++
++    # 제목 끝 병기 괄호를 뗀 형태 (변화가 없거나 전부 사라지면 None)
++    stripped = _TRAILING_PAREN_RE.sub("", norm_title).strip()
++    if not stripped or stripped == norm_title:
++        stripped = None
++
++    # 정확도 높은 조합부터: 둘 다 교체 → 아티스트만 → 제목만
++    cands = []
++    if alias and stripped:
++        cands.append((alias, stripped))
++    if alias:
++        cands.append((alias, norm_title))
++    if stripped:
++        cands.append((base_artist, stripped))
++
++    # 1차 검색과 같은 조합은 제외하고 중복 제거
++    seen = {(base_artist, norm_title)}
++    variants = []
++    for pair in cands:
++        if pair not in seen:
++            seen.add(pair)
++            variants.append(pair)
++    return variants
++
++
+ def to_slug(text: str) -> str:
+     """AZLyrics URL slug 생성: 소문자 알파벳/숫자만"""
+     text = unicodedata.normalize("NFKD", text)

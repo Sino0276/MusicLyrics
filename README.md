@@ -14,30 +14,43 @@ Spotify, YouTube Music, 브라우저 등 Windows 미디어 세션(GSMTC)을 지�
 - 🔍 **멀티소스 가사 검색** — 여러 소스를 동시에 병렬 조회하고 **싱크 가사를 우선** 선택
 - 💾 **로컬 LRC 폴더** — 직접 보유한 `.lrc`/`.txt` 가사 파일 사용 가능
 - ⏱️ **트랙별 오프셋 보정** — 곡마다 싱크 오프셋을 저장해 재생 시 자동 복원
+- 🎨 **오버레이 테마** — 기본 테마 7개, 색·배경 진하기·글꼴·굵기 직접 지정, 내 테마로 저장, 관리 창에도 같은 색 적용, 트레이에서 색을 보고 바로 변경
+- ↶ **자동 저장과 되돌리기** — 설정은 바꾸는 즉시 저장되고, 설정·테마 화면에서 Ctrl+Z로 이전 값으로 복원
+- 🎞️ **줄 전환 애니메이션** — 켜고 끄기, 강도 조절
 - 🌐 **다국어 지원** — 한국어 / English / 日本語
+- ⏸️ **일시정지하면 숨기기** — 음악을 멈추면 오버레이를 숨기고, 다시 재생하면 표시 (설정에서 켜기)
 - 📌 **시스템 트레이** — 트레이 아이콘으로 백그라운드 상주
 
 ---
 
 ## 설치
 
-### 요구 사항
-- Windows 10/11
-- Python 3.14
+Windows 10/11에서 사용할 수 있습니다.
 
-### 의존성 설치
+### 실행 파일로 사용하기 (Python 필요 없음)
+
+1. [Releases](https://github.com/Sino0276/MusicLyrics/releases/latest)에서 `LyricsOverlay-…-windows.zip`을 내려받아 압축을 풉니다.
+2. 폴더 안의 `LyricsOverlay.exe`를 실행합니다. `_internal` 폴더는 함께 두어야 합니다.
+
+서명하지 않은 프로그램이라 처음 실행할 때 Windows의 SmartScreen 경고가 나올 수 있습니다. 실행 파일에는 pykakasi(GPL)가 없어 일본어 **로마자** 표기와 드문 한자의 읽기가 빠집니다. 한글 발음은 그대로 표시됩니다.
+
+### 소스로 사용하기
+
+Python 3.13 또는 3.14가 필요합니다 (설치할 때 **Add python.exe to PATH** 선택). 이 저장소를 내려받은 폴더에서 한 번만 실행하면 필요한 라이브러리가 모두 설치됩니다. 일본어 사전이 포함되어 몇 분 걸릴 수 있습니다.
 
 ```bash
-pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics
+pip install -e .
 ```
 
-> `syncedlyrics`는 Musixmatch·NetEase 가사 소스에 필요합니다. 설치하지 않으면 해당 소스만 자동 비활성화되고 나머지 기능은 정상 동작합니다.
-
-### 실행
+실행:
 
 ```bash
 python main.py
 ```
+
+`MusicLyrics.bat`을 더블클릭해도 됩니다. 이미 실행 중이면 정상 종료한 뒤 다시 시작합니다.
+
+앱은 하나만 실행됩니다. 실행 중에 `python main.py`를 다시 실행하면 실행 중인 앱의 관리 창이 열립니다.
 
 ---
 
@@ -47,6 +60,8 @@ python main.py
 2. 음악을 재생하면 자동으로 곡을 감지해 가사를 검색하고 오버레이에 표시합니다.
 3. 오버레이 위치를 옮기려면 **위치 잠금을 해제**(`Ctrl+Alt+K`)한 뒤 드래그하세요.
 4. 가사 싱크가 어긋나면 **오프셋 단축키**로 곡별로 미세 조정할 수 있습니다 (자동 저장됨).
+
+자세한 사용법은 관리 창의 **도움말**에 있습니다.
 
 ### 기본 단축키
 
@@ -58,8 +73,12 @@ python main.py
 | 글자 작게 | `Ctrl+Alt+-` |
 | 싱크 오프셋 + | `Ctrl+Alt+]` |
 | 싱크 오프셋 − | `Ctrl+Alt+[` |
+| 싱크 오프셋 초기화 | `Ctrl+Alt+\` |
+| 재생 중인 곡의 가사 직접 고르기 | `Ctrl+Alt+P` |
 
-> 단축키는 설정에서 변경할 수 있습니다.
+> 단축키는 설정의 **단축키**에서 눌러 바꿀 수 있습니다.
+>
+> 싱크 정보가 없는 가사는 곡 길이에 맞춰 대략 넘어갑니다. 번역이 어색하면 트레이 메뉴의 **다시 번역**을 누르세요. Google 번역으로 저장된 곡은 DeepL이나 Claude 키를 넣은 뒤 재생하면 자동으로 바뀝니다.
 
 ---
 
@@ -68,7 +87,7 @@ python main.py
 온라인 소스를 **동시에 병렬 요청**한 뒤, 다음 우선순위로 가사를 선택합니다:
 
 1. **싱크 가사(LRC)가 1순위** — 어떤 소스든 싱크 가사를 제공하면 우선 표시
-2. **싱크 가사가 여러 개면** 사용자가 설정한 소스 우선순위 순으로 선택
+2. **싱크 가사가 여러 개면** 사용자가 설정한 소스 우선순위 순으로 선택. 가수까지 일치하는 가사가 먼저이며, 제목만 같은 다른 노래로 보이는 싱크 가사 대신 싱크 없는 가사를 고르기도 함
 3. **싱크 가사가 하나도 없으면** 미싱크(plain) 가사라도 표시
 
 | 소스 | 형식 | 비고 |
@@ -80,7 +99,7 @@ python main.py
 | **Genius** | plain | API 키 필요 |
 | **AZLyrics** | plain | 최후 수단 (스크래핑) |
 
-소스 우선순위는 설정 화면에서 드래그로 변경할 수 있습니다.
+소스 우선순위는 설정의 **가사 검색**에서 드래그로 변경할 수 있습니다.
 
 ---
 
@@ -88,8 +107,9 @@ python main.py
 
 | 파일 | 용도 |
 |------|------|
-| `~/.lyrics_overlay/config.json` | 앱 설정 (오버레이 위치·크기·단축키·소스 우선순위 등) |
+| `~/.lyrics_overlay/config.json` | 앱 설정 (오버레이 위치·크기·단축키·소스 우선순위 등). API 키는 암호화되어 이 PC의 현재 Windows 계정에서만 읽을 수 있으므로, 다른 PC로 옮기면 키를 다시 입력해야 함 |
 | `~/.lyrics_overlay/cache.db` | 가사 SQLite 캐시 |
+| `~/.lyrics_overlay/app.log` | 오류 기록 (가사·API 키 제외). 설정의 **일반 → 오류 기록 열기**로 확인 |
 
 ---
 
@@ -106,6 +126,7 @@ src/
 │   └── sources/             # lrclib · musixmatch · netease · genius · azlyrics
 ├── sync/                    # 재생 위치 → 가사 라인 매핑 엔진
 └── ui/                      # 오버레이 · 메인 윈도우 · 트레이 · 단축키
+packaging/build_exe.py       # 배포용 실행 파일 만들기 (PyInstaller)
 ```
 
 자세한 아키텍처와 신호 흐름은 [`CLAUDE.md`](CLAUDE.md)를 참고하세요.
@@ -114,7 +135,7 @@ src/
 
 ## 기술 스택
 
-Python 3.14 · PySide6 · winsdk(GSMTC) · keyboard · requests · beautifulsoup4 · syncedlyrics
+Python 3.14 · PySide6 · winrt(GSMTC) · keyboard · requests · beautifulsoup4 · syncedlyrics
 
 ---
 

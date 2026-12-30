@@ -1,0 +1,131 @@
+diff --git a/src/lyrics/fetcher.py b/src/lyrics/fetcher.py
+index 05acba9..017b067 100644
+--- a/src/lyrics/fetcher.py
++++ b/src/lyrics/fetcher.py
+@@ -110,15 +110,18 @@ class LyricsFetcher(QObject):
+ 
+         def _run_cover_src():
+             # 1차: 원곡 아티스트+곡명, 2차: 곡명만(아티스트가 한글 음차라 불일치할 때 대응)
++            # 추출된 곡명 조각은 분리 과정에서 노이즈/따옴표가 남아있을 수 있어 재정규화
+             cs_artist = normalize_artist(cover_src[0])
+-            r = lrclib.fetch(cs_artist, cover_src[1], "", track.duration)
++            cs_title = normalize_title(cover_src[1])
++            r = lrclib.fetch(cs_artist, cs_title, "", track.duration)
+             if not (r and (r.get("lrc_text") or r.get("plain_text"))):
+-                r = lrclib.search_by_title(cover_src[1])
++                r = lrclib.search_by_title(cs_title)
+             fb_results[0] = r
+ 
+         def _run_embedded():
+             emb_artist = normalize_artist(embedded[0])
+-            fb_results[1] = lrclib.fetch(emb_artist, embedded[1], "", track.duration)
++            emb_title = normalize_title(embedded[1])
++            fb_results[1] = lrclib.fetch(emb_artist, emb_title, "", track.duration)
+ 
+         def _run_title_only():
+             fb_results[2] = lrclib.search_by_title(title)
+diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
+index fd99baa..68fe7fb 100644
+--- a/src/lyrics/normalizer.py
++++ b/src/lyrics/normalizer.py
+@@ -34,6 +34,15 @@ _NOISE_PATTERNS = [
+     r"\[mv\]",
+     r"mv$",
+     r"m/v$",
++    # 대괄호/괄호/대시 없이 제목 끝에 그냥 붙는 "official mv/video/audio" 표기
++    # (예: "hebi - become official mv", "곡명 official audio") — 위 anchored 패턴들이
++    # 못 잡는 케이스를 보완
++    r"\s+official\s*(?:music\s*)?video\s*$",
++    r"\s+official\s*audio\s*$",
++    r"\s+official\s*mv\s*$",
++    # 음정체크/보컬체크 커버 채널 표기 (예: "곡명 (음정체크)")
++    r"\(음정체크\)",
++    r"\[음정체크\]",
+     # 한국어 노이즈
+     r"\(뮤직\s*비디오\)",
+     r"\[뮤직\s*비디오\]",
+@@ -99,6 +108,27 @@ _NOISE_PATTERNS = [
+ ]
+ _NOISE_RE = re.compile("|".join(_NOISE_PATTERNS), re.IGNORECASE)
+ 
++# 수학용 볼드/이탤릭 등 "스타일 유니코드 알파벳" 범위 (Mathematical Alphanumeric
++# Symbols, U+1D400~U+1D7FF) — 일부 채널이 제목을 굵은/필기체 유니코드로 꾸며서
++# "official mv" 같은 일반 노이즈 패턴이 매칭되지 않는 경우가 있어 표준 알파벳으로 접음.
++# 주의: 전체 텍스트에 NFKC를 걸면 한글 호환 자모(ㅣ, ㄷㄷ 등)가 다른 코드포인트로
++# 바뀌어 기존 정규식(예: "ㅣ" 구분자 패턴)이 깨지므로, 이 범위의 문자에만 국한한다.
++_STYLED_ALPHANUM_RE = re.compile(r"[\U0001D400-\U0001D7FF]")
++
++
++def _fold_styled_unicode(text: str) -> str:
++    """Mathematical Alphanumeric Symbols 범위 문자만 표준 알파벳/숫자로 변환."""
++    if not _STYLED_ALPHANUM_RE.search(text):
++        return text
++
++    def _fold(ch: str) -> str:
++        if "\U0001D400" <= ch <= "\U0001D7FF":
++            base = unicodedata.normalize("NFKD", ch)[0]
++            return base
++        return ch
++
++    return "".join(_fold(c) for c in text)
++
+ # 아티스트에서 피처링 제거 (영어 + 한국어)
+ _FEAT_RE = re.compile(
+     r"\s*(feat\.?|ft\.?|with|featuring|피처링)\s+.*",
+@@ -106,8 +136,10 @@ _FEAT_RE = re.compile(
+ )
+ # 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x "
+ _MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b)\s+.*", re.IGNORECASE)
+-# 아티스트명 뒤 로마자 표기 괄호 — 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool)
+-_ROMAN_SUFFIX_RE = re.compile(r"\s*\([A-Za-z][A-Za-z0-9\s.]*\)\s*$")
++# 아티스트명 뒤 표기 별칭 괄호 — 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool),
++# maya(마야). 로마자뿐 아니라 한글/한자 별칭도 채널명에 흔히 붙으므로 언어 무관하게
++# 20자 이내의 trailing 괄호 하나를 제거 (긴 설명문은 실수 매칭 방지 위해 제외)
++_ROMAN_SUFFIX_RE = re.compile(r"\s*[\(（][^()（）]{1,20}[\)）]\s*$")
+ 
+ # 제목에 내장된 "아티스트 - 곡명" 패턴 감지 (YouTube 채널명이 artist인 경우)
+ _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
+@@ -115,8 +147,11 @@ _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
+ 
+ def normalize_title(title: str) -> str:
+     """검색용 제목 정규화"""
+-    t = _NOISE_RE.sub("", title)
+-    t = re.sub(r"\s{2,}", " ", t).strip(" -|")
++    # 수학용 볼드체 등 스타일 유니코드 알파벳을 표준 형태로 변환
++    # (예: "𝐇𝐞𝐛𝐢" -> "Hebi") — 노이즈 패턴이 일반 알파벳 기준이라 선행 필요
++    t = _fold_styled_unicode(title)
++    t = _NOISE_RE.sub("", t)
++    t = re.sub(r"\s{2,}", " ", t).strip(" -|'\"‘’“”「」『』")
+     return t
+ 
+ 
+@@ -145,6 +180,11 @@ def extract_artist_from_title(title: str) -> tuple[str, str] | None:
+ _COVER_PAREN_RE = re.compile(r"^(.+?)\s*[\(（]([^)）]+)[\)）]\s*/")
+ # 패턴2: "[일본어원제 - 원곡아티스트]" 형식의 대괄호 내부
+ _COVER_BRACKET_RE = re.compile(r"[\[［]([^\]］]+?)\s+-\s+([^\]］]+?)[\]］]")
++# 패턴2b: "곡명 [원곡아티스트] / 커버가수 cover" — 대괄호 안이 대시 없이 아티스트만
++# 있는 형식 (예: "걘 아니야 pt.1 [지코 (zico)] / 하나코 나나 cover",
++# "enemy [imagine dragons x j.i.d] / 하나코 나나 cover")
++# 괄호 내부에 "/"가 포함된 경우(예: "[포니 / ツミキ]")는 다른 구분 의미이므로 제외
++_COVER_BRACKET_SLASH_RE = re.compile(r"^(.+?)\s*[\[［]([^\]／/]+)[\]／]\s*/")
+ # 커버 마커 (슬래시 분리 시 커버가수 측을 식별)
+ _COVER_MARKER_RE = re.compile(r"(cover|covered|커버)", re.IGNORECASE)
+ # 추출 결과 양끝에서 떼어낼 괄호/따옴표 기호 (낫표·겹낫표·각종 괄호)
+@@ -178,6 +218,17 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
+         if song and artist:
+             return artist, song
+ 
++    # 패턴2b: "곡명 [원곡아티스트] / 커버가수 cover" — 대괄호 안이 대시 없이 아티스트만
++    # 주의: artist는 공백만 strip — _TRIM_CHARS로 괄호를 벗기면 "지코 (zico)"처럼
++    # 내부에 중첩 괄호가 있을 때 닫는 괄호만 잘려 불균형해질 수 있음
++    # (normalize_artist의 trailing-별칭 괄호 제거가 뒤에서 balanced하게 처리)
++    m = _COVER_BRACKET_SLASH_RE.match(raw)
++    if m:
++        song = m.group(1).strip(_TRIM_CHARS)
++        artist = m.group(2).strip()
++        if song and artist:
++            return artist, song
++
+     # 패턴3: "곡명 / 원곡아티스트" 슬래시 분리 — 커버 마커가 있는 쪽이 커버가수
+     if "/" in raw and _COVER_MARKER_RE.search(raw):
+         # 커버 마커/전각 괄호 등 노이즈를 먼저 제거한 깨끗한 제목으로 분리

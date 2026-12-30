@@ -1,0 +1,657 @@
+"""AppController와 설정 창의 연결. 감지 스레드와 전역 단축키는 시작하지 않음"""
+import unittest
+from dataclasses import asdict
+from unittest import mock
+
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QGuiApplication, QPixmap
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QComboBox, QLabel, QMessageBox, QScrollArea, QSlider, QSpinBox,
+)
+
+from src.app import AppController
+from src.config import AppConfig, SavedTheme, ThemeConfig
+from src.i18n import tr
+from src.lyrics import cache, fetcher as fetcher_module
+from src.lyrics.lrc_parser import LrcLine
+from src.media.base import TrackInfo
+from src.ui import looks, theme
+from src.ui.overlay_colors import PRESETS
+from src.ui.widgets import SectionCard
+from tests.support import CacheCase
+
+
+def png() -> bytes:
+    """앨범 그림으로 쓸 작은 이미지"""
+    pixmap = QPixmap(10, 10)
+    pixmap.fill()
+    buffer = QBuffer()
+    buffer.open(QBuffer.WriteOnly)
+    pixmap.save(buffer, "PNG")
+    return buffer.data().data()
+
+
+class AppCase(CacheCase):
+    """감지와 검색 없이 화면만 연결한 앱"""
+    OPEN_WINDOW = True   # 관리 창을 만든 상태에서 시작할지
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(fetcher_module, "_WARM_UPS", {})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.config = AppConfig()
+        self.config.overlay.click_through = False
+        self.app = AppController(self.config)
+        # 검색은 하지 않고, 고른 가사를 화면에 전달하는 기능만 실제로 사용
+        self.fetcher = mock.Mock(announce=self.app._fetcher.announce)
+        self.app._fetcher.shutdown()
+        self.app._fetcher = self.fetcher
+        self.app._candidates = mock.Mock(start=mock.Mock(return_value=1))
+        self.app._tray.notify = self.notify = mock.Mock()
+        self.overlay = self.app._overlay
+        self.window = self.app._main_window.window() if self.OPEN_WINDOW else None
+        self.overlay.show()
+        self.addCleanup(self._close, self.app)
+
+    @staticmethod
+    def _close(app: AppController):
+        app._retry_timer.stop()
+        app._save_timer.stop()   # 끝난 검사의 설정이 나중에 저장되지 않게 함
+        app._translator.shutdown()
+        app._overlay.hide()
+        if app._main_window.is_made():
+            app._main_window.window().deleteLater()
+        app._overlay.deleteLater()
+
+    def _play(self, title, duration=200.0) -> TrackInfo:
+        track = TrackInfo(title, "가수", duration=duration)
+        self.app._on_track_changed(track)
+        return track
+
+
+class AppTest(AppCase):
+    def test_settings_cards_do_not_spread(self):
+        """창을 크게 늘려도 설정 카드의 높이와 간격은 그대로"""
+        def heights():
+            self.window.show()
+            QTest.qWait(1)
+            return [(card.height(), card.y()) for card in cards]
+        settings = self.window._page_settings
+        settings.show_category("lyrics")   # 카드가 가장 많은 분류
+        cards = settings._stack.currentWidget().findChildren(SectionCard)
+        self.assertGreater(len(cards), 1)
+        self.addCleanup(self.window.hide)
+        self.window.resize(1200, 1200)
+        before = heights()
+        self.window.resize(1200, 1700)
+        self.assertEqual(heights(), before)
+
+    def test_wheel_scrolls_page_instead_of_changing_values(self):
+        """설정을 휠로 넘기다가 숫자 칸·목록·막대 위에 있어도 값은 그대로이고 페이지가 넘어감"""
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        settings = self.window._page_settings
+        themes = self.window._page_themes
+        for view, page_id in [*((settings, name) for name in ("general", "overlay", "lyrics", "translation")),
+                              *((themes, name) for name in ("effects", "font", "colors"))]:
+            self.window._switch_page("settings" if view is settings else "themes")
+            view.show_category(page_id)
+            page = scroll = view._stack.currentWidget()
+            page.widget().setMinimumHeight(1500)   # 짧은 분류도 스크롤되게 함
+            bar = scroll.verticalScrollBar()
+            QTest.qWait(1)
+            inputs = [w for kind in (QSpinBox, QComboBox, QSlider) for w in page.findChildren(kind)]
+            self.assertTrue(inputs)
+            for widget in inputs:
+                with self.subTest(page=page_id, widget=type(widget).__name__):
+                    def value():
+                        return widget.currentIndex() if isinstance(widget, QComboBox) else widget.value()
+                    widget.setFocus()
+                    scroll.ensureWidgetVisible(widget)
+                    # 페이지가 움직일 수 있는 방향으로 돌림
+                    before, position = value(), bar.value()
+                    delta = -120 if position < bar.maximum() else 120
+                    # 창을 거쳐 보내야 실제 마우스처럼 처리하지 않은 휠이 페이지로 전달됨
+                    point = widget.mapTo(self.window, widget.rect().center())
+                    QTest.wheelEvent(self.window.windowHandle(), QPointF(point), QPoint(0, delta))
+                    QTest.qWait(1)
+                    self.assertEqual(value(), before)
+                    self.assertNotEqual(bar.value(), position)
+
+    def test_settings_categories(self):
+        """분류마다 그 분류의 설정만 보이고, 언어를 바꿔도 보던 분류를 유지"""
+        settings = self.window._page_settings
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        inputs = {"general": "_cmb_lang", "overlay": "_spn_font_size", "services": "_lbl_service_warning",
+                  "lyrics": "_lst_priority", "translation": None, "hotkeys": None}
+        self.app._on_service_changed("unknown")
+        self.assertEqual(list(settings._buttons), list(inputs))
+        for name, button in settings._buttons.items():
+            button.click()
+            self.assertEqual(settings.category(), name)
+            for other, attribute in inputs.items():
+                if attribute:
+                    self.assertEqual(getattr(settings, attribute).isVisible(), other == name, (name, other))
+        self.assertIn("⚠", settings._buttons["services"].text())   # 다른 분류를 보고 있어도 표시
+        self.window._retranslate()
+        settings = self.window._page_settings
+        self.assertEqual(settings.category(), "hotkeys")
+        self.assertIn("⚠", settings._buttons["services"].text())
+        self.app._on_service_changed("youtube_music")
+        self.assertNotIn("⚠", settings._buttons["services"].text())
+
+    def test_overlay_settings_open_themes(self):
+        """설정의 오버레이에서 테마 화면으로 이동. 언어를 바꿔 다시 만든 뒤에도 동작"""
+        for _ in range(2):
+            self.window._switch_page("settings")
+            self.window._page_settings._btn_themes.click()
+            self.assertEqual(self.window._current_page_id(), "themes")
+            self.window._retranslate()
+
+    def _tray_themes(self) -> dict:
+        """트레이의 테마 메뉴를 열었을 때의 항목"""
+        self.app._tray.contextMenu().aboutToShow.emit()
+        return {a.text(): a for a in self.app._tray._theme_menu.actions() if not a.isSeparator()}
+
+    def test_theme_from_tray(self):
+        """트레이에서 고른 테마를 오버레이, 관리 창, 테마 화면에 함께 적용하고 저장"""
+        cfg, page = self.config.overlay, self.window._page_themes
+        self.addCleanup(self.app.apply_overlay_style)
+        self.addCleanup(setattr, cfg, "theme", ThemeConfig())
+        cfg.saved_themes["나 & 너"] = asdict(SavedTheme(ThemeConfig("#112233", "#000000", "#ffffff"), "", "bold"))
+        with mock.patch("src.app.save_config") as save:
+            for title, background in [(tr("theme_pink"), PRESETS["pink"].background), ("나 && 너", "#ffffff")]:
+                with self.subTest(title):
+                    self._tray_themes()[title].trigger()
+                    self.assertEqual(self.overlay._colors.background.name(), background)
+                    self.assertEqual(theme.colors().background, background)
+                    self.assertIn(background, self.window.styleSheet())
+                    self.assertEqual(self.window.lyrics_view._style.theme.background, background)
+                    checked = [text for text, action in self._tray_themes().items() if action.isChecked()]
+                    self.assertEqual(checked, [title])
+            QTest.qWait(600)
+            save.assert_called_once()
+        self.assertEqual(cfg.font_weight, "bold")
+        self.assertEqual(page._cmb_weight.currentData(), "bold")
+
+    def test_window_is_repainted_in_theme_colors(self):
+        """열려 있는 모든 화면의 바탕이 고른 테마로 바뀌고, 색이 같으면 다시 칠하지 않음"""
+        self.addCleanup(self.app.apply_overlay_style)
+        self.addCleanup(setattr, self.config.overlay, "theme", ThemeConfig())
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        self.window._page_themes._presets["light"].click()
+        for page_id, page in self.window._pages.items():
+            with self.subTest(page_id):
+                self.window._switch_page(page_id)
+                QTest.qWait(1)
+                image = self.window.grab().toImage()
+                self.assertEqual(image.pixelColor(image.width() - 12, image.height() - 4).name(), "#ffffff")
+        with mock.patch.object(self.window, "setStyleSheet") as repaint:
+            self.window._page_themes._sld_strength.setValue(70)
+            self.window._page_themes._spn_opacity.setValue(40)
+            repaint.assert_not_called()
+
+    def test_fade_toggle(self):
+        """흐리게 토글을 오버레이, Now Playing, 미리 보기에 바로 적용"""
+        page = self.window._page_themes
+        views = (self.overlay.lyrics_view, self.window.lyrics_view, page._preview._view)
+        for expected in (False, True):
+            QTest.mouseClick(page._toggle_fade, Qt.LeftButton)
+            self.assertEqual(self.config.overlay.edge_fade, expected)
+            self.assertEqual([view._style.fade for view in views], [expected] * 3)
+
+    def test_hidden_overlay_searches_when_shown(self):
+        self.app.set_overlay_visible(False)
+        track = self._play("곡")
+        self.app.toggle_click_through()
+        self.assertFalse(self.app.is_overlay_visible())
+        self.fetcher.fetch_async.assert_not_called()
+        self.app.set_overlay_visible(True)
+        self.fetcher.fetch_async.assert_called_once_with(track)
+
+    def _pause(self, paused=True):
+        """일시정지하고 숨기기까지 기다리는 시간이 지난 상태로 만듦"""
+        self.app._on_playback_changed(not paused)
+        self._pass_time()
+
+    def _pass_time(self):
+        timer = self.app._pause_hider._timer
+        if timer.isActive():
+            timer.stop()
+            timer.timeout.emit()
+
+    def test_hides_while_paused(self):
+        """켜면 일시정지할 때 숨고 재생하면 나타남. 꺼져 있거나 잠금을 푼 동안에는 숨기지 않음"""
+        self.app.set_click_through(True)
+        self._pause()
+        self.assertTrue(self.overlay.isVisible())   # 기본값은 꺼짐
+        self.app.set_hide_when_paused(True)         # 멈춘 상태에서 켜도 바로 적용
+        self._pass_time()
+        self.assertFalse(self.overlay.isVisible())
+        self.assertTrue(self.app.is_overlay_visible())
+        self.app.set_click_through(False)           # 옮기려고 잠금을 풀면 표시
+        self.assertTrue(self.overlay.isVisible())
+        self.app.set_click_through(True)
+        self._pass_time()
+        self.assertFalse(self.overlay.isVisible())
+        self._pause(False)
+        self.assertTrue(self.overlay.isVisible())
+
+    def test_short_pause_does_not_flicker(self):
+        """곡을 넘길 때 잠깐 멈춘 것으로는 숨기지 않음"""
+        self.app.set_click_through(True)
+        self.app.set_hide_when_paused(True)
+        self.app._on_playback_changed(False)
+        self.assertTrue(self.overlay.isVisible())
+        self.app._on_playback_changed(True)
+        self._pass_time()
+        self.assertTrue(self.overlay.isVisible())
+
+    def test_showing_or_hiding_by_hand_wins(self):
+        """일시정지로 숨겨진 동안 단축키를 누르면 표시하고, 직접 끈 오버레이는 재생해도 나타나지 않음"""
+        self.app.set_click_through(True)
+        self.app.set_hide_when_paused(True)
+        self._pause()
+        self.app.toggle_overlay()
+        self._pause()   # 같은 상태를 다시 알려 옴
+        self.assertTrue(self.overlay.isVisible())
+        self._pause(False)
+        self._pause()
+        self.assertFalse(self.overlay.isVisible())
+        self.app.set_overlay_visible(False)
+        self._pause(False)
+        self.assertFalse(self.overlay.isVisible())
+        self.assertFalse(self.app.is_overlay_visible())
+
+    def test_song_changed_while_hidden_is_searched(self):
+        """일시정지로 숨긴 동안 곡이 바뀌어도 재생하면 가사가 준비되어 있어야 함"""
+        self.app.set_click_through(True)
+        self.app.set_hide_when_paused(True)
+        self._pause()
+        track = self._play("다음 곡")
+        self.fetcher.fetch_async.assert_called_once_with(track)
+
+    def test_width_setting_keeps_dragged_height(self):
+        """드래그로 키운 높이가 너비만 바꿔도 줄어들던 문제"""
+        self.overlay.resize(2500, 900)
+        self.overlay.save_geometry_to_config()
+        self.overlay.geometry_changed.emit()
+        self.window._page_settings._spn_overlay_w.setValue(720)
+        self.assertEqual((self.config.overlay.width, self.config.overlay.height), (720, 900))
+
+    def test_double_click_updates_settings(self):
+        self.overlay.mouseDoubleClickEvent(None)
+        self.assertTrue(self.config.overlay.click_through)
+        self.assertTrue(self.window._page_settings._toggle_click_through.is_checked())
+
+    def test_album_art_of_previous_song_is_cleared(self):
+        art = self.window._album_art
+        self._play("곡1")
+        self.app._on_thumbnail(png())
+        self.assertFalse(art.pixmap().isNull())
+        self._play("곡1")   # 같은 곡의 정보가 다시 와도 유지
+        self.assertFalse(art.pixmap().isNull())
+        self._play("곡2")
+        self.assertTrue(art.pixmap().isNull())
+
+    def test_chosen_lyrics_are_shown_and_saved(self):
+        track_id = self._play("곡").track_id()
+        self.config.track_offsets = {track_id: 500, "다른::곡": 300}
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "이전")], "lrclib")
+        chosen = {"lrc_text": "[00:01.00]새", "plain_text": None, "source": "netease"}
+        self.app.use_lyrics(track_id, chosen)
+        self.assertEqual(self.app._sync.get_state(2).current, "새")
+        self.assertTrue(cache.get(track_id)["chosen"])
+        # 이전 가사에 맞춘 오프셋만 지움
+        self.assertEqual(self.config.track_offsets, {"다른::곡": 300})
+        self.assertEqual(self.app._sync.get_offset(), 0)
+        # 같은 가사를 다시 고르면 맞춰 둔 오프셋 유지
+        self.app.adjust_offset(100)
+        self.app.use_lyrics(track_id, chosen)
+        self.assertEqual(self.app._sync.get_offset(), 100)
+
+    def test_reset_offset(self):
+        """곡에 맞춘 값을 지우고 기본 오프셋으로 되돌림. 다른 곡의 값은 유지"""
+        track_id = self._play("곡").track_id()
+        self.config.lyrics.default_offset_ms = 200
+        self.config.track_offsets = {"다른::곡": 300}
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "가사")], "lrclib")
+        self.app.adjust_offset(500)
+        self.assertEqual(self.app._sync.get_offset(), 700)
+        self.app.reset_offset()
+        self.assertEqual((self.app._sync.get_offset(), self.config.track_offsets), (200, {"다른::곡": 300}))
+        self.assertIn(tr("offset_later", sec="+0.2"), self._overlay_texts())
+        # 싱크 없는 가사에서는 이유만 안내
+        self.app._on_plain_ready(track_id, "가사", "genius")
+        self.app.reset_offset()
+        self.assertIn(tr("offset_unavailable"), self._overlay_texts())
+
+    def test_choosing_for_another_song_keeps_the_screen(self):
+        track_id = self._play("곡").track_id()
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "재생 중")], "lrclib")
+        self.app.use_lyrics("가수::딴 곡", {"lrc_text": None, "plain_text": "x", "source": "lrclib"})
+        self.assertEqual(self.app._sync.get_state(2).current, "재생 중")
+        self.assertEqual(cache.get("가수::딴 곡")["plain_text"], "x")
+
+    def test_refetch_works_for_songs_not_playing(self):
+        """재생 중이 아닌 곡은 재검색해도 저장된 가사만 지워지던 문제"""
+        cache.put("가수::딴 곡", "lrclib", "[00:01.00]x", None)
+        self.app.force_refetch_track("가수::딴 곡")
+        self.fetcher.refetch_async.assert_called_once_with(TrackInfo("딴 곡", "가수"))
+        self.assertTrue(cache.get("가수::딴 곡"))
+
+    def test_picker_opens_for_the_right_song(self):
+        self.app.open_lyrics_picker()   # 재생 중인 곡이 없으면 열지 않음
+        self.assertIsNone(self.app._picker)
+        self.assertTrue(self.window._btn_pick.isHidden())
+        self._play("곡")
+        self.assertFalse(self.window._btn_pick.isHidden())
+        self.window._btn_pick.click()
+        self.assertEqual(self.app._picker._track.title, "곡")
+        self.app.open_lyrics_picker("가수::딴 곡")
+        self.assertEqual(self.app._picker._track.title, "딴 곡")
+        self.app._picker.close()
+        self.assertIsNone(self.app._picker)
+
+    def _overlay_texts(self) -> list[str]:
+        """오버레이에 보이는 문구"""
+        labels = self.overlay.findChildren(QLabel)
+        return [label.text() for label in labels if label.isVisibleTo(self.overlay)] + [
+            self.overlay.lyrics_view.message()]
+
+    def test_now_playing_page(self):
+        """Now Playing 화면도 오버레이와 같은 가사·번역·안내를 보여 주고, 언어를 바꿔도 유지"""
+        view = self.window.lyrics_view
+        track_id = self._play("곡").track_id()
+        self.assertEqual(view.message(), tr("status_fetching"))
+        self.app._on_lyrics_ready(track_id, [LrcLine(i * 1000, f"줄 {i}") for i in range(9)], "lrclib")
+        self.app._on_translation_ready(track_id, [("발음", "번역")] * 9)
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=4.5))
+        self.app._tick()
+        self.window._retranslate()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertTrue(self.window._pages["now_playing"].isAncestorOf(view))
+        self.assertEqual((view._current, view._lines[4].text, view._lines[4].trans), (4, "줄 4", "번역"))
+        self.app._on_fetch_failed(track_id)
+        self.assertIn(tr("lyrics_not_found"), view.message())
+        self.app._on_media_blocked()
+        self.assertEqual(view.message(), "♫")
+
+    def test_style_changes_are_saved_once(self):
+        """강도 막대를 끄는 동안 오버레이와 Now Playing에는 바로 적용하고 저장은 한 번만"""
+        slider = self.window._page_themes._sld_strength
+        with mock.patch("src.app.save_config") as save:
+            for value in (60, 70, 80):
+                slider.setValue(value)
+                self.assertEqual(self.overlay.lyrics_view._style.motion, value)
+                self.assertEqual(self.window.lyrics_view._style.motion, value)
+            save.assert_not_called()
+            QTest.qWait(700)
+            save.assert_called_once()
+
+    def test_shortcut_opens_picker_without_main_window(self):
+        self.app.choose_current_lyrics()   # 재생 중인 곡이 없으면 이유를 알림
+        self.assertIsNone(self.app._picker)
+        self.notify.assert_called_once()
+        self._play("곡")
+        self.app.choose_current_lyrics()
+        picker = self.app._picker
+        self.assertTrue(picker.isVisible())
+        self.assertFalse(self.window.isVisible())
+        picker._edit_title.setText("고치던 검색어")
+        self.app.choose_current_lyrics()   # 다시 눌러도 고르던 상태 유지
+        self.assertIs(self.app._picker, picker)
+        self.assertEqual(picker._edit_title.text(), "고치던 검색어")
+        picker.close()
+
+    def test_changed_shortcut_is_shown_everywhere(self):
+        with mock.patch("src.ui.hotkeys.keyboard"), mock.patch("src.app.save_config") as save:
+            self.app.set_hotkey("choose_lyrics", "ctrl+alt+g")
+            QTest.qWait(700)
+            save.assert_called_once()
+        self.assertIn("Ctrl+Alt+G", self.app._tray._track_actions[0].text())
+        self.app._on_fetch_failed(self._play("곡").track_id())
+        self.assertTrue(any("Ctrl+Alt+G" in text for text in self._overlay_texts()))
+
+    def test_not_found_shows_shortcut(self):
+        track_id = self._play("곡").track_id()
+        self.app._on_fetch_failed(track_id)
+        self.assertTrue(any("Ctrl+Alt+P" in text for text in self._overlay_texts()))
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "가사")], "lrclib")
+        self.assertFalse(any("Ctrl+Alt+P" in text for text in self._overlay_texts()))
+
+    def test_searches_again_when_servers_do_not_answer(self):
+        """서버가 답하지 못하면 안내하고, 점점 간격을 늘려 다시 검색. 곡이 바뀌면 취소"""
+        track = self._play("곡")
+        timer, fetch = self.app._retry_timer, self.fetcher.fetch_async
+        for seconds in (30, 60, 120, 300, 300):
+            fetch.reset_mock()
+            self.app._on_fetch_interrupted(track.track_id())
+            self.assertEqual((timer.isActive(), timer.interval()), (True, seconds * 1000))
+            self.assertIn(tr("lyrics_unavailable"), self.overlay.lyrics_view.message())
+            timer.stop()
+            self.app._retry_fetch()
+            fetch.assert_called_once_with(track)
+        self.app._on_fetch_interrupted(track.track_id())
+        self._play("다음 곡")
+        self.assertFalse(timer.isActive())
+        self.app._on_fetch_interrupted(track.track_id())   # 지난 곡의 늦은 결과
+        self.assertFalse(timer.isActive())
+        self.app._on_fetch_interrupted("가수::다음 곡")
+        self.assertEqual(timer.interval(), 30_000)
+        self.app._on_fetch_interrupted("가수::다음 곡", 290.4)   # 거절한 서버가 쉬는 동안에는 찾아도 소용없음
+        self.assertEqual(timer.interval(), 290_400)
+
+    def test_does_not_search_again_when_not_needed(self):
+        """멈춰 둔 동안에는 미루고, 오버레이를 껐거나 가사를 직접 골랐으면 하지 않음"""
+        track = self._play("곡")
+        timer, fetch = self.app._retry_timer, self.fetcher.fetch_async
+        self.app._on_fetch_interrupted(track.track_id())
+        timer.stop()
+        fetch.reset_mock()
+        self.app._on_playback_changed(False)
+        self.app._retry_fetch()
+        self.assertTrue(timer.isActive())
+        self.app._on_playback_changed(True)
+        timer.stop()
+        self.overlay.hide()
+        self.app._retry_fetch()
+        self.overlay.show()
+        self.app._on_lyrics_ready(track.track_id(), [LrcLine(0, "가사")], "netease")
+        self.app._retry_fetch()
+        self.app._on_fetch_interrupted(track.track_id())   # 고른 뒤에 도착한 결과가 가사를 가리지 않음
+        self.assertFalse(timer.isActive())
+        self.assertNotIn(tr("lyrics_unavailable"), self.overlay.lyrics_view.message() or "")
+        fetch.assert_not_called()
+
+    def test_refetch_without_answer(self):
+        """재검색에서 서버가 답하지 못하면 가사가 없는 곡만 다시 찾음"""
+        track = self._play("곡")
+        self.app._on_refetched(track.track_id(), "unavailable")
+        self.assertTrue(self.app._retry_timer.isActive())
+        self._play("다른 곡")
+        self.app._on_lyrics_ready("가수::다른 곡", [LrcLine(0, "가사")], "netease")
+        self.app._on_refetched("가수::다른 곡", "unavailable")
+        self.assertFalse(self.app._retry_timer.isActive())
+
+    def test_results_are_shown_without_main_window(self):
+        track_id = self._play("곡").track_id()
+        self.app.use_lyrics(track_id, {"lrc_text": "[00:01.00]x", "plain_text": None, "source": "netease"})
+        self.assertIn(tr("notice_picked"), self._overlay_texts())
+        self.app._on_refetched(track_id, "not_found")
+        self.assertIn(tr("notice_refetch_not_found"), self._overlay_texts())
+        self.app._on_translation_failed(track_id, "quota")
+        self.assertIn(tr("translation_error_quota"), self._overlay_texts())
+        self.notify.assert_not_called()
+        self.overlay.hide()   # 오버레이도 관리 창도 없으면 트레이로 알림
+        self.app._on_refetched(track_id, "not_found")
+        self.notify.assert_called_once()
+
+    def test_tray_items_need_a_song(self):
+        tray = self.app._tray
+        for playing in (False, True):
+            if playing:
+                self._play("곡")
+            tray._update_track_actions()
+            self.assertEqual([a.isEnabled() for a in tray._track_actions], [playing] * 4)
+
+    def test_minimize_to_tray(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                self.config.minimize_to_tray = enabled
+                self.app.show_main_window()
+                self.window.showMinimized()
+                QTest.qWait(20)
+                self.assertEqual(self.window.isVisible(), not enabled)
+                self.app.show_main_window()   # 트레이에서 다시 열면 원래 크기로
+                self.assertTrue(self.window.isVisible())
+                self.assertFalse(self.window.isMinimized())
+        self.window.hide()
+
+    def test_monitor_list(self):
+        combo = self.window._page_settings._cmb_monitor
+        self.assertEqual(combo.count(), len(QGuiApplication.screens()))
+        self.assertEqual(combo.currentIndex(), self.app.overlay_screen())
+
+    def test_retranslate_explains_when_nothing_to_do(self):
+        self.app._translator = translator = mock.Mock()
+        self.app.retranslate_current()   # 재생 중인 곡이 없으면 아무 일도 하지 않음
+        track_id = self._play("곡").track_id()
+        self.app.retranslate_current()
+        self.assertIn(tr("retranslate_no_lyrics"), self._overlay_texts())
+        translator.retranslate_async.assert_not_called()
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "空")], "lrclib")
+        for needed, message in [(True, "notice_retranslating"), (False, "retranslate_not_needed")]:
+            translator.retranslate_async.return_value = needed
+            self.window._btn_retranslate.click()
+            translator.retranslate_async.assert_called_with(track_id, ["空"], "ko")
+            self.assertIn(tr(message), self._overlay_texts())
+
+    def test_tray_refetch_asks_for_chosen_lyrics(self):
+        self.app.refetch_current()   # 재생 중인 곡이 없으면 아무 일도 하지 않음
+        track_id = self._play("곡").track_id()
+        cache.put(track_id, "lrclib", "[00:01.00]x", None)
+        self.app.refetch_current()
+        self.assertEqual(self.fetcher.refetch_async.call_count, 1)
+        cache.replace(track_id, "netease", "[00:01.00]y", None, chosen=True)
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            self.app.refetch_current()
+        self.assertEqual(self.fetcher.refetch_async.call_count, 1)
+
+    def test_refetching_chosen_lyrics_asks_first(self):
+        library = self.window._page_library
+        for answer, chosen, expected in [
+            (QMessageBox.No, True, 0), (QMessageBox.Yes, True, 1), (QMessageBox.No, False, 2),
+        ]:
+            with self.subTest(answer=answer, chosen=chosen), \
+                    mock.patch.object(QMessageBox, "question", return_value=answer):
+                library._on_refetch("a::b", chosen)
+                self.assertEqual(self.fetcher.refetch_async.call_count, expected)
+
+    def test_prepares_next_song_once(self):
+        """곡이 끝나기 20초 전에 한 번만, 오버레이가 보일 때만 준비"""
+        track = self._play("곡")
+        for position, visible, duration, expected in [
+            (10, True, 200, 0), (179, True, 200, 0), (181, False, 200, 0), (181, True, 200, 1), (190, True, 200, 1),
+        ]:
+            with self.subTest(position=position, visible=visible):
+                self.overlay.setVisible(visible)
+                track.duration = duration
+                self.app._prepare_next_track(position)
+                self.assertEqual(self.fetcher.prepare_next.call_count, expected)
+        self._play("길이를 모르는 곡", duration=0)
+        self.app._prepare_next_track(5)
+        self.app._on_media_blocked()
+        self.app._prepare_next_track(190)
+        self.assertEqual(self.fetcher.prepare_next.call_count, 1)
+
+
+class WindowNotOpenedTest(AppCase):
+    """관리 창은 처음 열 때 만들고, 그 전에 온 정보도 빠짐없이 보여 줌"""
+    OPEN_WINDOW = False
+
+    def _lyrics(self, title, translated=False):
+        """곡을 재생해 가사까지 표시"""
+        track_id = self._play(title).track_id()
+        self.app._on_lyrics_ready(track_id, [LrcLine(i * 1000, f"{title} {i}") for i in range(30)], "lrclib")
+        if translated:
+            self.app._on_translation_ready(track_id, [("발음", "번역")] * 30)
+
+    def _scenes(self):
+        """재생 중에 생길 수 있는 상황들"""
+        return {
+            "아무 일도 없음": lambda: None,
+            "번역까지 표시": lambda: (self.app._on_thumbnail(png()), self._lyrics("가", True)),
+            "번역 없는 다음 곡": lambda: (self._lyrics("가", True), self.app._on_thumbnail(png()), self._lyrics("나")),
+            "싱크 없는 가사": lambda: self.app._on_plain_ready(self._play("다").track_id(), "첫 줄\n둘째 줄", "genius"),
+            "가사 없음": lambda: (self._lyrics("가"), self.app._on_fetch_failed(self._play("라").track_id())),
+            "서버가 답하지 않음": lambda: (
+                self._lyrics("가"), self.app._on_fetch_interrupted(self._play("라").track_id())),
+            "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
+            "구분 실패": lambda: (self.app._on_service_changed("unknown"), self._lyrics("가")),
+            "트레이에서 테마 변경": lambda: (
+                setattr(self.config.overlay, "theme", PRESETS["light"]), self.app.apply_overlay_style()),
+        }
+
+    def _look(self) -> dict:
+        """창에 보이는 것"""
+        window, view = self.app._main_window.window(), self.app._main_window.window().lyrics_view
+        art = window._album_art.grab().toImage()
+        return dict(
+            labels=[label.text() for label in (window._lbl_title, window._lbl_artist, window._lbl_status)],
+            buttons=(window._btn_pick.isHidden(), window._undo_bar._button.isEnabled()),
+            lyrics=[(line.text, line.pron, line.trans) for line in view._lines], message=view.message(),
+            current=view._current, levels=view._levels, warning=window._service_warning,
+            library=window._page_library._current_track_id, style=window.styleSheet(),
+            art=[art.pixelColor(x, 32).getRgb() for x in range(0, 64, 9)])
+
+    def test_same_as_window_opened_from_the_start(self):
+        for name in self._scenes():
+            seen = []
+            for opened in (True, False):
+                self.OPEN_WINDOW = opened
+                self.setUp()
+                self.app._gsmtc.get_position = lambda: 12.5
+                self._scenes()[name]()
+                self.app._tick()
+                seen.append(self._look())
+            with self.subTest(name):
+                self.assertEqual(*seen)
+
+    def test_not_made_during_normal_use(self):
+        """재생, 단축키, 트레이, 가사 고르기만으로는 만들지 않음"""
+        self._lyrics("가", True)
+        self.app._tick()
+        self.app.increase_font_size()
+        self.app.toggle_click_through()
+        self.app.adjust_offset(100)
+        self.app.toggle_overlay()
+        self.app.toggle_overlay()
+        self.app.use_look(looks.choices(self.config.overlay)[1])
+        self.app.choose_current_lyrics()
+        self.app._picker.close()
+        self.app.refetch_current()
+        self.app._on_refetched(self.app._current_track_id, "same")
+        with mock.patch("src.app.save_config", side_effect=OSError):
+            self.app._save()
+        self.assertFalse(self.app._main_window.is_made())
+        self.app.show_main_window()
+        self.assertTrue(self.app._main_window.is_visible())
+        self.app._main_window.window().hide()
+
+    def test_picker_follows_theme(self):
+        """관리 창을 연 적이 없어도 가사 고르기 창이 테마 색을 따름"""
+        self.config.overlay.theme = PRESETS["light"]
+        self.app.apply_overlay_style()
+        self._play("가")
+        self.app.choose_current_lyrics()
+        self.addCleanup(self.app._picker.close)
+        self.assertIn(theme.window_colors(PRESETS["light"]).background, self.app._picker.styleSheet())
+
+
+if __name__ == "__main__":
+    unittest.main()

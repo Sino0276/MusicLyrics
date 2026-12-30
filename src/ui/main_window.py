@@ -3,30 +3,28 @@
 언어 변경 시 I18n.language_changed 시그널을 수신해 _retranslate()를 호출한다.
 설정 페이지처럼 위젯이 많은 경우 재빌드 방식, 단순 레이블은 ref 추적 방식으로 처리.
 """
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QIcon, QPixmap, QColor
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
-    QPushButton, QLabel, QStackedWidget, QScrollArea,
-    QFrame, QSizePolicy, QSpinBox, QLineEdit, QCheckBox,
-    QComboBox, QListWidget, QListWidgetItem, QFileDialog,
-    QGridLayout,
+    QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QLabel, QStackedWidget,
 )
 
-from src.config import AppConfig, save_config
+from src.config import AppConfig, ThemeConfig
 from src.i18n import tr, I18n
 from src.media.base import TrackInfo
-from src.ui.theme import (
-    APP_STYLESHEET, BG_DARK, BG_CARD, BG_SIDEBAR,
-    ACCENT, ACCENT_BLUE, TEXT_PRIMARY, TEXT_SECONDARY, BORDER,
-)
-from src.ui.widgets import ToggleSwitch, SectionCard, AlbumArtLabel
+from src.ui import theme
+from src.ui.widgets import AlbumArtLabel, set_state, text_style
+from src.ui.help_page import HelpPage
 from src.ui.library import LibraryPage
+from src.ui.lyrics_view import LyricsStyle, LyricsView, motion_of
+from src.ui.settings_page import SettingsPage
+from src.ui.theme_page import ThemePage
+from src.ui.undo_bar import Place, UndoBar
 
-_LANG_CODES = ["ko", "en", "ja"]
-_LANG_NAMES = ["한국어", "English", "日本語"]
+_LYRICS_FONT_SIZE = 16   # Now Playing 화면의 가사 크기 (pt)
 
 _NAV_IDS = ["now_playing", "library", "settings", "themes", "help"]
+_UNDO_PAGES = ("settings", "themes")   # Ctrl+Z로 설정을 되돌리는 화면
 _NAV_ICONS = ["♫", "☰", "⚙", "◉", "?"]
 
 
@@ -42,29 +40,30 @@ class MainWindow(QMainWindow):
         self._lbl_title: QLabel | None = None
         self._lbl_artist: QLabel | None = None
         self._lbl_status: QLabel | None = None
-        self._lbl_lyrics_view: QLabel | None = None
-        self._lyrics_view: QLabel | None = None
 
+        # 언어를 바꿔 페이지를 다시 만들어도 표시 중인 가사가 남도록 한 번만 만듦
+        self.lyrics_view = LyricsView()
+        self.lyrics_view.show_message("♫")
         self._page_library: LibraryPage | None = None
-
-        # 단축키/드래그 → UI 동기화 대상 위젯 (페이지 재빌드 시 재할당)
-        self._toggle_click_through: ToggleSwitch | None = None
-        self._toggle_overlay_visible: ToggleSwitch | None = None
-        self._spn_font_size: QSpinBox | None = None
-        self._spn_overlay_w: QSpinBox | None = None
-        self._spn_overlay_h: QSpinBox | None = None
-        self._spn_opacity: QSpinBox | None = None
+        self._page_settings: SettingsPage | None = None
+        self._page_themes: ThemePage | None = None
+        self._undo_shortcuts: list[QShortcut] = []
+        self._service_warning = False   # 유튜브 뮤직 구분 실패 표시 (페이지를 다시 만들어도 유지)
 
         self.setWindowTitle(tr("app_title"))
         self.setMinimumSize(760, 520)
-        self.resize(820, 560)
-        self.setStyleSheet(APP_STYLESHEET)
+        self.resize(820, 620)
+        self.apply_overlay_style()
 
         self._build_ui()
         self._switch_page("settings")
 
         # 언어 변경 시그널 연결
         I18n.instance().language_changed.connect(self._retranslate)
+        # 모니터를 연결하거나 뺐을 때 목록 갱신
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(self._refresh_monitors)
+        app.screenRemoved.connect(self._refresh_monitors)
 
     # ------------------------------------------------------------------
     # UI 구성
@@ -80,7 +79,7 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(self._build_sidebar())
 
         content_frame = QWidget()
-        content_frame.setStyleSheet(f"background-color: {BG_DARK};")
+        content_frame.setObjectName("contentFrame")
         content_layout = QVBoxLayout(content_frame)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
@@ -90,6 +89,18 @@ class MainWindow(QMainWindow):
         self._stack = QStackedWidget()
         self._rebuild_pages()
         content_layout.addWidget(self._stack, 1)
+
+        # 설정과 테마 화면 아래의 되돌리기 줄. 누른 뒤 화면을 다시 만들어도 남도록 페이지 밖에 둠
+        self._undo_bar = UndoBar()
+        if self._ctrl:
+            self._undo_bar.undo_clicked.connect(self._ctrl.undo_setting)
+            for key, action in ((QKeySequence.Undo, self._ctrl.undo_setting),
+                                (QKeySequence.Redo, self._ctrl.redo_setting)):
+                shortcut = QShortcut(self)
+                shortcut.setKeys(QKeySequence.keyBindings(key))
+                shortcut.activated.connect(action)
+                self._undo_shortcuts.append(shortcut)
+        content_layout.addWidget(self._undo_bar)
 
         root_layout.addWidget(content_frame, 1)
 
@@ -116,9 +127,7 @@ class MainWindow(QMainWindow):
     def _build_now_playing_panel(self) -> QWidget:
         """상단 Now Playing 패널 — 트랙 정보 항상 표시"""
         panel = QWidget()
-        panel.setStyleSheet(
-            f"background-color: {BG_CARD}; border-bottom: 1px solid {BORDER};"
-        )
+        panel.setObjectName("nowPlayingPanel")
         panel.setFixedHeight(90)
         hl = QHBoxLayout(panel)
         hl.setContentsMargins(20, 12, 20, 12)
@@ -132,19 +141,26 @@ class MainWindow(QMainWindow):
         vl.setContentsMargins(0, 0, 0, 0)
         vl.setSpacing(3)
 
-        self._lbl_title = QLabel(tr("no_track"))
-        self._lbl_title.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: bold;"
-        )
-        self._lbl_artist = QLabel("")
-        self._lbl_artist.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-        self._lbl_status = QLabel(tr("status_detecting"))
-        self._lbl_status.setStyleSheet(f"color: {ACCENT}; font-size: 11px;")
+        self._lbl_title = text_style(QLabel(tr("no_track")), "text", 14, strong=True)
+        self._lbl_artist = text_style(QLabel(""), "secondary", 12)
+        self._lbl_status = text_style(QLabel(tr("status_detecting")), "accent", 11)
 
         vl.addWidget(self._lbl_title)
         vl.addWidget(self._lbl_artist)
         vl.addWidget(self._lbl_status)
         hl.addWidget(info, 1)
+
+        # 재생 중인 곡의 번역을 새로 받는 버튼 (곡이 있을 때만 표시)
+        self._btn_retranslate = QPushButton(tr("retranslate"))
+        self._btn_retranslate.clicked.connect(self._on_retranslate_clicked)
+        self._btn_retranslate.hide()
+        hl.addWidget(self._btn_retranslate)
+
+        # 재생 중인 곡의 가사가 틀렸을 때 직접 고르는 버튼 (곡이 있을 때만 표시)
+        self._btn_pick = QPushButton(tr("picker_open"))
+        self._btn_pick.clicked.connect(self._on_pick_clicked)
+        self._btn_pick.hide()
+        hl.addWidget(self._btn_pick)
 
         # "no_track" 상태인지 추적 (재번역 시 덮어쓰기 방지)
         self._has_track = False
@@ -161,13 +177,15 @@ class MainWindow(QMainWindow):
 
         lib_page = LibraryPage(controller=self._ctrl)
         self._page_library = lib_page
+        self._page_settings = self._build_page_settings()
+        self._page_themes = self._build_page_themes()
 
         self._pages = {
             "now_playing": self._build_page_now_playing(),
             "library":     lib_page,
-            "settings":    self._build_page_settings(),
-            "themes":      self._build_page_placeholder("themes_placeholder"),
-            "help":        self._build_page_placeholder("help_placeholder"),
+            "settings":    self._page_settings,
+            "themes":      self._page_themes,
+            "help":        self._build_page_help(),
         }
         for page in self._pages.values():
             self._stack.addWidget(page)
@@ -177,252 +195,38 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _build_page_now_playing(self) -> QWidget:
+        """재생 중인 곡의 전체 가사 (발음·번역 포함)"""
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 20)
-        self._lbl_lyrics_view = QLabel(tr("lyrics_view_label"))
-        self._lbl_lyrics_view.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px;")
-        layout.addWidget(self._lbl_lyrics_view)
-        self._lyrics_view = QLabel("♫")
-        self._lyrics_view.setAlignment(Qt.AlignCenter)
-        self._lyrics_view.setStyleSheet(
-            f"color: {ACCENT}; font-size: 18px; font-weight: bold;"
-        )
-        self._lyrics_view.setWordWrap(True)
-        layout.addWidget(self._lyrics_view, 1)
+        layout.setContentsMargins(24, 12, 24, 12)
+        layout.addWidget(self.lyrics_view)
         return page
 
-    def _build_page_settings(self) -> QScrollArea:
-        """설정 페이지 — 언어에 맞는 텍스트로 빌드"""
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setStyleSheet(f"background-color: {BG_DARK};")
+    def _build_page_settings(self) -> SettingsPage:
+        """설정 페이지. 다시 만들 때는 보고 있던 위치를 유지"""
+        page = SettingsPage(self._cfg, self._ctrl)
+        if self._page_settings:
+            page.restore_place(self._page_settings)
+        page.set_service_warning(self._service_warning)
+        page.open_themes.connect(lambda: self._switch_page("themes"))
+        if self._ctrl:
+            page.changed.connect(self._ctrl.settings_changed)
+        return page
 
-        container = QWidget()
-        container.setStyleSheet(f"background-color: {BG_DARK};")
-        grid = QGridLayout(container)
-        grid.setContentsMargins(20, 20, 20, 20)
-        grid.setSpacing(14)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+    def _build_page_themes(self) -> ThemePage:
+        """테마 페이지 — 모양을 바꾸면 오버레이에 바로 적용"""
+        page = ThemePage(self._cfg.overlay)
+        if self._page_themes:
+            page.restore_place(self._page_themes)
+        if self._ctrl:
+            page.changed.connect(self._ctrl.apply_overlay_style)
+        return page
 
-        # ── 왼쪽 칼럼 ──────────────────────────────────────────────────
-
-        # General & System
-        card_gen = SectionCard(tr("section_general"))
-        self._chk_startup = QCheckBox(tr("launch_on_startup"))
-        self._chk_startup.setChecked(self._cfg.launch_on_startup)
-        self._chk_startup.toggled.connect(self._on_startup_toggled)
-        card_gen.add_widget(self._chk_startup)
-
-        self._chk_tray = QCheckBox(tr("minimize_to_tray"))
-        self._chk_tray.setChecked(self._cfg.minimize_to_tray)
-        self._chk_tray.toggled.connect(lambda v: setattr(self._cfg, "minimize_to_tray", v))
-        card_gen.add_widget(self._chk_tray)
-
-        lang_row = QWidget()
-        lang_hl = QHBoxLayout(lang_row)
-        lang_hl.setContentsMargins(0, 0, 0, 0)
-        lang_hl.addWidget(QLabel(tr("language_label")))
-        lang_hl.addStretch()
-        self._cmb_lang = QComboBox()
-        self._cmb_lang.addItems(_LANG_NAMES)
-        lang_idx = _LANG_CODES.index(self._cfg.language) if self._cfg.language in _LANG_CODES else 0
-        self._cmb_lang.setCurrentIndex(lang_idx)
-        self._cmb_lang.currentIndexChanged.connect(self._on_lang_changed)
-        lang_hl.addWidget(self._cmb_lang)
-        card_gen.add_widget(lang_row)
-        grid.addWidget(card_gen, 0, 0)
-
-        # Player & API Integration
-        card_player = SectionCard(tr("section_player"))
-        src_row = QWidget()
-        src_hl = QHBoxLayout(src_row)
-        src_hl.setContentsMargins(0, 0, 0, 0)
-        src_hl.addWidget(QLabel(tr("primary_audio_source")))
-        src_hl.addStretch()
-        cmb_src = QComboBox()
-        cmb_src.addItems(["Spotify (GSMTC)", "YouTube Music (Web)", "Local Media"])
-        cmb_src.setMinimumWidth(160)
-        src_hl.addWidget(cmb_src)
-        card_player.add_widget(src_row)
-
-        genius_row = QWidget()
-        genius_hl = QHBoxLayout(genius_row)
-        genius_hl.setContentsMargins(0, 0, 0, 0)
-        genius_hl.addWidget(QLabel(tr("genius_api_key")))
-        self._edit_genius = QLineEdit(self._cfg.lyrics.genius_api_key)
-        self._edit_genius.setPlaceholderText(tr("genius_api_key_placeholder"))
-        self._edit_genius.setEchoMode(QLineEdit.Password)
-        self._edit_genius.textChanged.connect(
-            lambda v: setattr(self._cfg.lyrics, "genius_api_key", v)
-        )
-        genius_hl.addWidget(self._edit_genius)
-        card_player.add_widget(genius_row)
-        grid.addWidget(card_player, 1, 0)
-
-        # Advanced Overlay Options
-        card_overlay = SectionCard(tr("section_overlay"))
-
-        self._toggle_click_through = ToggleSwitch(self._cfg.overlay.click_through)
-        self._toggle_click_through.toggled.connect(self._on_click_through_toggled)
-        card_overlay.add_row(tr("click_through_mode"), self._toggle_click_through)
-
-        init_visible = self._ctrl.is_overlay_visible() if self._ctrl else True
-        self._toggle_overlay_visible = ToggleSwitch(init_visible)
-        self._toggle_overlay_visible.toggled.connect(self._on_overlay_visible_toggled)
-        card_overlay.add_row(tr("show_overlay"), self._toggle_overlay_visible)
-
-        monitor_row = QWidget()
-        mon_hl = QHBoxLayout(monitor_row)
-        mon_hl.setContentsMargins(0, 0, 0, 0)
-        mon_hl.addWidget(QLabel(tr("target_monitor")))
-        mon_hl.addStretch()
-        cmb_mon = QComboBox()
-        cmb_mon.addItem(tr("monitor_primary"))
-        mon_hl.addWidget(cmb_mon)
-        card_overlay.add_widget(monitor_row)
-
-        # 너비
-        self._spn_overlay_w = QSpinBox()
-        self._spn_overlay_w.setRange(200, 1920)
-        self._spn_overlay_w.setSingleStep(20)
-        self._spn_overlay_w.setValue(self._cfg.overlay.width)
-        self._spn_overlay_w.valueChanged.connect(self._on_overlay_size_changed)
-        card_overlay.add_row(tr("overlay_width"), self._spn_overlay_w)
-
-        # 높이
-        self._spn_overlay_h = QSpinBox()
-        self._spn_overlay_h.setRange(60, 400)
-        self._spn_overlay_h.setSingleStep(10)
-        self._spn_overlay_h.setValue(self._cfg.overlay.height)
-        self._spn_overlay_h.valueChanged.connect(self._on_overlay_size_changed)
-        card_overlay.add_row(tr("overlay_height"), self._spn_overlay_h)
-
-        # 폰트 크기
-        self._spn_font_size = QSpinBox()
-        self._spn_font_size.setRange(10, 48)
-        self._spn_font_size.setValue(self._cfg.overlay.font_size)
-        self._spn_font_size.valueChanged.connect(self._on_font_size_changed)
-        card_overlay.add_row(tr("font_size"), self._spn_font_size)
-
-        # 투명도
-        self._spn_opacity = QSpinBox()
-        self._spn_opacity.setRange(10, 100)
-        self._spn_opacity.setSuffix(" %")
-        self._spn_opacity.setValue(int(self._cfg.overlay.opacity * 100))
-        self._spn_opacity.valueChanged.connect(self._on_opacity_changed)
-        card_overlay.add_row(tr("overlay_opacity"), self._spn_opacity)
-
-        grid.addWidget(card_overlay, 2, 0)
-
-        # ── 오른쪽 칼럼 ────────────────────────────────────────────────
-
-        # Lyrics & Directory
-        card_lyrics = SectionCard(tr("section_lyrics"))
-
-        local_row = QWidget()
-        local_hl = QHBoxLayout(local_row)
-        local_hl.setContentsMargins(0, 0, 0, 0)
-        local_hl.addWidget(QLabel(tr("use_local_folder")))
-        local_hl.addStretch()
-        tog_local = ToggleSwitch(self._cfg.lyrics.use_local_folder)
-        tog_local.toggled.connect(
-            lambda v: setattr(self._cfg.lyrics, "use_local_folder", v)
-        )
-        local_hl.addWidget(tog_local)
-        card_lyrics.add_widget(local_row)
-
-        folder_row = QWidget()
-        folder_hl = QHBoxLayout(folder_row)
-        folder_hl.setContentsMargins(0, 0, 0, 0)
-        self._edit_folder = QLineEdit(self._cfg.lyrics.local_folder)
-        self._edit_folder.setPlaceholderText(tr("folder_path_placeholder"))
-        self._edit_folder.textChanged.connect(
-            lambda v: setattr(self._cfg.lyrics, "local_folder", v)
-        )
-        btn_browse = QPushButton(tr("browse"))
-        btn_browse.clicked.connect(self._browse_folder)
-        folder_hl.addWidget(self._edit_folder, 1)
-        folder_hl.addWidget(btn_browse)
-        card_lyrics.add_widget(folder_row)
-
-        card_lyrics.add_widget(QLabel(tr("source_priority_label")))
-
-        self._lst_priority = QListWidget()
-        self._lst_priority.setMaximumHeight(110)
-        self._lst_priority.setDragDropMode(QListWidget.InternalMove)
-        for src in self._cfg.lyrics.source_priority:
-            item = QListWidgetItem(tr(f"source_{src}"))
-            item.setData(Qt.UserRole, src)   # 소스 키 보존
-            self._lst_priority.addItem(item)
-        self._lst_priority.model().rowsMoved.connect(self._on_priority_reordered)
-        card_lyrics.add_widget(self._lst_priority)
-
-        offset_row = QWidget()
-        off_hl = QHBoxLayout(offset_row)
-        off_hl.setContentsMargins(0, 0, 0, 0)
-        off_hl.addWidget(QLabel(tr("default_sync_offset")))
-        off_hl.addStretch()
-        self._spn_offset = QSpinBox()
-        self._spn_offset.setRange(-5000, 5000)
-        self._spn_offset.setSingleStep(50)
-        self._spn_offset.setValue(self._cfg.lyrics.default_offset_ms)
-        self._spn_offset.valueChanged.connect(
-            lambda v: setattr(self._cfg.lyrics, "default_offset_ms", v)
-        )
-        off_hl.addWidget(self._spn_offset)
-        card_lyrics.add_widget(offset_row)
-        grid.addWidget(card_lyrics, 0, 1, 2, 1)
-
-        # Global Hotkeys
-        card_hk = SectionCard(tr("section_hotkeys"))
-        hk_data = [
-            ("hk_toggle_overlay", self._cfg.hotkeys.toggle_overlay),
-            ("hk_lock_position",  self._cfg.hotkeys.lock_position),
-            ("hk_increase_size",  self._cfg.hotkeys.increase_size),
-            ("hk_decrease_size",  self._cfg.hotkeys.decrease_size),
-            ("hk_offset_plus",    self._cfg.hotkeys.offset_plus),
-            ("hk_offset_minus",   self._cfg.hotkeys.offset_minus),
-        ]
-        for name_key, key_str in hk_data:
-            row = QWidget()
-            hl = QHBoxLayout(row)
-            hl.setContentsMargins(0, 0, 0, 0)
-            hl.addWidget(QLabel(tr(name_key)))
-            hl.addStretch()
-            lbl_key = QLabel(key_str.upper())
-            lbl_key.setStyleSheet(
-                f"color: {ACCENT_BLUE}; background: {BG_CARD}; "
-                f"border: 1px solid {BORDER}; border-radius: 4px; padding: 3px 8px;"
-            )
-            hl.addWidget(lbl_key)
-            card_hk.add_widget(row)
-        grid.addWidget(card_hk, 2, 1)
-
-        # 저장 버튼
-        btn_save = QPushButton(tr("save"))
-        btn_save.setObjectName("primaryBtn")
-        btn_save.setFixedWidth(100)
-        btn_save.clicked.connect(self._save_settings)
-        btn_row = QWidget()
-        btn_hl = QHBoxLayout(btn_row)
-        btn_hl.setContentsMargins(0, 0, 0, 0)
-        btn_hl.addStretch()
-        btn_hl.addWidget(btn_save)
-        grid.addWidget(btn_row, 3, 0, 1, 2)
-
-        scroll.setWidget(container)
-        return scroll
-
-    def _build_page_placeholder(self, msg_key: str) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignCenter)
-        lbl = QLabel(tr(msg_key))
-        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 14px;")
-        layout.addWidget(lbl)
+    def _build_page_help(self) -> HelpPage:
+        """도움말 페이지"""
+        page = HelpPage(self._cfg.hotkeys)
+        if self._ctrl:
+            page.open_log.connect(self._ctrl.open_log)
         return page
 
     # ------------------------------------------------------------------
@@ -436,6 +240,9 @@ class MainWindow(QMainWindow):
         # 사이드바 툴팁
         for page_id, btn in self._nav_btns.items():
             btn.setToolTip(tr(f"nav_{page_id}"))
+        self._btn_pick.setText(tr("picker_open"))
+        self._btn_retranslate.setText(tr("retranslate"))
+        self._undo_bar.retranslate()
 
         # Now Playing 패널 (트랙 없을 때만 no_track 표시)
         if not self._has_track:
@@ -461,122 +268,138 @@ class MainWindow(QMainWindow):
 
     def _switch_page(self, page_id: str):
         for pid, btn in self._nav_btns.items():
-            btn.setProperty("active", str(pid == page_id).lower())
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+            set_state(btn, "active", pid == page_id)
         page = self._pages.get(page_id)
         if page:
             self._stack.setCurrentWidget(page)
+        # 다른 화면에서는 보이지 않는 설정이 바뀌지 않게 하고, 검색칸의 Ctrl+Z를 그대로 쓸 수 있게 함
+        undoable = page_id in _UNDO_PAGES
+        self._undo_bar.setVisible(undoable)
+        for shortcut in self._undo_shortcuts:
+            shortcut.setEnabled(undoable)
         if page_id == "library" and self._page_library:
             self._page_library.refresh()
+        elif page_id == "help":
+            page.refresh()
 
     # ------------------------------------------------------------------
     # 이벤트 핸들러
     # ------------------------------------------------------------------
 
-    def _on_startup_toggled(self, enabled: bool):
-        self._cfg.launch_on_startup = enabled
-        from src.config import set_startup_registry
-        set_startup_registry(enabled)
-
-    def _on_lang_changed(self, idx: int):
-        """드롭다운 변경 시 I18n 언어 전환 (→ language_changed → _retranslate)"""
-        lang = _LANG_CODES[idx] if idx < len(_LANG_CODES) else "ko"
-        self._cfg.language = lang
-        I18n.instance().set_language(lang)
-
-    def _on_click_through_toggled(self, enabled: bool):
-        """설정 토글 → 컨트롤러의 set_click_through로 (toggle이 아님 — 상태 역전 방지)"""
+    def _on_pick_clicked(self):
+        """재생 중인 곡의 가사 고르기 창 열기"""
         if self._ctrl:
-            self._ctrl.set_click_through(enabled)
-        else:
-            self._cfg.overlay.click_through = enabled
+            self._ctrl.open_lyrics_picker()
 
-    def _on_overlay_visible_toggled(self, enabled: bool):
-        """설정 토글 → 오버레이 표시 on/off 즉시 반영"""
+    def _on_retranslate_clicked(self):
+        """재생 중인 곡을 다시 번역"""
         if self._ctrl:
-            self._ctrl.set_overlay_visible(enabled)
+            self._ctrl.retranslate_current()
 
-    def _on_overlay_size_changed(self):
-        w = self._spn_overlay_w.value()
-        h = self._spn_overlay_h.value()
-        self._cfg.overlay.width = w
-        self._cfg.overlay.height = h
-        if self._ctrl:
-            self._ctrl.set_overlay_size(w, h)
-
-    def _on_font_size_changed(self, size: int):
-        if self._ctrl:
-            self._ctrl.set_font_size(size)
-        else:
-            self._cfg.overlay.font_size = size
-
-    def _on_opacity_changed(self, value: int):
-        opacity = value / 100.0
-        self._cfg.overlay.opacity = opacity
-        if self._ctrl:
-            self._ctrl.set_overlay_opacity(opacity)
-
-    def _on_priority_reordered(self):
-        new_order = []
-        for i in range(self._lst_priority.count()):
-            src_key = self._lst_priority.item(i).data(Qt.UserRole)
-            new_order.append(src_key)
-        self._cfg.lyrics.source_priority = new_order
-
-    def _browse_folder(self):
-        path = QFileDialog.getExistingDirectory(self, tr("use_local_folder"))
-        if path:
-            self._edit_folder.setText(path)
-
-    def _save_settings(self):
-        save_config(self._cfg)
-        self._lbl_status.setText(tr("status_saved"))
+    def _refresh_monitors(self, *_):
+        """모니터를 연결하거나 뺐을 때 설정의 목록 갱신"""
+        self._page_settings.refresh_monitors()
 
     # ------------------------------------------------------------------
     # 공개 API
     # ------------------------------------------------------------------
 
     def sync_state(self):
-        """단축키/드래그 조작 후 설정 UI를 현재 config 상태로 동기화.
+        """단축키/드래그 조작 후 설정 화면을 현재 상태로 동기화"""
+        self._page_settings.sync_overlay()
 
-        blockSignals로 피드백 루프(위젯 → 컨트롤러 → 위젯) 차단.
-        """
-        def _sync(widget, value):
-            if widget is None:
-                return
-            widget.blockSignals(True)
-            if hasattr(widget, "set_checked"):
-                widget.set_checked(value)
-            elif hasattr(widget, "setValue"):
-                widget.setValue(value)
-            widget.blockSignals(False)
+    def set_can_undo(self, enabled: bool):
+        """되돌릴 설정이 있는지 버튼에 반영"""
+        self._undo_bar.set_can_undo(enabled)
 
-        _sync(self._toggle_click_through, self._cfg.overlay.click_through)
-        _sync(self._toggle_overlay_visible,
-              self._ctrl.is_overlay_visible() if self._ctrl else True)
-        _sync(self._spn_font_size, self._cfg.overlay.font_size)
-        _sync(self._spn_overlay_w, self._cfg.overlay.width)
-        _sync(self._spn_overlay_h, self._cfg.overlay.height)
-        _sync(self._spn_opacity, int(self._cfg.overlay.opacity * 100))
+    def show_undo_message(self, text: str):
+        """설정 화면 아래에 결과를 잠시 표시"""
+        self._undo_bar.show_message(text)
+
+    def show_restored_setting(self, place: Place):
+        """되돌린 값을 다시 읽어 표시하고, 그 항목이 있는 화면으로 이동"""
+        self._stack.setFocus()   # 사라지는 입력칸 대신 다음 입력칸으로 커서가 넘어가지 않게 함
+        for page_id, build in (("settings", self._build_page_settings), ("themes", self._build_page_themes)):
+            old = self._pages[page_id]
+            page = build()
+            self._stack.addWidget(page)
+            self._pages[page_id] = page
+            setattr(self, f"_page_{page_id}", page)
+            self._stack.removeWidget(old)
+            old.deleteLater()
+        page = self._pages[place.page]
+        if page.category() != place.category:
+            page.show_category(place.category)
+        self._switch_page(place.page)
+
+    def changeEvent(self, event):
+        """"트레이로 최소화"를 켰으면 최소화할 때 작업 표시줄에도 남기지 않음"""
+        super().changeEvent(event)
+        if (event.type() == QEvent.WindowStateChange and self.isMinimized()
+                and self._cfg.minimize_to_tray):
+            QTimer.singleShot(0, self.hide)   # 상태가 바뀌는 도중에 숨기지 않음
+
+    def show_restored(self):
+        """최소화된 상태였으면 원래 크기로 되돌려 표시"""
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
 
     def update_now_playing(self, track: TrackInfo):
         self._has_track = True
+        self._btn_pick.show()
+        self._btn_retranslate.show()
         self._lbl_title.setText(track.title)
         self._lbl_artist.setText(track.artist)
         self._lbl_status.setText(tr("status_fetching"))
+        # 그림은 나중에 따로 도착하며, 없는 곡도 있으므로 이전 곡의 그림을 지움
+        self._album_art.clear_image()
+        self.lyrics_view.show_message("♫")
         if self._page_library:
             self._page_library.set_current_track_id(track.track_id())
+
+    def clear_now_playing(self, status: str):
+        """표시할 곡이 없을 때 상단 패널을 비우고 사유 표시"""
+        self._has_track = False
+        self._btn_pick.hide()
+        self._btn_retranslate.hide()
+        self._lbl_title.setText(tr("no_track"))
+        self._lbl_artist.setText("")
+        self._lbl_status.setText(status)
+        self._album_art.clear_image()
+        self.lyrics_view.show_message("♫")
+        if self._page_library:
+            self._page_library.set_current_track_id(None)
+
+    def set_service_warning(self, visible: bool):
+        """유튜브 뮤직 구분 실패 경고 표시/숨김"""
+        self._service_warning = visible
+        self._page_settings.set_service_warning(visible)
 
     def set_status(self, msg: str):
         self._lbl_status.setText(msg)
 
+    def refresh_library(self, message: str):
+        """저장된 가사가 바뀌었을 때 목록을 갱신하고 결과를 안내"""
+        self._page_library.show_message(message)
+        if self._current_page_id() == "library":
+            self._page_library.refresh()
+
     def set_thumbnail(self, data: bytes):
         self._album_art.set_image(data)
 
-    def update_lyrics_view(self, current: str):
-        if self._lyrics_view:
-            self._lyrics_view.setText(current or "♫")
+    def apply_overlay_style(self):
+        """오버레이 테마의 색을 이 창에도 적용. Now Playing 화면은 움직임과 흐린 끝도 따름 (글꼴은 이 창의 것)"""
+        theme.use_theme(self._cfg.overlay.theme)
+        style = theme.stylesheet()
+        if style != self.styleSheet():   # 창 전체를 다시 칠하므로 색이 바뀌었을 때만
+            self.setStyleSheet(style)
+        colors = theme.colors()
+        self.lyrics_view.set_style(LyricsStyle(
+            theme=ThemeConfig(colors.accent, colors.text, colors.background, 100),
+            font_size=_LYRICS_FONT_SIZE, motion=motion_of(self._cfg.overlay),
+            fade=self._cfg.overlay.edge_fade))
+        if self._page_themes:
+            self._page_themes.refresh()
 
     def set_controller(self, controller):
         self._ctrl = controller

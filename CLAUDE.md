@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 현재 PC에서 재생 중인 음악을 감지해, 화면 위에 **클릭 투과(click-through)·항상 위(always-on-top)** 오버레이로 가사를 음악 흐름에 맞춰 실시간 트래킹하며 표시하는 Windows 전용 데스크톱 앱.
 
-**기술 스택**: Python 3.14 · PySide6 6.11 · winsdk 1.0.0b10 · keyboard · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
+**기술 스택**: Python 3.14 · PySide6 6.11 · winrt 4 (winsdk는 Python 3.13부터 설치 파일이 없어 사용하지 않음) · keyboard · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
 
 ## 개발 명령
 
@@ -14,8 +14,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # 앱 실행
 python main.py
 
-# 의존성 설치 (syncedlyrics 미설치 시 musixmatch/netease 소스는 자동 비활성)
-pip install PySide6 winsdk keyboard requests beautifulsoup4 syncedlyrics
+# 재시작 (실행 중인 앱을 정상 종료해 설정을 저장한 뒤 새로 시작)
+python main.py --restart
+
+# 의존성 설치 (목록은 pyproject.toml의 dependencies에서만 관리)
+pip install -e .
+
+# 자동 테스트 (약 20초, 사용자 설정·캐시와 인터넷은 사용하지 않음). 일부만: python -m unittest tests.test_fetcher
+python -m unittest
+
+# 배포용 실행 파일(zip) 만들기 (약 2분, 필요: pip install pyinstaller)
+python packaging/build_exe.py
 
 # 코어 모듈 빠른 검증 (UI 없이)
 python -c "from src.config import AppConfig; from src.sync.engine import SyncEngine; print('OK')"
@@ -30,17 +39,35 @@ python -c "from src.config import load_config; from src.app import AppController
 main.py                      # 진입점 — QApplication + AppController.start()
 src/
 ├── app.py                   # AppController: 모든 컴포넌트를 연결하는 중앙 조율자
+├── instance.py              # 앱을 하나만 실행(잠금), 실행 중인 앱에 종료·관리 창 열기 요청 (QLocalServer), exit_process(충돌 없이 바로 종료)
+├── log.py                   # 오류 기록 파일 설정 (app.log), describe(오류)
+├── protect.py               # API 키 암호화 (Windows DPAPI)
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
+├── history.py               # SettingsHistory: 설정 되돌리기 (전체를 비교해 바뀐 항목만 기록)
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
-│   └── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
+│   ├── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
+│   ├── position.py          # PositionTracker: 재생 위치 추정 + 잘못된 위치 통지 무시
+│   └── service_filter.py    # ServiceFilter: 재생 서비스 판별(앱 ID/창 제목 대조) + 허용 목록 적용
 ├── lyrics/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
 │   ├── normalizer.py        # 제목/아티스트 정규화, URL slug 생성
+│   ├── matching.py          # TrackMatcher: 검색 후보가 재생 중인 곡인지 판정 (모든 소스 공유)
+│   ├── song_guess.py        # 영상 제목에 묻힌 곡명 추정 (첫 검색이 실패했을 때의 재검색용)
 │   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
+│   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→한글/병음)
+│   ├── chinese_hangul.py    # 중국어 → 한글 (외래어 표기법)
+│   ├── japanese_reading.py  # 일본어 단어 읽기를 문맥에 맞게 교정 (예외 단어 추가 위치)
+│   ├── language.py          # 가사 언어 감지, 제작 정보 줄 구분
+│   ├── romaji.py            # 로마자로 적은 일본어 가사 감지, 일본어 가사와 같은 노래인지 소리로 비교
+│   ├── translator.py        # LyricsTranslator: 발음+번역 조율, 캐시, 실패 시 재시도 정책
+│   ├── translators/         # 번역 서비스 (deepl, claude, google) — 선택한 서비스부터 PROVIDERS 순서로 자동 전환
 │   ├── fetcher.py           # LyricsFetcher: ThreadPoolExecutor로 비동기 패치
+│   ├── candidates.py        # CandidateSearch: 가사 직접 고르기용 후보 검색 (버리지 않고 정렬만)
+│   ├── availability.py      # SourceUnavailable: 서버가 답하지 못한 검색을 "가사 없음"과 구분, Server: 거절한 서버를 쉬게 함
+│   ├── race.py              # SearchRace: 동시 검색 결과 중 무엇을 언제 보여 줄지 결정 (대기 시간 상수)
 │   └── sources/
-│       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, timeout 래핑)
+│       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, 연결 재사용)
 │       ├── lrclib.py        # LRCLIB API (무료, LRC 제공, 1차 소스)
 │       ├── musixmatch.py    # Musixmatch (syncedlyrics 경유, LRC, 간헐적)
 │       ├── netease.py       # NetEase (syncedlyrics 경유, LRC, 일본/중화권 강점)
@@ -49,12 +76,27 @@ src/
 ├── sync/
 │   └── engine.py            # SyncEngine: bisect로 position → LyricState 매핑
 └── ui/
-    ├── theme.py             # 다크 테마 스타일시트 + 색상 상수
-    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel
-    ├── overlay.py           # LyricsOverlay: 클릭 투과 + 항상 위 반투명 창
-    ├── main_window.py       # MainWindow: 사이드바 네비 + 설정 2단 카드 레이아웃
+    ├── theme.py             # 관리 창의 색(WindowColors, 오버레이 테마에서 계산)과 스타일시트
+    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel, scroll_column, ignore_wheel, leave_undo_to_window, text_style, set_state
+    ├── overlay.py           # LyricsOverlay: 클릭 투과 + 항상 위 반투명 창 (가사는 lyrics_view.py가 그림)
+    ├── lyrics_view.py       # LyricsView: 가사 그리기, 현재 줄 따라가기, 줄 전환 애니메이션 (오버레이·Now Playing·미리 보기 공용)
+    ├── pause_hider.py       # PauseHider: 일시정지하면 오버레이 숨기기
+    ├── overlay_colors.py    # 오버레이 테마 목록(PRESETS)과 글자·배경색 규칙
+    ├── looks.py             # 고를 수 있는 모양(기본 테마 + 내 테마)의 목록과 적용 (테마 화면·트레이 공용)
+    ├── theme_page.py        # ThemePage: 분류(테마·애니메이션·글꼴·색)별 모양 설정과 미리 보기
+    ├── help_page.py         # HelpPage: 주제별 도움말 (글은 locales의 help_*)
+    ├── lazy_list.py         # LazyRowList: 보이는 줄의 위젯만 만드는 목록
+    ├── library.py           # LibraryPage: 저장된 가사 목록, 재검색·가사 고르기 버튼
+    ├── lyrics_picker.py     # LyricsPicker: 가사 직접 고르기 창 (검색어 수정, 미리 보기)
+    ├── main_window.py       # MainWindow: 사이드바 네비 + 상단 곡 정보 + 페이지 전환
+    ├── main_window_host.py  # MainWindowHost: 관리 창을 처음 열 때 만들고, 그동안 온 정보를 기억했다가 넘김
+    ├── category_view.py     # CategoryView: 왼쪽 분류 메뉴 + 카드 (설정·테마 화면의 바탕)
+    ├── undo_bar.py          # UndoBar: 자동 저장 안내와 되돌리기 버튼, 설정 항목이 있는 화면 표(_PLACES)
+    ├── settings_page.py     # SettingsPage: 분류(일반·오버레이·재생 서비스·가사 검색·번역·단축키)별 설정
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
-    └── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키
+    ├── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키 등록·변경
+    └── hotkey_card.py       # HotkeyCard: 설정에서 키를 눌러 단축키 바꾸기
+tests/                       # 자동 테스트 (표준 unittest). __init__.py가 설정·캐시 경로를 임시 폴더로 바꾸고 접속을 차단
 ```
 
 ### 신호 흐름
@@ -62,32 +104,82 @@ src/
 ```
 GsmtcWorker(QThread)
   track_changed  →  AppController._on_track_changed  →  LyricsFetcher.fetch_async
-  thumbnail_ready →  MainWindow.set_thumbnail
+  thumbnail_ready →  MainWindowHost.set_thumbnail → MainWindow
 
 LyricsFetcher(ThreadPool)
   lyrics_ready   →  SyncEngine.load_lrc   (싱크 가사)
   plain_ready    →  SyncEngine.load_plain  (plain 가사)
   fetch_failed   →  Overlay.set_no_lyrics
+  fetch_interrupted → Overlay.set_unavailable, 잠시 뒤 다시 검색
 
 QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Overlay.update_state
 ```
 
 ### 핵심 설계 결정
 
-- **GSMTC 외삽**: `timeline.position + (monotonic() - update_ts)` 로 100ms마다 부드럽게 위치 추정 (GSMTC는 이벤트 기반으로 드물게 push)
+- **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함
+- **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**. 단, 유튜브 뮤직 창이 비어 있거나 이미 확인한 다른 곡을 표시 중이고, 유튜브 창이 떠 있거나 이번 실행에서 유튜브 뮤직을 확인한 적이 있으면 유튜브 뮤직이 아니라고 보고 허용 목록을 따름(유튜브 미리 보기 등). 유튜브 뮤직은 재생 중에 곡명의 언어를 바꿔(`kaiju` → `怪獣`) 창 제목과 달라지기도 하므로, 창 제목으로 한 번 확인한 재생 세션은 그 프로세스에 유튜브 뮤직 창만 있는 동안(PWA) 계속 유튜브 뮤직으로 봄(`_is_music_session`)
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
-- **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
-- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 그래도 없으면 azlyrics(최후 수단) → lrclib 폴백(원곡추출/embedded/title-only). 캐시 히트 시 즉시 반환
-- **소스 추가 확장점**: `fetcher._fetch_parallel`의 `_fetchers` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용
+- **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원. `reset_offset`은 저장한 값을 지워 기본 오프셋으로 되돌림
+- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 단, 가수까지 확인한 결과(`TrackMatcher.is_verified` → 결과의 `verified`)가 소스 순서보다 먼저이고, 제목만 같은 결과뿐이면 1.5초까지 나머지 소스를 기다림. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only/추정한 곡명)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
+- **서버끼리 대조하기**: 한 번 보여 준 가사는 바꾸지 않음(사용자 결정). 가수를 확인하지 못한 싱크 가사는 `SearchRace._confirmed`가 다른 가사와 비교: 서로 다른 서버의 가사가 같으면(곡 길이를 알 때만) 나머지를 기다리지 않고, 가수까지 확인한 싱크 없는 가사와 다른 노래면 싱크 없는 가사를 고름. 한글 제목(커버 제외)인데 일본어 가사면 가수를 확인한 한국어 가사를 1.5초까지 기다림
+- **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리. 가수를 확인하지 못한 후보는 다른 언어로 부른 버전 표시(`Russian ver.` 등, `matching._TRANSLATED`)가 있거나 가사가 러시아어면 거절
+- **한글로 적힌 외국 가수**: 서버는 `아도`로 Ado를 찾지 못하므로, 가수만 한글이고 제목에는 한글이 없는 곡(커버 제외)은 로마자 이름으로도 동시에 검색(`LyricsFetcher._roman_singer`)
+- **영상 제목 속 곡명**: 따옴표·홍보 문구·커버 표시가 섞인 제목은 `song_guess.guess_songs`가 곡명을 추정하고, 첫 검색이 실패했을 때만 lrclib과 NetEase에서 다시 검색. 추정한 곡명은 짧고 흔해 동명이곡이 많으므로 판정은 더 엄격한 `GuessMatcher`를 사용. 새 제목 형태는 정규화 규칙(`normalizer.py`, 모든 곡의 첫 검색이 바뀜)보다 여기에 추가하고 `tests/test_song_guess.py`에 사례를 넣을 것
+- **원곡 가수를 알 수 없는 커버**: `유령도쿄／Cover`처럼 번역한 제목만 있으면, 그 제목으로 lrclib에 등록된 노래가 하나뿐일 때만(3개 이상 등록되고 가사가 모두 같은 노래) 채택(`LrclibSearch.search_only_song`). `appetite`처럼 짧거나 같은 제목의 다른 노래가 있으면 찾지 않음
+- **풀린 글자**: 맥에서 만든 제목은 한글이 자음과 모음으로 풀려 있어(NFD) 서버가 찾지 못하므로 검색할 때 `normalizer.compose`로 합침. `track_id`는 저장된 가사와 연결이 끊기지 않도록 원래 글자를 그대로 사용
+- **가사 직접 고르기**: 고른 가사는 캐시에 `chosen=1`로 저장되어 자동 검색이 덮어쓰지 않음(`cache.put`은 건너뛰고 `cache.replace`만 바꿈). 가사 내용이 바뀌면 번역과 트랙 오프셋을 초기화. 재검색은 새 가사를 찾았을 때만 기존 가사를 바꿈
+- **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외
+- **옛 가사 다시 확인**: 엉뚱한 곡을 받아들이던 판정 규칙을 고치면 `matching.RULES_VERSION`을 올릴 것. 이전 버전으로 저장한 싱크 가사는 재생할 때 배경에서 다시 검색해 **다른 노래의 가사였을 때만** 교체(`LyricsFetcher._recheck`, `same_lyrics`). 새 가사의 가수를 확인하지 못했으면 교체하지 않음. 같은 노래면 번역과 오프셋을 유지하도록 그대로 두고 다시 확인하지 않음. 찾지 못했거나 새 가사만 로마자·영어라 비교할 수 없으면 그대로 두고 7일 뒤 재시도. 곡 길이를 모르면 확인하지 않음
+- **일본어 가사를 로마자보다 우선**: 고른 가사가 로마자면(`romaji.is_romaji`) 같은 노래의 일본어 가사를 lrclib에서 더 찾고(`LrclibSearch._in_japanese`, 최대 2초), 다른 소스의 일본어 가사도 기다림(`race.py`). 같은 노래인지는 가나 부분의 소리로 확인하므로 가수·제목 표기가 달라도 되지만, 곡 길이는 로마자 가사만큼 맞아야 함. 로마자로 저장된 곡은 재생할 때 확인하고(이후 7일마다) 일본어 가사를 찾으면 교체(`_recheck`)
+- **서버가 답하지 못한 검색**: 소스는 연결 끊김·거절(403, 429, 5xx 등)이면 None 대신 `handle_failure(log, 하던 일, e)`로 `SourceUnavailable`을 일으키고, 검색을 이어서 시도할 때는 `or` 대신 `first_found`를 쓸 것. 다른 소스에서도 찾지 못했으면 "가사 없음"으로 저장하지 않고, 재생 중이면 30초·1분·2분·5분(이후 5분마다) 뒤 다시 검색(`AppController._retry_fetch`). azlyrics는 자주 막히는 최후 수단이라 제외
+- **서버 요청 제한**: lrclib과 NetEase는 짧은 시간에 수십 번 요청하면 거절함(429 등). 저장된 곡 전체를 한꺼번에 다시 검색하지 말 것. 검색 규칙을 고친 뒤의 비교는 저장된 응답을 쓰는 `.claude/skills/lyrics-search-tuning/scripts/replay.py`로 할 것
+- **거절한 서버 쉬게 하기**: 소스의 모든 요청은 `SERVER.ask`를 거침. 거절(403, 429, 본문의 거절 코드는 `PermissionError`로 알림)당하면 5분, 이어서 또 거절당하면 10·20·30분 동안 요청하지 않고 바로 `SourceUnavailable(retry_after)`을 일으킴. 연결 끊김과 5xx는 쉬지 않음. 사용자가 직접 시킨 후보 검색은 `by_user=True`로 쉬는 중에도 요청
+- **거절 중에 찾은 가사**: 답하지 못한 서버가 있으면 가수까지 확인한 싱크 가사만 확정하고, 나머지는 `settled=False`로 저장해 10분이 지난 뒤 재생할 때 다시 확인(`cache._PROVISIONAL`). 재검색에서는 저장된 가사가 있으면 바꾸지 않음
+- **Google 번역 바꾸기**: 번역은 만든 서비스(`translations.provider`)와 함께 저장. `google`로 저장된 곡은 재생할 때 저장된 번역을 먼저 보여 주고, 선택한 서비스로만 다시 번역해 바꿈(`LyricsTranslator._upgrade`). 실패해도 알리지 않음. `provider`가 NULL이면 어디서 번역했는지 모르므로 그대로 둠
+- **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
+- **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
+- **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것
+- **오버레이 색**: `OverlayColors`에서만 만들고 색을 직접 적지 않음. 오버레이에 새 라벨을 추가하면 `apply_style`에서도 다시 칠할 것. 테마 추가는 `PRESETS` 한 줄과 locales의 `theme_<이름>`
+- **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달
+- **그리기 비용**: 줄마다 그려 둔 그림(`LyricsView._sprites`)을 옮기기만 하고 강조가 바뀌는 줄만 새로 그림. 움직이는 동안에는 글자가 있는 세로 띠(`_band`)만 다시 칠함. 줄의 모습을 바꾸는 항목을 추가하면 `_relayout`을 거치게 해 그림을 버릴 것. 창 전체 크기의 그림을 매 장면 만들면 1600×900에서 CPU를 5배 씀
+- **재생 감지 재시작**: 연결하지 못하거나 10번 연달아 읽지 못하면 `GsmtcWorker._keep_watching`이 2·5·15·60초(이후 60초마다) 뒤 다시 연결
+- **일시정지하면 숨기기**: `overlay.hide_when_paused`. 숨긴 동안에도 사용자가 켜 둔 것이므로, 검색할지 정할 때는 `_overlay.isVisible()` 대신 `AppController.is_overlay_visible()`을 사용. 단축키로 직접 표시하거나 잠금을 풀면 숨기지 않음
+- **하나만 실행**: `main.py`가 `acquire_instance_lock`을 얻지 못하면 실행 중인 앱의 관리 창만 열고 끝남
+- **재생 감지 비용**: 곡 정보 읽기가 가장 비싸므로 `gsmtc._Watched`가 변경 알림이 온 뒤 2초 동안과, 알림을 놓쳤을 때를 대비한 5초 간격으로만 읽음. 0.5초 주기에서는 재생 상태와 창 제목만 확인
+- **제작 정보 줄**: NetEase가 붙이는 `作词 : …` 같은 줄은 `language.is_credit`으로 구분해 언어 판별과 발음에서 제외(가사 화면에는 표시). 새 이름표는 `_CREDIT_WORD`에 추가. `【이름】: 가사`처럼 부르는 사람을 적은 줄은 가사이므로 제외하지 말 것
+- **발음 사전 메모리**: pykakasi는 약 100MB, pypinyin은 약 50MB를 쓰므로 곡마다 `pronounce_lines`가 끝나면 내림. 사전을 읽는 0.2초 동안 화면이 멈칫하므로 pykakasi로 찾은 읽기는 `cache.db`의 `readings`에 사전 버전과 함께 저장(`_rare_reading`). 가사를 모두 지워도 남음. pypinyin의 단어 사전을 빼면(`PYPINYIN_NO_PHRASES`) 银行을 잘못 읽으므로 사용하지 말 것. 가사 전체의 발음은 `pronounce`를 직접 반복하지 말고 `pronounce_lines` 사용
+- **줄 전환 애니메이션**: `motion_duration`·`motion_curve`가 강도를 시간과 탄력으로 바꿈. 화면 높이보다 멀리 이동하거나 창이 숨겨져 있으면 움직이지 않음. 멈춰 있을 때는 타이머가 돌지 않음
+- **스타일시트 그림**: 화살표와 체크 표시는 `src/ui/icons/*.svg` (Qt 스타일시트는 테두리로 삼각형을 그리지 못함)
+- **내 테마**: `overlay.saved_themes`에 이름별로 저장(색·글꼴·굵기, 애니메이션 제외). 읽을 때는 `read_saved_theme` 사용. 저장할 항목을 늘리면 `SavedTheme`과 `looks.current_look`·`looks.use`를 함께 고칠 것
+- **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 창에 바로 그리면 배경까지 흐려지므로 흐린 부분만 `LyricsView._paint_edge`에서 따로 그림. 외곽선은 줄 그림에 미리 들어 있음
+- **관리 창 색**: 위젯에 색을 직접 적지 않음. 글자는 `text_style(위젯, 역할, 크기)`, 상태는 `set_state`, 직접 그리는 위젯은 `theme.colors()`를 사용. 기본 테마는 원래 색 그대로이고, 다른 테마는 `window_colors`가 읽을 수 있는 명암비로 맞춤
+- **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
+- **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음
+- **설정 되돌리기**: 설정·테마 화면에서만 Ctrl+Z / Ctrl+Y. 설정 항목을 추가하면 `undo_bar._PLACES`에 넣고(빠지면 테스트 실패), 바꿀 때 실행할 동작이 있으면 `AppController._apply_settings`에도 추가. 되돌린 뒤에는 두 화면을 새로 만들어 값을 표시
+- **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
+- **트레이 테마 아이콘**: `tray._theme_icon`이 현재 가사·나머지 글자·배경 색을 그림. 메뉴 아이콘은 스타일시트로 키울 수 없어 `_ThemeMenuStyle` 사용
+- **휠**: 숫자 칸·목록·막대가 있는 페이지는 다 만든 뒤 `ignore_wheel(page)` 호출. 휠로 페이지를 넘기다가 값이 바뀌는 것을 막음
+- **글꼴 목록**: `FontCombo`가 처음 열 때 채움. 미리 채우면 앱 시작이 0.8초 느려졌음
+- **긴 목록**: 줄마다 위젯이 있는 목록은 `LazyRowList` 사용. 모두 만들면 435곡에서 글자를 칠 때마다 1.7초 멈췄음
+- **도움말**: 사용법이 바뀌면 `help_*` 문구(3개 언어)도 함께 고칠 것
+- **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음
+- **관리 창은 처음 열 때 만듦**: 앱 코드는 `MainWindow`를 직접 부르지 않고 `MainWindowHost`를 거침. 창에 새 정보를 전달할 때는 창이 없어도 기억해야 하면 `_keep`(필요 없어지는 이전 것은 `replaces`), 아니면 `_tell`로 메서드를 추가하고 `WindowNotOpenedTest`에 상황을 추가. 다른 화면에도 필요한 일(테마 색 정하기 등)은 관리 창이 아니라 `AppController`에 둘 것
+- **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
+- **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
+- **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. pykakasi는 GPL이라 제외(없어도 동작해야 함). 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `main.py` 두 곳
+- **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
 
 ### 설정 파일 위치
 
 - `~/.lyrics_overlay/config.json` — 앱 설정
-- `~/.lyrics_overlay/cache.db` — 가사 SQLite 캐시
+- `~/.lyrics_overlay/cache.db` — 가사 SQLite 캐시 (번역, 드문 한자의 읽기 포함)
+- `~/.lyrics_overlay/app.log` — 오류 기록 (300KB를 넘으면 `app.log.1`로 옮김)
 
 ## 코딩 스타일
 
 - 함수에는 동작 설명용 간략한 주석 추가
 - K&R 스타일 중괄호 (Python에는 해당 없으나 다른 언어 작성 시 적용)
+- 버그를 고치거나 규칙을 바꾸면 `tests/`에 재현 테스트를 함께 추가
 - 유지보수성 우선 — 기능 추가 시 기존 모듈 경계(media/lyrics/sync/ui) 준수
 - `ui → sync → {media, lyrics}` 단방향 의존 유지

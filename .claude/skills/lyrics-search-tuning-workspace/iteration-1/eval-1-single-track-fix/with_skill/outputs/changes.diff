@@ -1,0 +1,32 @@
+diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
+index fd99baa..4d3d09a 100644
+--- a/src/lyrics/normalizer.py
++++ b/src/lyrics/normalizer.py
+@@ -13,11 +13,15 @@ _NOISE_PATTERNS = [
+     r"\(visualizer\)",
+     r"\(feat\.?[^)]*\)",
+     r"\(ft\.?[^)]*\)",
++    # 협연 표기 (with …) — feat./ft.와 같은 크레딧 형식. 뒤 공백을 필수로 둬
++    # "(within temptation)"처럼 with로 시작하는 단어를 삼키지 않게 한다
++    r"\(with\s+[^)]*\)",
+     r"\[official\s*(music\s*)?video\]",
+     r"\[official\s*audio\]",
+     r"\[lyrics?\]",
+     r"\[feat\.?[^]]*\]",
+     r"\[ft\.?[^]]*\]",
++    r"\[with\s+[^\]]*\]",
+     r"- official.*$",
+     r"\|\s*official.*$",
+     r"\(live\s*(?:ver(?:sion)?\.?)?\)",
+@@ -104,8 +108,9 @@ _FEAT_RE = re.compile(
+     r"\s*(feat\.?|ft\.?|with|featuring|피처링)\s+.*",
+     re.IGNORECASE,
+ )
+-# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x "
+-_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b)\s+.*", re.IGNORECASE)
++# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x " / 한국어 "및"
++# ("및"은 한국어 접속 부사라 아티스트명 내부에 쓰이지 않고, 뒤 공백을 요구해 오작동을 막는다)
++_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b|및)\s+.*", re.IGNORECASE)
+ # 아티스트명 뒤 로마자 표기 괄호 — 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool)
+ _ROMAN_SUFFIX_RE = re.compile(r"\s*\([A-Za-z][A-Za-z0-9\s.]*\)\s*$")
+ 

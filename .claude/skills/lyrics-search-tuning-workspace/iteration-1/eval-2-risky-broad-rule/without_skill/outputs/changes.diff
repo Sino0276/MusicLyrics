@@ -1,0 +1,138 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 1509838..7879eb4 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -77,7 +77,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
+ - **GSMTC 외삽**: `timeline.position + (monotonic() - update_ts)` 로 100ms마다 부드럽게 위치 추정 (GSMTC는 이벤트 기반으로 드물게 push)
+ - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
+ - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
+-- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 그래도 없으면 azlyrics(최후 수단) → lrclib 폴백(원곡추출/embedded/title-only). 캐시 히트 시 즉시 반환
++- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 그래도 없으면 azlyrics(최후 수단) → lrclib 폴백(원곡추출/embedded/title-only/영문병기제거). 캐시 히트 시 즉시 반환
++- **제목 끝 괄호 처리**: 끝 괄호는 LRCLIB에서 같은 곡의 다른 등록본(`(English Ver.)`/`(Korean Ver.)`/`(Instrumental)`)을 가려내는 정보이므로 `normalize_title`에서 제거하지 **않는다**. 비라틴 제목 + 영문 병기(`난 괜찮아 (i will survive)`)에 한해 `strip_title_alias`가 후보를 만들고, 모든 경로가 실패한 뒤 마지막 폴백 질의로만 사용
+ - **소스 추가 확장점**: `fetcher._fetch_parallel`의 `_fetchers` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용
+ 
+ ### 설정 파일 위치
+diff --git a/src/lyrics/fetcher.py b/src/lyrics/fetcher.py
+index 05acba9..49216ca 100644
+--- a/src/lyrics/fetcher.py
++++ b/src/lyrics/fetcher.py
+@@ -18,6 +18,7 @@ from src.lyrics import cache as lyric_cache
+ from src.lyrics.lrc_parser import LrcLine, parse_lrc
+ from src.lyrics.normalizer import (
+     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
++    strip_title_alias,
+ )
+ from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
+ 
+@@ -104,9 +105,13 @@ class LyricsFetcher(QObject):
+         # 폴백 2: 제목에 "아티스트 - 곡명" 형식 내장 → 실제 아티스트+곡명으로 재검색
+         #         (YouTube 채널명이 GSMTC artist로 잡히는 경우)
+         # 폴백 3: title-only 재검색 — 커버곡/채널명 artist 케이스 모두 동일 호출이므로 1회로 통합
++        # 폴백 4: 제목 끝 영문 병기 괄호 제거 후 재검색 (예: "난 괜찮아 (i will survive)" → "난 괜찮아")
++        #         끝 괄호는 같은 곡의 다른 등록본을 가려내는 정보이므로 1차 질의에서는 떼지 않고,
++        #         모든 경로가 실패한 뒤 마지막 후보로만 시도한다 (기존 성공 트랙에 영향 없음)
+         cover_src = extract_cover_source(track.title)  # 원본 제목(노이즈 포함)에 적용
+         embedded = extract_artist_from_title(title)
+-        fb_results = [None, None, None]  # [cover_src, embedded, title_only]
++        alias_title = strip_title_alias(title)
++        fb_results = [None, None, None, None]  # [cover_src, embedded, title_only, alias]
+ 
+         def _run_cover_src():
+             # 1차: 원곡 아티스트+곡명, 2차: 곡명만(아티스트가 한글 음차라 불일치할 때 대응)
+@@ -123,18 +128,27 @@ class LyricsFetcher(QObject):
+         def _run_title_only():
+             fb_results[2] = lrclib.search_by_title(title)
+ 
++        def _run_alias():
++            # 1차: 아티스트+병기제거 제목, 2차: 병기제거 제목만
++            r = lrclib.fetch(artist, alias_title, "", track.duration)
++            if not (r and (r.get("lrc_text") or r.get("plain_text"))):
++                r = lrclib.search_by_title(alias_title)
++            fb_results[3] = r
++
+         fb_threads = []
+         if cover_src:
+             fb_threads.append(threading.Thread(target=_run_cover_src, daemon=True))
+         if embedded:
+             fb_threads.append(threading.Thread(target=_run_embedded, daemon=True))
+         fb_threads.append(threading.Thread(target=_run_title_only, daemon=True))
++        if alias_title:
++            fb_threads.append(threading.Thread(target=_run_alias, daemon=True))
+         for t in fb_threads:
+             t.start()
+         for t in fb_threads:
+             t.join()
+ 
+-        # 우선순위: 원곡추출(가장 정확) → embedded → title-only
++        # 우선순위: 원곡추출(가장 정확) → embedded → title-only → 영문병기 제거(가장 느슨)
+         for fb in fb_results:
+             if fb and (fb.get("lrc_text") or fb.get("plain_text")):
+                 lrc_text = fb.get("lrc_text")
+diff --git a/src/lyrics/normalizer.py b/src/lyrics/normalizer.py
+index fd99baa..3b92f9c 100644
+--- a/src/lyrics/normalizer.py
++++ b/src/lyrics/normalizer.py
+@@ -112,6 +112,24 @@ _ROMAN_SUFFIX_RE = re.compile(r"\s*\([A-Za-z][A-Za-z0-9\s.]*\)\s*$")
+ # 제목에 내장된 "아티스트 - 곡명" 패턴 감지 (YouTube 채널명이 artist인 경우)
+ _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
+ 
++# --- 제목 끝 영문 병기 괄호 처리 ---------------------------------------------
++# 비라틴 문자(한글/가나/한자) — 제목 본체가 비라틴인지 판정용
++_NON_LATIN_RE = re.compile(
++    r"[가-힣ᄀ-ᇿ㄰-㆏"   # 한글 (음절/자모)
++    r"぀-ゟ゠-ヿ"                 # 히라가나/가타카나
++    r"一-鿿㐀-䶿]"                # 한자
++)
++# 제목 맨 끝의 괄호 한 쌍 (중첩 없음, 반각/전각 모두)
++_TRAILING_PAREN_RE = re.compile(r"^(.*?)\s*[\(（]([^()（）]*)[\)）]\s*$")
++# 괄호 안이 판본 구분자면 제거 금지 — 같은 곡의 다른 등록본을 구별하는 유일한 정보다
++# (예: LRCLIB에는 "Frozen Eclipse (English Ver.)"/"(Korean Ver.)"/"(Instrumental)"이 별도 등록)
++_VARIANT_KEYWORDS_RE = re.compile(
++    r"\b(ver|version|mix|remix|remaster(?:ed)?|edit|inst|instrumental|live|acoustic|"
++    r"demo|karaoke|off\s*vocal|part|pt|disc|cd|feat|ft|with|prod|original|extended|"
++    r"radio|single|album|ost|solo|duet|reprise|intro|outro)\b",
++    re.IGNORECASE,
++)
++
+ 
+ def normalize_title(title: str) -> str:
+     """검색용 제목 정규화"""
+@@ -140,6 +158,38 @@ def extract_artist_from_title(title: str) -> tuple[str, str] | None:
+     return None
+ 
+ 
++def strip_title_alias(title: str) -> str | None:
++    """제목 끝에 영문으로 병기된 별칭 괄호를 떼어낸 '폴백 후보 제목'을 반환.
++
++    예) "난 괜찮아 (i will survive)" -> "난 괜찮아"
++        "잘못된 만남 (wrongful meeting)" -> "잘못된 만남"
++
++    제거가 위험한 경우에는 None을 반환한다:
++      - 본체가 이미 영문 (예: "frozen eclipse (english ver.)")
++      - 괄호 안이 영문이 아님 (예: "love scenario (사랑을 했다)", "반비례 (反比例)")
++      - 괄호 안이 판본 구분자 (예: "(korean ver.)", "(inst.)")
++
++    주의: normalize_title에 넣지 않는다. 끝 괄호는 LRCLIB에서 같은 곡의 다른
++    등록본을 가려내는 정보라, 1차 질의에서 떼면 오히려 정확도가 떨어진다.
++    (실측: "꿍따리 샤바라 (kung ddari sha bah rah)"는 괄호를 떼면 다른 가수의
++     싱크 없는 등록본이 선택돼 LRC -> plain으로 downgrade)
++    따라서 모든 경로가 실패한 뒤의 마지막 폴백 질의로만 사용한다.
++    """
++    m = _TRAILING_PAREN_RE.match(title.strip())
++    if not m:
++        return None
++    base, inner = m.group(1).strip(), m.group(2).strip()
++    # 본체가 비라틴(한글/가나/한자)이고 괄호 안이 순수 영문일 때만 '병기'로 간주
++    if not base or not _NON_LATIN_RE.search(base):
++        return None
++    if not inner.isascii() or not re.search(r"[A-Za-z]", inner):
++        return None
++    # 판본 구분자는 다른 등록본을 가리키므로 보존
++    if _VARIANT_KEYWORDS_RE.search(inner):
++        return None
++    return base
++
++
+ # 커버곡 제목에서 원곡 정보 추출용 패턴 (정규화 전 원본 제목에 적용)
+ # 패턴1: "곡명 (원곡아티스트) / 커버가수 cover" — 첫 괄호 안이 원곡 아티스트
+ _COVER_PAREN_RE = re.compile(r"^(.+?)\s*[\(（]([^)）]+)[\)）]\s*/")

@@ -5,22 +5,44 @@
   LyricsFetcher → lyrics_ready / plain_ready → SyncEngine.load_*
   QTimer(100ms) → _tick → SyncEngine.get_state → Overlay.update_state
 """
+import logging
+import os
+
 from PySide6.QtCore import QObject, QThread, QTimer
 from PySide6.QtWidgets import QApplication
 
-from src.i18n import tr
+from src import log
+from src.history import SettingsHistory
+from src.i18n import I18n, tr
 
-from src.config import AppConfig, save_config
+from src.config import AppConfig, save_config, set_startup_registry
 from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
-from src.lyrics.fetcher import LyricsFetcher
+from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
+from src.lyrics import cache as lyric_cache
+from src.lyrics.candidates import CandidateSearch
+from src.lyrics.fetcher import CHANGED, NOT_FOUND, UNAVAILABLE, LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
+from src.ui import looks, theme
 from src.ui.overlay import LyricsOverlay
+from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow
+from src.ui.main_window_host import MainWindowHost
+from src.ui.pause_hider import PauseHider
+from src.ui.settings_page import provider_name
 from src.ui.tray import SystemTray
-from src.ui.hotkeys import HotkeyManager
+from src.ui.undo_bar import place_of
+from src.ui.hotkeys import HotkeyManager, display_name
+from src.ui.library import confirm_refetch_chosen
+
+_logger = logging.getLogger(__name__)
+
+# 곡이 끝나기 이만큼 전에 다음 곡 검색을 준비 (초)
+_PREPARE_BEFORE_END_SEC = 20
+# 서버가 답하지 못했을 때 다시 찾기까지의 시간 (초). 거절한 서버에 부담을 주지 않게 점점 늘리고, 마지막 값을 되풀이
+_RETRY_SEC = (30, 60, 120, 300)
 
 
 class AppController(QObject):
@@ -29,21 +51,28 @@ class AppController(QObject):
         self._cfg = config
         self._current_track_id: str | None = None
         self._current_track = None  # 재검색용 TrackInfo 보관
+        self._current_lines: list[str] = []  # 재번역용 현재 가사
+        self._next_prepared = False  # 다음 곡 검색 준비를 곡마다 한 번만 하기 위함
+        self._unknown_notified = False  # 구분 실패 알림을 곡마다 반복하지 않기 위함
 
         # 코어 컴포넌트
         self._sync = SyncEngine()
         self._fetcher = LyricsFetcher(config.lyrics)
-        self._translator = LyricsTranslator()
+        self._candidates = CandidateSearch(self)   # 가사 직접 고르기용
+        self._picker: LyricsPicker | None = None
+        self._translator = LyricsTranslator(config.translation)
 
         # UI
+        theme.use_theme(config.overlay.theme)   # 관리 창을 열지 않아도 가사 고르기 창이 테마 색을 따르게 함
         self._overlay = LyricsOverlay(config.overlay)
-        self._main_window = MainWindow(config, controller=self)
-        self._tray = SystemTray(self)
+        self._pause_hider = PauseHider(self._overlay, config.overlay)
+        self._main_window = MainWindowHost(lambda: MainWindow(config, controller=self))
+        self._tray = SystemTray(self, config.hotkeys, config.overlay)
         self._hotkeys = HotkeyManager(config.hotkeys)
 
         # GSMTC 워커 스레드
         self._gsmtc_thread = QThread()
-        self._gsmtc = GsmtcWorker()
+        self._gsmtc = GsmtcWorker(config.allowed_services)
         self._gsmtc.moveToThread(self._gsmtc_thread)
         self._gsmtc_thread.started.connect(self._gsmtc.run)
 
@@ -52,19 +81,42 @@ class AppController(QObject):
         self._tick_timer.setInterval(100)
         self._tick_timer.timeout.connect(self._tick)
 
+        # 막대를 끄는 동안 계속 저장하지 않도록 멈춘 뒤에 한 번만 저장
+        self._save_timer = QTimer()
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(500)
+        self._save_timer.timeout.connect(self._save)
+        self._history = SettingsHistory(config)   # 설정 되돌리기
+
+        # 서버가 답하지 못한 곡을 잠시 뒤 다시 검색
+        self._is_playing = True
+        self._retries = 0   # 이 곡을 다시 찾은 횟수
+        self._retry_timer = QTimer()
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._retry_fetch)
+
         self._wire_signals()
 
     def _wire_signals(self):
         self._gsmtc.track_changed.connect(self._on_track_changed)
         self._gsmtc.playback_changed.connect(self._on_playback_changed)
         self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
+        self._gsmtc.service_changed.connect(self._on_service_changed)
+        self._gsmtc.media_blocked.connect(self._on_media_blocked)
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
         self._fetcher.fetch_failed.connect(self._on_fetch_failed)
+        self._fetcher.fetch_interrupted.connect(self._on_fetch_interrupted)
+        self._fetcher.refetched.connect(self._on_refetched)
         # 오버레이 드래그 이동/리사이즈 완료 → 설정 창 스핀박스 동기화
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
+        self._overlay.geometry_changed.connect(self._changed_outside)
+        self._overlay.geometry_changed.connect(self._pause_hider.refresh)   # 더블클릭으로 잠갔을 수 있음
         # 번역 완료 → 오버레이 발음/번역 라벨 반영
         self._translator.translation_ready.connect(self._on_translation_ready)
+        self._translator.translation_fallback.connect(self._on_translation_fallback)
+        self._translator.translation_failed.connect(self._on_translation_failed)
+        self._translator.retranslated.connect(self._on_retranslated)
 
     # ------------------------------------------------------------------
     # 생명주기
@@ -79,13 +131,14 @@ class AppController(QObject):
 
     def quit(self):
         self._tick_timer.stop()
+        self._retry_timer.stop()
         self._hotkeys.unregister_all()
         self._fetcher.shutdown()
         self._translator.shutdown()
         self._gsmtc.stop()
         self._gsmtc_thread.quit()
         self._gsmtc_thread.wait(3000)
-        save_config(self._cfg)
+        self._save()
         # 트레이 아이콘을 명시적으로 숨겨야 프로세스 종료 후 고스트 아이콘이 남지 않음
         self._tray.hide()
         QApplication.quit()
@@ -105,6 +158,9 @@ class AppController(QObject):
 
         self._current_track_id = track_id
         self._current_track = track
+        self._current_lines = []
+        self._next_prepared = False
+        self._stop_retrying()
         self._sync.clear()
 
         self._overlay.set_track(track.title, track.artist)
@@ -112,7 +168,7 @@ class AppController(QObject):
 
         # 오버레이가 숨겨져 있으면 검색하지 않음 (불필요한 네트워크 요청 방지).
         # 트랙 정보는 위에서 갱신했으므로, 나중에 오버레이를 켜면 그때 검색한다.
-        if not self._overlay.isVisible():
+        if not self.is_overlay_visible():
             self._main_window.set_status(tr("status_overlay_off"))
             return
 
@@ -120,13 +176,38 @@ class AppController(QObject):
 
     def _start_fetch(self, track: TrackInfo):
         """가사 검색 시작 — 오버레이 표시 상태에서만 호출"""
+        self._retry_timer.stop()   # 지금 찾으므로 예약한 검색은 필요 없음
         self._overlay.set_searching()
+        self._main_window.show_lyrics_message(tr("status_fetching"), "muted")
         self._fetcher.fetch_async(track)
         self._main_window.set_status(tr("status_fetching"))
 
     def _on_playback_changed(self, is_playing: bool):
-        if not is_playing:
-            self._overlay.set_paused()
+        self._is_playing = is_playing
+        self._overlay.set_paused(not is_playing)
+        self._pause_hider.set_paused(not is_playing)
+
+    def _on_service_changed(self, service: str):
+        """유튜브 뮤직 구분 실패 시 설정 화면과 트레이로 알림"""
+        failed = service == UNKNOWN
+        self._main_window.set_service_warning(failed)
+        if failed and not self._unknown_notified:
+            self._unknown_notified = True
+            self._tray.notify(tr("service_unknown_notice"))
+        elif service == YOUTUBE_MUSIC:
+            # 다시 구분되기 시작했으므로 다음 실패는 새로 알림
+            self._unknown_notified = False
+
+    def _on_media_blocked(self):
+        """허용되지 않은 서비스만 재생 중 — 이전 곡의 가사를 비움"""
+        self._current_track_id = None
+        self._current_track = None
+        self._current_lines = []
+        self._stop_retrying()
+        self._sync.clear()
+        self._overlay.set_idle()
+        self._main_window.set_service_warning(False)
+        self._main_window.clear_now_playing(tr("status_service_blocked"))
 
     def _on_thumbnail(self, data: bytes):
         self._main_window.set_thumbnail(data)
@@ -137,9 +218,11 @@ class AppController(QObject):
         offset = self._cfg.track_offsets.get(track_id, self._cfg.lyrics.default_offset_ms)
         self._sync.load_lrc(lines, offset)
         self._overlay.load_lyrics(lines)
+        self._overlay.set_offset(offset)
         # UI 언어와 다른 언어의 가사면 발음+번역 비동기 요청
         texts = [getattr(l, "text", str(l)) for l in lines]
-        self._translator.translate_async(track_id, texts, self._cfg.language)
+        self._main_window.load_lyrics(texts)
+        self._request_translation(texts)
         self._main_window.set_status(tr("status_synced", source=source))
 
     def _on_plain_ready(self, track_id: str, text: str, source: str):
@@ -148,40 +231,137 @@ class AppController(QObject):
         self._sync.load_plain(text)
         plain_lines = [l.strip() for l in text.splitlines() if l.strip()]
         self._overlay.load_plain_lyrics(plain_lines)
-        self._translator.translate_async(track_id, plain_lines, self._cfg.language)
+        self._main_window.load_lyrics(plain_lines)
+        self._overlay.set_offset(0)   # 싱크가 없는 가사에는 오프셋이 적용되지 않음
+        if self._duration() > 0:
+            self._overlay.flash_message(tr("notice_plain"))
+        self._request_translation(plain_lines)
         self._main_window.set_status(tr("status_plain", source=source))
+
+    def _request_translation(self, lines: list[str]):
+        """현재 곡의 발음+번역 요청"""
+        self._current_lines = lines
+        self._translator.translate_async(
+            self._current_track_id, lines, self._cfg.language)
 
     def _on_translation_ready(self, track_id: str, translations: list):
         """번역 완료 — 현재 트랙이 아니면 무시"""
         if track_id != self._current_track_id:
             return
         self._overlay.set_translations(translations)
+        self._main_window.set_translations(translations)
+
+    def _on_translation_fallback(self, track_id: str, provider: str):
+        """선택한 서비스 대신 다른 서비스로 번역했음을 상태 줄에 표시"""
+        if track_id == self._current_track_id:
+            self._main_window.set_status(
+                tr("translation_fallback_used", name=provider_name(provider)))
+
+    def _on_translation_failed(self, track_id: str, kind: str):
+        """번역이 비어 있는 이유를 상태 줄에 표시"""
+        if track_id == self._current_track_id:
+            self._notice(tr(f"translation_error_{kind}"))
+
+    def _on_retranslated(self, track_id: str, provider: str):
+        """다시 번역 완료 안내"""
+        if track_id == self._current_track_id:
+            self._notice(tr("notice_retranslated", name=provider_name(provider)))
+
+    def _notice(self, message: str):
+        """재생 중인 곡에 대한 안내를 관리 창과 오버레이에 표시"""
+        self._main_window.set_status(message)
+        self._overlay.flash_message(message)
 
     def _on_fetch_failed(self, track_id: str):
         if track_id != self._current_track_id:
             return
         self._main_window.set_status(tr("status_not_found"))
-        self._overlay.set_no_lyrics()
+        hotkey = self._cfg.hotkeys.choose_lyrics
+        hint = tr("picker_hint", hotkey=display_name(hotkey)) if hotkey else ""
+        self._overlay.set_no_lyrics(hint)
+        self._main_window.show_lyrics_message(tr("lyrics_not_found"), "error", hint)
+
+    def _on_fetch_interrupted(self, track_id: str, retry_after: float = 0.0):
+        """서버가 답하지 못함 — 가사가 없다고 하지 않고 잠시 뒤 다시 검색. 거절한 서버가 쉬는 동안에는 기다림"""
+        if track_id != self._current_track_id or self._sync.has_lyrics():
+            return
+        message, hint = tr("lyrics_unavailable"), tr("lyrics_unavailable_hint")
+        self._main_window.set_status(message)
+        self._overlay.set_unavailable(message, hint)
+        self._main_window.show_lyrics_message(message, "muted", hint)
+        seconds = max(_RETRY_SEC[min(self._retries, len(_RETRY_SEC) - 1)], retry_after)
+        self._retry_timer.start(round(seconds * 1000))
+
+    def _retry_fetch(self):
+        """답을 받지 못한 곡을 다시 검색. 화면의 안내는 결과가 나올 때까지 그대로 둠"""
+        if self._current_track is None or self._sync.has_lyrics():
+            return
+        if not self.is_overlay_visible():
+            return   # 오버레이를 다시 켤 때 검색함
+        if not self._is_playing:
+            self._retry_timer.start(_RETRY_SEC[0] * 1000)   # 멈춰 둔 동안에는 요청하지 않음
+            return
+        self._retries += 1
+        self._fetcher.fetch_async(self._current_track)
+
+    def _stop_retrying(self):
+        """곡이 바뀌거나 멈추면 예약한 검색을 취소"""
+        self._retry_timer.stop()
+        self._retries = 0
+
+    def _on_refetched(self, track_id: str, outcome: str):
+        """재검색 완료 — 가사가 바뀌었으면 이전 가사에 맞춘 오프셋을 지움"""
+        if outcome == CHANGED:
+            self._forget_offset(track_id)
+        elif outcome == NOT_FOUND and not self._sync.has_lyrics():
+            self._on_fetch_failed(track_id)
+        elif outcome == UNAVAILABLE:
+            self._on_fetch_interrupted(track_id)
+        self._report(track_id, f"lib_refetch_{outcome}", f"notice_refetch_{outcome}")
+
+    def _report(self, track_id: str, library_key: str, notice_key: str):
+        """작업 결과를 라이브러리에 알리고, 관리 창을 닫아 두었어도 볼 수 있게 오버레이나 트레이에도 표시"""
+        message = tr(library_key, title=self._track_for(track_id).title)
+        self._main_window.refresh_library(message)
+        if track_id == self._current_track_id and self._overlay.isVisible():
+            self._overlay.flash_message(tr(notice_key))   # 곡 이름은 오버레이에 이미 있음
+        elif not self._main_window.is_visible():
+            self._tray.notify(message)
 
     def _tick(self):
         """100ms마다 위치를 읽어 가사 상태를 갱신"""
+        pos = self._gsmtc.get_position()
+        self._prepare_next_track(pos)
         if not self._sync.has_lyrics():
             return
-        pos = self._gsmtc.get_position()
-        state = self._sync.get_state(pos)
+        state = self._sync.get_state(pos, self._duration())
         self._overlay.update_state(state)
-        self._main_window.update_lyrics_view(state.current)
+        self._main_window.update_lyrics(state)
+
+    def _duration(self) -> float:
+        """재생 중인 곡의 길이 (초). 모르면 0"""
+        return self._current_track.duration if self._current_track else 0.0
+
+    def _prepare_next_track(self, position: float):
+        """곡이 끝날 무렵 다음 곡의 가사 검색을 미리 준비 (오버레이가 숨겨져 있으면 생략)"""
+        track = self._current_track
+        if self._next_prepared or track is None or not self.is_overlay_visible():
+            return
+        if track.duration > 0 and 0 < track.duration - position < _PREPARE_BEFORE_END_SEC:
+            self._next_prepared = True
+            self._fetcher.prepare_next()
 
     # ------------------------------------------------------------------
     # 컨트롤 API (단축키/트레이에서 호출)
     # ------------------------------------------------------------------
 
     def toggle_overlay(self):
-        """단축키/트레이 — 현재 표시 상태 반전"""
+        """단축키/트레이 — 화면에 보이는 상태 반전. 일시정지로 숨겨진 동안 누르면 표시"""
         self.set_overlay_visible(not self._overlay.isVisible())
 
     def set_overlay_visible(self, visible: bool):
         """설정 토글/단축키 공용 — 오버레이 표시를 명시적으로 on/off"""
+        self._pause_hider.release()
         if visible:
             self._overlay.show()
             # 숨김 중 트랙이 바뀌어 검색을 건너뛴 경우 지금 검색 시작
@@ -192,42 +372,175 @@ class AppController(QObject):
         self._main_window.sync_state()
 
     def is_overlay_visible(self) -> bool:
-        """설정 UI 토글 초기 상태용"""
-        return self._overlay.isVisible()
+        """사용자가 오버레이를 켜 두었는지. 일시정지로 잠시 숨긴 동안에도 True"""
+        return self._overlay.isVisible() or self._pause_hider.is_hiding
+
+    def set_hide_when_paused(self, enabled: bool):
+        """설정에서 호출 — 일시정지하면 숨기기"""
+        self._cfg.overlay.hide_when_paused = enabled
+        self._pause_hider.refresh()
+
+    def open_log(self):
+        """설정에서 호출 — 오류 기록을 메모장 등 연결된 앱으로 열기"""
+        try:
+            os.startfile(log.LOG_PATH)
+        except OSError:
+            self._main_window.set_status(tr("log_open_failed"))
+
+    # ------------------------------------------------------------------
+    # 설정 저장과 되돌리기
+    # ------------------------------------------------------------------
+
+    def _save(self):
+        """설정 저장. 실패하면 알리고 다음 변경이나 종료 때 다시 시도"""
+        self._save_timer.stop()
+        try:
+            save_config(self._cfg)
+        except OSError as e:
+            _logger.warning("설정을 저장하지 못함: %s", log.describe(e))
+            self._main_window.show_undo_message(tr("autosave_failed"))
+
+    def settings_changed(self):
+        """관리 창이나 트레이에서 설정을 바꿈 — 되돌릴 수 있게 기록하고 잠시 뒤 저장"""
+        self._history.record()
+        self._main_window.set_can_undo(self._history.can_undo())
+        self._save_timer.start()
+
+    def _changed_outside(self):
+        """단축키나 끌기로 바꿈 — 저장만 하고 되돌리기에는 넣지 않음 (잠금을 풀 때마다 쌓이는 것을 막음)"""
+        self._history.absorb()
+        self._save_timer.start()
+
+    def undo_setting(self):
+        """마지막으로 바꾼 설정을 이전 값으로 되돌림"""
+        self._restore(self._history.undo(), "undo_done", "undo_empty")
+
+    def redo_setting(self):
+        """되돌린 설정을 다시 적용"""
+        self._restore(self._history.redo(), "redo_done", "redo_empty")
+
+    def _restore(self, paths: list[str], done: str, empty: str):
+        """설정에 넣은 값을 실제 동작과 화면에 반영하고 무엇이 바뀌었는지 안내"""
+        if not paths:
+            self._main_window.show_undo_message(tr(empty))
+            return
+        self._apply_settings(paths)
+        self._history.absorb()   # 화면 밖 좌표 보정처럼 반영하면서 바뀐 값
+        place = place_of(paths)
+        self._main_window.show_restored_setting(place)
+        self._main_window.set_can_undo(self._history.can_undo())
+        self._main_window.show_undo_message(tr(done, name=place.title()))
+        self._save_timer.start()
+
+    def _apply_settings(self, paths: list[str]):
+        """바뀐 항목마다 필요한 동작 실행. 쓸 때마다 설정을 읽는 항목(소스 순서 등)은 할 일이 없음"""
+        cfg = self._cfg
+        if "language" in paths:
+            I18n.instance().set_language(cfg.language)
+        if "launch_on_startup" in paths:
+            set_startup_registry(cfg.launch_on_startup)
+        if "allowed_services" in paths:
+            self._gsmtc.set_allowed_services(cfg.allowed_services)
+        if "lyrics.default_offset_ms" in paths:
+            self.set_default_offset(cfg.lyrics.default_offset_ms)
+        if any(path.startswith("overlay.") for path in paths):
+            self._overlay.reload_config()
+            self._pause_hider.refresh()
+            self._show_style()
+        if any(path.startswith("translation.") for path in paths):
+            self.refresh_translation()
+        hotkeys = [path.split(".")[1] for path in paths if path.startswith("hotkeys.")]
+        for action in hotkeys:
+            self._hotkeys.change(action, getattr(cfg.hotkeys, action))
+        if hotkeys:
+            self._tray.rebuild_menu()
+
+    def set_hotkey(self, action: str, hotkey: str):
+        """설정에서 호출 — 단축키를 바꿔 바로 적용하고 저장"""
+        self._hotkeys.change(action, hotkey)
+        self._tray.rebuild_menu()   # 메뉴에 표시된 단축키 갱신
+        self.settings_changed()
+
+    def pause_hotkeys(self, paused: bool):
+        """설정에서 새 단축키를 누르는 동안 전역 단축키를 멈춤"""
+        self._hotkeys.set_paused(paused)
+
+    def set_allowed_services(self, services: list[str]):
+        """설정 체크박스에서 호출 — 가사를 표시할 서비스 변경"""
+        self._cfg.allowed_services = services
+        self._gsmtc.set_allowed_services(services)
+
+    def refresh_translation(self):
+        """번역 서비스/키 변경 시 호출 — 아직 번역이 없는 현재 곡에 바로 적용"""
+        if self._current_track_id and self._current_lines:
+            self._request_translation(self._current_lines)
 
     def set_click_through(self, enabled: bool):
         """설정 UI / 단축키 공용 — 명시적 활성화/비활성화"""
         self._overlay.set_click_through(enabled)
+        self._pause_hider.refresh()
         self._main_window.sync_state()
 
     def toggle_click_through(self):
         """단축키에서 호출 — 현재 상태 반전"""
         self.set_click_through(not self._cfg.overlay.click_through)
+        self._changed_outside()
 
     def increase_font_size(self):
-        size = min(48, self._cfg.overlay.font_size + 2)
-        self._cfg.overlay.font_size = size
-        self._overlay.set_font_size(size)
-        self._main_window.sync_state()
+        self.set_font_size(self._cfg.overlay.font_size + 2)
+        self._changed_outside()
 
     def decrease_font_size(self):
-        size = max(10, self._cfg.overlay.font_size - 2)
-        self._cfg.overlay.font_size = size
-        self._overlay.set_font_size(size)
-        self._main_window.sync_state()
+        self.set_font_size(self._cfg.overlay.font_size - 2)
+        self._changed_outside()
 
     def adjust_offset(self, delta_ms: int):
         """현재 트랙의 오프셋을 delta_ms만큼 조정하고 즉시 적용"""
+        if self._can_change_offset():
+            # 현재 적용 중인 값(트랙별 값 또는 기본 오프셋)을 기준으로 조정
+            new_offset = self._sync.get_offset() + delta_ms
+            self._cfg.track_offsets[self._current_track_id] = new_offset
+            self._apply_offset(new_offset)
+            self._save()
+
+    def reset_offset(self):
+        """단축키/트레이에서 호출 — 현재 트랙에 맞춘 오프셋을 지우고 기본 오프셋으로 되돌림"""
+        if self._can_change_offset():
+            self._forget_offset(self._current_track_id)
+            self._apply_offset(self._cfg.lyrics.default_offset_ms)
+
+    def _can_change_offset(self) -> bool:
+        """현재 트랙의 오프셋을 바꿀 수 있는지. 싱크 정보가 없는 가사면 이유를 안내"""
         if not self._current_track_id:
-            return
-        current = self._cfg.track_offsets.get(self._current_track_id, 0)
-        new_offset = current + delta_ms
-        self._cfg.track_offsets[self._current_track_id] = new_offset
-        self._sync.set_offset(new_offset)
+            return False
+        if not self._sync.is_synced():
+            self._overlay.flash_message(tr("offset_unavailable"))
+            return False
+        return True
+
+    def _apply_offset(self, offset_ms: int):
+        """재생 중인 가사에 오프셋을 적용하고 오버레이에 표시"""
+        self._sync.set_offset(offset_ms)
+        self._overlay.set_offset(offset_ms, flash=True)
+
+    def set_default_offset(self, offset_ms: int):
+        """설정 스핀박스에서 호출 — 트랙별 값이 없는 현재 곡에도 즉시 적용"""
+        self._cfg.lyrics.default_offset_ms = offset_ms
+        if self._sync.is_synced() and self._current_track_id not in self._cfg.track_offsets:
+            self._apply_offset(offset_ms)
 
     def set_overlay_size(self, width: int, height: int):
         """설정 스핀박스에서 호출 — 오버레이 크기 직접 지정"""
         self._overlay.set_size(width, height)
+
+    def overlay_screen(self) -> int:
+        """설정 화면용 — 오버레이가 있는 모니터 번호"""
+        return self._overlay.screen_index()
+
+    def move_overlay_to_screen(self, index: int):
+        """설정에서 호출 — 오버레이를 고른 모니터로 이동"""
+        self._overlay.move_to_screen(index)
+        self._main_window.sync_state()
 
     def set_font_size(self, size: int):
         """설정 스핀박스 / 단축키 공용 — 폰트 크기 지정"""
@@ -236,26 +549,118 @@ class AppController(QObject):
         self._overlay.set_font_size(size)
         self._main_window.sync_state()
 
+    def apply_overlay_style(self):
+        """테마 페이지에서 호출 — 바뀐 모양을 적용하고 저장"""
+        self._show_style()
+        self.settings_changed()
+
+    def _show_style(self):
+        """설정의 모양을 오버레이와 열린 창에 표시"""
+        theme.use_theme(self._cfg.overlay.theme)
+        self._overlay.apply_style()
+        self._main_window.apply_overlay_style()
+        if self._picker:
+            self._picker.apply_colors()
+
+    def use_look(self, choice: looks.Choice, *_):
+        """트레이 메뉴에서 고른 테마로 바꿈"""
+        looks.use(self._cfg.overlay, choice)
+        self.apply_overlay_style()
+
     def set_overlay_opacity(self, opacity: float):
         """설정 스핀박스에서 호출 — 투명도 직접 지정"""
         self._overlay.set_opacity(opacity)
 
     def delete_cache_entry(self, track_id: str):
         """특정 트랙 캐시 항목 삭제"""
-        from src.lyrics import cache as lyric_cache
         lyric_cache.delete(track_id)
 
     def force_refetch_track(self, track_id: str):
-        """캐시 삭제 후 현재 트랙이면 즉시 재검색"""
-        from src.lyrics import cache as lyric_cache
-        lyric_cache.delete(track_id)
-        if track_id == self._current_track_id and self._current_track:
-            self._sync.clear()
+        """가사를 다시 검색 (재생 중이 아닌 곡 포함). 새 가사를 찾을 때까지 기존 가사를 유지"""
+        track = self._track_for(track_id)
+        if track_id == self._current_track_id and not self._sync.has_lyrics():
             self._overlay.set_searching()
-            self._fetcher.fetch_async(self._current_track)
-            self._main_window.set_status(tr("status_fetching"))
+            self._main_window.show_lyrics_message(tr("status_fetching"), "muted")
+        self._fetcher.refetch_async(track)
+        self._main_window.refresh_library(tr("lib_refetching", title=track.title))
+        if track_id == self._current_track_id:
+            self._overlay.flash_message(tr("notice_refetching"))
+
+    def has_track(self) -> bool:
+        """재생 중인 곡이 있는지"""
+        return self._current_track_id is not None
+
+    def refetch_current(self):
+        """트레이에서 호출 — 재생 중인 곡을 다시 검색. 직접 고른 가사면 먼저 확인"""
+        track_id = self._current_track_id
+        if not track_id:
+            return
+        saved = lyric_cache.get(track_id)
+        if saved and saved["chosen"] and not confirm_refetch_chosen():
+            return
+        self.force_refetch_track(track_id)
+
+    def retranslate_current(self):
+        """관리 창/트레이에서 호출 — 재생 중인 곡의 번역을 선택한 서비스로 새로 받음"""
+        if not self._current_track_id:
+            return
+        if not self._current_lines:
+            self._notice(tr("retranslate_no_lyrics"))
+        elif self._translator.retranslate_async(
+                self._current_track_id, self._current_lines, self._cfg.language):
+            self._notice(tr("notice_retranslating"))
+        else:
+            self._notice(tr("retranslate_not_needed"))
+
+    def choose_current_lyrics(self):
+        """단축키/트레이에서 호출 — 관리 창 없이 재생 중인 곡의 가사 고르기 창 열기"""
+        if self.has_track():
+            self.open_lyrics_picker()
+        else:
+            self._tray.notify(tr("picker_no_track"))
+
+    def open_lyrics_picker(self, track_id: str | None = None):
+        """가사를 직접 고르는 창 열기. 곡을 지정하지 않으면 재생 중인 곡"""
+        track_id = track_id or self._current_track_id
+        if not track_id:
+            return
+        if self._picker:
+            if self._picker.track_id == track_id:   # 이미 열려 있으면 고르던 상태 유지
+                self._picker.bring_to_front()
+                return
+            self._picker.close()
+        # 관리 창이 닫히거나 최소화되어도 따로 보이도록 부모를 지정하지 않음
+        picker = LyricsPicker(self._candidates, self._track_for(track_id),
+                              self._cfg.lyrics.source_priority)
+        picker.picked.connect(self.use_lyrics)
+        picker.finished.connect(lambda _result: self._on_picker_closed(picker))
+        self._picker = picker
+        picker.bring_to_front()
+
+    def _on_picker_closed(self, picker: LyricsPicker):
+        """닫힌 창을 정리"""
+        if self._picker is picker:
+            self._picker = None
+        picker.deleteLater()
+
+    def use_lyrics(self, track_id: str, lyrics: dict):
+        """사용자가 고른 가사를 저장하고, 재생 중인 곡이면 바로 표시"""
+        source, lrc_text, plain_text = lyrics["source"], lyrics["lrc_text"], lyrics["plain_text"]
+        if lyric_cache.replace(track_id, source, lrc_text, plain_text, chosen=True):
+            self._forget_offset(track_id)
+        self._fetcher.announce(track_id, source, lrc_text, plain_text)
+        self._report(track_id, "picker_saved", "notice_picked")
+
+    def _track_for(self, track_id: str) -> TrackInfo:
+        """재생 중인 곡이면 그 정보를, 아니면 저장된 식별자로 만든 정보를 반환"""
+        if track_id == self._current_track_id and self._current_track:
+            return self._current_track
+        return TrackInfo.from_track_id(track_id)
+
+    def _forget_offset(self, track_id: str):
+        """곡에 맞춰 저장한 싱크 오프셋을 지움"""
+        if self._cfg.track_offsets.pop(track_id, None) is not None:
+            self._save()
 
     def show_main_window(self):
-        self._main_window.show()
-        self._main_window.raise_()
-        self._main_window.activateWindow()
+        self._main_window.open()

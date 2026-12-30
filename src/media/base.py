@@ -15,5 +15,11 @@ class TrackInfo:
         """캐시 키로 사용하는 정규화된 식별자"""
         return f"{self.artist.lower().strip()}::{self.title.lower().strip()}"
 
+    @classmethod
+    def from_track_id(cls, track_id: str) -> "TrackInfo":
+        """저장된 식별자로 곡 정보를 만듦 (재생 중이 아닌 곡 — 길이와 원래 대소문자는 알 수 없음)"""
+        artist, _, title = track_id.partition("::")
+        return cls(title=title, artist=artist)
+
     def is_valid(self) -> bool:
         return bool(self.title and self.artist)

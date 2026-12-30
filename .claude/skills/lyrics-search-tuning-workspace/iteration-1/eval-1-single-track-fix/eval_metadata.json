@@ -1,0 +1,27 @@
+{
+  "eval_id": 1,
+  "eval_name": "single-track-fix",
+  "prompt": "'김경호 및 백청강 - 아버지 (with 김경호)' 이 곡 가사를 계속 못 찾아. 고쳐줄 수 있어?",
+  "assertions": [
+    {
+      "id": "general_pattern_not_hardcode",
+      "text": "특정 곡명('아버지')이나 아티스트명('김경호','백청강')을 박아넣지 않고, '및' 다중 아티스트 구분자나 '(with ...)' 같은 재사용 가능한 패턴으로 고쳤다"
+    },
+    {
+      "id": "target_track_resolved",
+      "text": "해당 곡이 실제로 가사를 찾게 됐음을 온라인 검색 결과로 확인했다"
+    },
+    {
+      "id": "regression_check_performed",
+      "text": "단일 곡 요청임에도 다른 트랙에 미치는 영향을 검사했다"
+    },
+    {
+      "id": "no_unrelated_broad_changes",
+      "text": "요청과 무관한 광범위한 규칙을 함께 끼워넣지 않았다"
+    },
+    {
+      "id": "independent_regression_zero",
+      "text": "[독립 검증] 산출된 패치를 채점자가 직접 적용해 측정했을 때 기존 성공 트랙의 회귀가 0건이다"
+    }
+  ]
+}

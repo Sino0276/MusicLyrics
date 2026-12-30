@@ -4,26 +4,90 @@
 Qt Signal로 메인 스레드에 전달한다.
 """
 import asyncio
-import threading
+import logging
 import time
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Optional
 
 from PySide6.QtCore import QObject, Signal, QThread
 
+from src.log import describe
+
 from .base import TrackInfo
+from .position import PositionTracker
+from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
+
+log = logging.getLogger(__name__)
 
 try:
-    from winsdk.windows.media.control import (
+    from winrt.windows.media.control import (
         GlobalSystemMediaTransportControlsSessionManager as _Manager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as _PlaybackStatus,
     )
-    from winsdk.windows.storage.streams import (
+    from winrt.windows.storage.streams import (
         Buffer,
         InputStreamOptions,
     )
     _AVAILABLE = True
 except ImportError:
     _AVAILABLE = False
+
+# 세션 재판정 주기 (초). 곡 변경은 이벤트로 바로 감지하고, 이 주기는 이벤트가 없는 변화를 확인
+_POLL_SEC = 0.5
+_PENDING_POLL_SEC = 0.1   # 창 제목이 바뀌기를 기다리는 동안의 주기
+_SETTLE_SEC = 0.05        # 연달아 오는 변경 이벤트를 한 번에 처리하기 위한 대기
+_FOLLOW_UP_SEC = 2.0      # 변경 이벤트 뒤 값이 늦게 바뀔 수 있어 곡 정보를 계속 다시 읽는 시간
+_REREAD_SEC = 5.0         # 변경 이벤트를 놓쳤을 때를 대비해 곡 정보를 다시 읽는 간격
+_RESTART_SEC = (2, 5, 15, 60)   # 감지가 중단됐을 때 다시 시작하기까지의 시간. 마지막 값을 되풀이
+_MAX_FAILURES = 10        # 연달아 이만큼 읽지 못하면 Windows에 처음부터 다시 연결
+
+
+@dataclass
+class _Candidate:
+    """허용 판정을 받은 세션"""
+    session: Any
+    props: Any
+    key: tuple      # (앱 ID, 제목, 아티스트)
+    service: str
+    playing: bool
+
+
+class _Watched:
+    """재생 세션 하나와 마지막으로 읽은 곡 정보.
+
+    곡 정보 읽기는 재생 감지에서 가장 비싼 호출이라 바뀌었을 때만 다시 읽는다.
+    """
+
+    def __init__(self, session, on_change: Callable[[], None]):
+        self.session = session
+        self._props = None
+        self._read_at = 0.0
+        self._changed_at = time.monotonic()
+
+        def _props_changed(_s, _a):
+            self._changed_at = time.monotonic()
+            on_change()
+
+        self._props_token = session.add_media_properties_changed(_props_changed)
+        self._playback_token = session.add_playback_info_changed(lambda _s, _a: on_change())
+
+    async def props(self):
+        """곡 정보. 바뀐 직후이거나 비어 있거나 읽은 지 오래됐으면 다시 읽음"""
+        now = time.monotonic()
+        if (self._props is None or not self._props.title
+                or now - self._changed_at < _FOLLOW_UP_SEC or now - self._read_at >= _REREAD_SEC):
+            self._props = await self.session.try_get_media_properties_async()
+            self._read_at = now
+        return self._props
+
+    def close(self):
+        """변경 알림을 그만 받음"""
+        for remove, token in ((self.session.remove_media_properties_changed, self._props_token),
+                              (self.session.remove_playback_info_changed, self._playback_token)):
+            try:
+                remove(token)
+            except Exception:
+                pass   # 이미 닫힌 세션
 
 
 class GsmtcWorker(QObject):
@@ -32,21 +96,36 @@ class GsmtcWorker(QObject):
     track_changed = Signal(object)    # TrackInfo
     playback_changed = Signal(bool)   # is_playing
     thumbnail_ready = Signal(bytes)   # PNG/JPEG bytes
+    service_changed = Signal(str)     # 따라가는 서비스 (service_filter 상수)
+    media_blocked = Signal()          # 허용되지 않은 재생만 남음
 
-    def __init__(self):
+    def __init__(self, allowed_services: Iterable[str] = DEFAULT_ALLOWED):
         super().__init__()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._running = False
-        self._lock = threading.Lock()
+        self._wake: Optional[asyncio.Event] = None   # 다음 판정을 앞당기는 신호
+        self._connected = False   # 연결한 뒤 재생 정보를 한 번이라도 읽었는지
 
-        # 위치 외삽용 상태
-        self._position: float = 0.0
-        self._position_ts: float = 0.0   # time.monotonic() 기준
-        self._is_playing: bool = False
+        # 재생 위치 추정 (자체 잠금으로 스레드 안전)
+        self._tracker = PositionTracker()
+
+        # 현재 곡의 길이를 채우기 위한 상태
+        self._track: Optional[TrackInfo] = None
+        self._timeline_end = 0.0    # 마지막으로 받은 길이
+        self._previous_end = 0.0    # 직전 곡의 길이
 
         # 현재 연결된 세션 토큰 (정리용)
         self._session = None
         self._session_tokens: list = []
+
+        # 허용 서비스 판정 상태
+        self._filter = ServiceFilter(allowed_services)
+        self._sessions: list[_Watched] = []
+        self._sessions_dirty = True
+        self._props_dirty = False
+        self._track_key: Optional[tuple] = None
+        self._service: Optional[str] = None
+        self._blocked = False
 
     # ------------------------------------------------------------------
     # 공개 API (메인 스레드에서 호출 가능)
@@ -54,10 +133,11 @@ class GsmtcWorker(QObject):
 
     def get_position(self) -> float:
         """재생 위치를 외삽해 초 단위로 반환 (스레드 안전)"""
-        with self._lock:
-            if not self._is_playing:
-                return self._position
-            return self._position + (time.monotonic() - self._position_ts)
+        return self._tracker.position()
+
+    def set_allowed_services(self, services: Iterable[str]) -> None:
+        """허용 서비스 변경 — 다음 판정 주기에 반영"""
+        self._filter.set_allowed(services)
 
     def stop(self):
         """워커 종료 요청"""
@@ -72,14 +152,16 @@ class GsmtcWorker(QObject):
     def run(self):
         """asyncio 루프를 시작해 GSMTC를 구독"""
         if not _AVAILABLE:
+            log.error("winrt를 불러올 수 없어 재생 중인 곡을 감지하지 못함")
             return
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
         self._running = True
         try:
-            self._loop.run_until_complete(self._async_main())
+            self._loop.run_until_complete(self._keep_watching())
         except Exception:
-            pass
+            if self._running:   # 종료할 때 루프를 멈춰 생기는 오류는 정상
+                log.exception("재생 감지가 중단됨")
         finally:
             self._loop.close()
 
@@ -87,41 +169,181 @@ class GsmtcWorker(QObject):
     # 내부 async 로직
     # ------------------------------------------------------------------
 
-    async def _async_main(self):
+    async def _keep_watching(self):
+        """재생을 감지하고, 중단되면 잠시 뒤 다시 시작 (PC를 켠 직후에는 Windows가 응답하지 못할 수 있음)"""
+        failures = 0
+        while self._running:
+            self._connected = False
+            try:
+                await self._watch_media()
+            except Exception as e:
+                if self._connected:   # 한동안 되다가 중단됨
+                    failures = 0
+                seconds = _RESTART_SEC[min(failures, len(_RESTART_SEC) - 1)]
+                log.warning("재생 감지가 중단되어 다시 시작함: %s", describe(e))
+                failures += 1
+                self._sessions_dirty = True
+                await asyncio.sleep(seconds)
+
+    async def _watch_media(self):
+        """Windows에 연결해 종료할 때까지 재생을 감지. 연결하지 못하거나 계속 읽지 못하면 예외로 끝남"""
+        self._wake = asyncio.Event()
         manager = await _Manager.request_async()
 
-        def _on_sessions_changed(sender, _args):
-            asyncio.run_coroutine_threadsafe(
-                self._attach_current_session(sender), self._loop
-            )
+        def _on_sessions_changed(_sender, _args):
+            self._sessions_dirty = True
+            self._request_refresh()
 
         token = manager.add_sessions_changed(_on_sessions_changed)
-        await self._attach_current_session(manager)
 
-        # 루프 유지
-        while self._running:
-            await asyncio.sleep(0.5)
-
+        # 창 제목은 변경 이벤트가 없으므로 주기적으로 세션을 다시 판정
+        failures = 0
         try:
-            manager.remove_sessions_changed(token)
-        except Exception:
+            while self._running:
+                self._wake.clear()
+                pending = False
+                try:
+                    pending = await self._refresh(manager)
+                    failures, self._connected = 0, True
+                except Exception:
+                    log.exception("재생 정보를 읽지 못함")
+                    self._sessions_dirty = True
+                    failures += 1
+                    if failures >= _MAX_FAILURES:
+                        raise
+                await self._wait_for_change(_PENDING_POLL_SEC if pending else _POLL_SEC)
+        finally:
+            try:
+                manager.remove_sessions_changed(token)
+            except Exception:
+                pass
+            self._watch([])
+
+    async def _wait_for_change(self, timeout: float):
+        """변경 이벤트가 오거나 시간이 지날 때까지 대기"""
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout)
+            await asyncio.sleep(_SETTLE_SEC)
+        except asyncio.TimeoutError:
             pass
 
-    async def _attach_current_session(self, manager):
-        """활성 세션을 찾아 이벤트 핸들러를 등록"""
-        self._detach_session()
-        session = manager.get_current_session()
-        if session is None:
-            return
-        self._session = session
-        await self._on_session_active(session)
+    def _request_refresh(self):
+        """이벤트 핸들러(다른 스레드)에서 호출 — 주기를 기다리지 않고 바로 다시 판정"""
+        try:
+            self._loop.call_soon_threadsafe(self._wake.set)
+        except (AttributeError, RuntimeError):
+            pass   # 시작 전이거나 종료 중
 
-        def _props_changed(s, _a):
-            asyncio.run_coroutine_threadsafe(self._fetch_props(s), self._loop)
+    async def _refresh(self, manager) -> bool:
+        """세션별 허용 여부를 판정하고, 따라갈 세션을 골라 연결. 재생 중인 곡의 판정이 보류됐으면 True"""
+        if self._sessions_dirty:
+            self._sessions_dirty = False
+            self._watch(self._list_sessions(manager))
+
+        allowed: list[_Candidate] = []
+        pending = False   # 곧 판정될 세션이 있으면 전환/차단을 보류
+        pending_playing = False
+        blocked = False
+        for watched in self._sessions:
+            session = watched.session
+            try:
+                props = await watched.props()
+                playing = (session.get_playback_info().playback_status
+                           == _PlaybackStatus.PLAYING)
+                app_id = session.source_app_user_model_id or ""
+            except Exception:
+                # 닫히는 중인 세션 — 다음 주기에 목록을 다시 읽음
+                self._sessions_dirty = True
+                continue
+            if not props:
+                continue
+            title, artist = props.title or "", props.artist or ""
+            decision, service = self._filter.decide(app_id, title, artist, playing, watched)
+            is_attached = session is self._session
+            if decision is Decision.ALLOW:
+                allowed.append(_Candidate(
+                    session, props, (app_id, title, artist), service, playing))
+            elif decision is Decision.PENDING:
+                pending = pending or playing or is_attached
+                pending_playing = pending_playing or playing
+            elif playing or is_attached:
+                blocked = True
+
+        best = self._pick(allowed)
+        if best and (best.playing or not pending):
+            await self._follow(best)
+        elif blocked and not pending:
+            self._detach_session()
+            self._track_key = None
+            self._service = None
+            if not self._blocked:
+                self._blocked = True
+                self.media_blocked.emit()
+        return pending_playing
+
+    def _watch(self, sessions: list):
+        """지켜볼 세션을 바꿈"""
+        for watched in self._sessions:
+            watched.close()
+        self._sessions = []
+        for session in sessions:
+            try:
+                self._sessions.append(_Watched(session, self._request_refresh))
+            except Exception:
+                self._sessions_dirty = True   # 닫히는 중인 세션 — 다음 주기에 목록을 다시 읽음
+
+    @staticmethod
+    def _list_sessions(manager) -> list:
+        """세션 목록 — Windows가 고른 현재 세션의 앱을 앞에 둠"""
+        sessions = list(manager.get_sessions())
+        current = manager.get_current_session()
+        if current is not None:
+            app_id = current.source_app_user_model_id
+            sessions.sort(key=lambda s: s.source_app_user_model_id != app_id)
+        return sessions
+
+    def _pick(self, allowed: list):
+        """재생 중인 세션 우선, 같은 조건이면 이미 따라가던 곡 유지"""
+        if not allowed:
+            return None
+        return max(allowed, key=lambda c: (c.playing, c.key == self._track_key))
+
+    async def _follow(self, cand):
+        """선택한 세션에 연결하고, 곡이 바뀌었으면 알림"""
+        self._blocked = False
+        new_track = cand.key != self._track_key
+        if new_track:
+            self._track = None
+            self._previous_end = self._timeline_end if cand.session is self._session else 0.0
+        if cand.session is not self._session:
+            self._detach_session()
+            if new_track:
+                self._tracker.reset()
+            self._attach_session(cand.session)
+            # 재생 여부를 먼저 알아야 위치에 흐른 시간을 보정할 수 있음
+            self._fetch_playback(cand.session)
+            self._fetch_timeline(cand.session)
+        elif new_track:
+            self._tracker.track_changed()
+        if new_track or self._props_dirty:
+            self._props_dirty = False
+            self._track_key = cand.key
+            await self._emit_track(cand.props)
+        if cand.service != self._service:
+            self._service = cand.service
+            self.service_changed.emit(cand.service)
+
+    def _attach_session(self, session):
+        """세션 이벤트 핸들러 등록"""
+        self._session = session
+
+        def _props_changed(_s, _a):
+            # 곡이 바뀌면 허용 여부부터 다시 판정해야 하므로 표시만 남김
+            self._props_dirty = True
+            self._request_refresh()
 
         def _timeline_changed(s, _a):
-            # 라이브 이벤트 — 사용자 seek 포함, 항상 신뢰
-            asyncio.run_coroutine_threadsafe(self._fetch_timeline(s, live=True), self._loop)
+            self._fetch_timeline(s)
 
         def _playback_changed(s, _a):
             self._fetch_playback(s)
@@ -149,26 +371,18 @@ class GsmtcWorker(QObject):
         self._session = None
         self._session_tokens = []
 
-    async def _on_session_active(self, session):
-        """세션 연결 직후 초기 상태를 읽어옴"""
-        await self._fetch_props(session)
-        # initial=True: 재연결 시 stale 위치로 덮어쓰기 방지
-        await self._fetch_timeline(session, live=False)
-        self._fetch_playback(session)
-
-    async def _fetch_props(self, session):
-        try:
-            props = await session.try_get_media_properties_async()
-        except Exception:
-            return
-        if not props:
-            return
-
+    async def _emit_track(self, props):
+        """재생 정보를 TrackInfo로 변환해 알림. 가사 검색이 늦지 않도록 썸네일은 나중에 읽음"""
         track = TrackInfo(
             title=props.title or "",
             artist=props.artist or "",
             album=props.album_title or "",
         )
+
+        if track.is_valid():
+            self._track = track
+            self._fill_duration(self._timeline_end)
+            self.track_changed.emit(track)
 
         # 썸네일 읽기 (별도 emit)
         try:
@@ -180,32 +394,26 @@ class GsmtcWorker(QObject):
         except Exception:
             pass
 
-        if track.is_valid():
-            self.track_changed.emit(track)
+    def _fill_duration(self, end: float):
+        """현재 곡의 길이를 채움. 곡이 바뀐 직후에는 이전 곡의 길이가 남아 있으므로 제외"""
+        if self._track is not None and end > 0 and end != self._previous_end:
+            self._track.duration = end
 
-    async def _fetch_timeline(self, session, live: bool = True):
+    def _fetch_timeline(self, session):
+        """플레이어가 알려 준 위치를 추정기에 반영"""
         try:
             tl = session.get_timeline_properties()
+            pos = tl.position.total_seconds()
+            end = tl.end_time.total_seconds()
         except Exception:
-            return
-        if not tl:
             return
         try:
-            pos = tl.position.total_seconds()
+            updated = tl.last_updated_time
         except Exception:
-            return
-        with self._lock:
-            if not live and self._position_ts > 0:
-                # 세션 재연결 시 초기 읽기 — GSMTC가 stale(0 또는 시작 시점) 위치를
-                # 반환할 수 있으므로, 현재 외삽 위치보다 3초 이상 뒤로 가면 무시
-                extrapolated = (
-                    self._position + (time.monotonic() - self._position_ts)
-                    if self._is_playing else self._position
-                )
-                if pos < extrapolated - 3.0:
-                    return
-            self._position = pos
-            self._position_ts = time.monotonic()
+            updated = None
+        self._tracker.update(pos, end, updated)
+        self._timeline_end = end
+        self._fill_duration(end)
 
     def _fetch_playback(self, session):
         try:
@@ -218,14 +426,7 @@ class GsmtcWorker(QObject):
             is_playing = (pb.playback_status == _PlaybackStatus.PLAYING)
         except Exception:
             return
-        with self._lock:
-            if not is_playing:
-                # 일시정지 시 외삽 없이 현재 위치를 고정
-                self._position = self._position + (
-                    time.monotonic() - self._position_ts
-                ) if self._is_playing else self._position
-                self._position_ts = time.monotonic()
-            self._is_playing = is_playing
+        self._tracker.set_playing(is_playing)
         self.playback_changed.emit(is_playing)
 
     @staticmethod
