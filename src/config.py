@@ -22,6 +22,7 @@ class HotkeyConfig:
     decrease_size: str = "ctrl+alt+-"
     offset_plus: str = "ctrl+alt+]"
     offset_minus: str = "ctrl+alt+["
+    offset_reset: str = "ctrl+alt+\\"
     choose_lyrics: str = "ctrl+alt+p"
 
 

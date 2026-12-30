@@ -314,6 +314,22 @@ class AppTest(AppCase):
         self.app.use_lyrics(track_id, chosen)
         self.assertEqual(self.app._sync.get_offset(), 100)
 
+    def test_reset_offset(self):
+        """곡에 맞춘 값을 지우고 기본 오프셋으로 되돌림. 다른 곡의 값은 유지"""
+        track_id = self._play("곡").track_id()
+        self.config.lyrics.default_offset_ms = 200
+        self.config.track_offsets = {"다른::곡": 300}
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "가사")], "lrclib")
+        self.app.adjust_offset(500)
+        self.assertEqual(self.app._sync.get_offset(), 700)
+        self.app.reset_offset()
+        self.assertEqual((self.app._sync.get_offset(), self.config.track_offsets), (200, {"다른::곡": 300}))
+        self.assertIn(tr("offset_later", sec="+0.2"), self._overlay_texts())
+        # 싱크 없는 가사에서는 이유만 안내
+        self.app._on_plain_ready(track_id, "가사", "genius")
+        self.app.reset_offset()
+        self.assertIn(tr("offset_unavailable"), self._overlay_texts())
+
     def test_choosing_for_another_song_keeps_the_screen(self):
         track_id = self._play("곡").track_id()
         self.app._on_lyrics_ready(track_id, [LrcLine(0, "재생 중")], "lrclib")
@@ -481,7 +497,7 @@ class AppTest(AppCase):
             if playing:
                 self._play("곡")
             tray._update_track_actions()
-            self.assertEqual([a.isEnabled() for a in tray._track_actions], [playing] * 3)
+            self.assertEqual([a.isEnabled() for a in tray._track_actions], [playing] * 4)
 
     def test_minimize_to_tray(self):
         for enabled in (True, False):

@@ -496,25 +496,38 @@ class AppController(QObject):
 
     def adjust_offset(self, delta_ms: int):
         """현재 트랙의 오프셋을 delta_ms만큼 조정하고 즉시 적용"""
+        if self._can_change_offset():
+            # 현재 적용 중인 값(트랙별 값 또는 기본 오프셋)을 기준으로 조정
+            new_offset = self._sync.get_offset() + delta_ms
+            self._cfg.track_offsets[self._current_track_id] = new_offset
+            self._apply_offset(new_offset)
+            self._save()
+
+    def reset_offset(self):
+        """단축키/트레이에서 호출 — 현재 트랙에 맞춘 오프셋을 지우고 기본 오프셋으로 되돌림"""
+        if self._can_change_offset():
+            self._forget_offset(self._current_track_id)
+            self._apply_offset(self._cfg.lyrics.default_offset_ms)
+
+    def _can_change_offset(self) -> bool:
+        """현재 트랙의 오프셋을 바꿀 수 있는지. 싱크 정보가 없는 가사면 이유를 안내"""
         if not self._current_track_id:
-            return
-        # 싱크 정보가 없는 가사에는 오프셋이 적용되지 않으므로 이유만 안내
+            return False
         if not self._sync.is_synced():
             self._overlay.flash_message(tr("offset_unavailable"))
-            return
-        # 현재 적용 중인 값(트랙별 값 또는 기본 오프셋)을 기준으로 조정
-        new_offset = self._sync.get_offset() + delta_ms
-        self._cfg.track_offsets[self._current_track_id] = new_offset
-        self._sync.set_offset(new_offset)
-        self._overlay.set_offset(new_offset, flash=True)
-        self._save()
+            return False
+        return True
+
+    def _apply_offset(self, offset_ms: int):
+        """재생 중인 가사에 오프셋을 적용하고 오버레이에 표시"""
+        self._sync.set_offset(offset_ms)
+        self._overlay.set_offset(offset_ms, flash=True)
 
     def set_default_offset(self, offset_ms: int):
         """설정 스핀박스에서 호출 — 트랙별 값이 없는 현재 곡에도 즉시 적용"""
         self._cfg.lyrics.default_offset_ms = offset_ms
         if self._sync.is_synced() and self._current_track_id not in self._cfg.track_offsets:
-            self._sync.set_offset(offset_ms)
-            self._overlay.set_offset(offset_ms, flash=True)
+            self._apply_offset(offset_ms)
 
     def set_overlay_size(self, width: int, height: int):
         """설정 스핀박스에서 호출 — 오버레이 크기 직접 지정"""
@@ -645,7 +658,7 @@ class AppController(QObject):
         return TrackInfo.from_track_id(track_id)
 
     def _forget_offset(self, track_id: str):
-        """가사가 바뀐 곡의 싱크 오프셋을 기본값으로 되돌림"""
+        """곡에 맞춰 저장한 싱크 오프셋을 지움"""
         if self._cfg.track_offsets.pop(track_id, None) is not None:
             self._save()
 

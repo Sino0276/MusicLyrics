@@ -102,7 +102,10 @@ class SystemTray(QSystemTrayIcon):
         act_refetch.triggered.connect(lambda: self._ctrl.refetch_current())
         act_retranslate = menu.addAction(tr("retranslate"))
         act_retranslate.triggered.connect(lambda: self._ctrl.retranslate_current())
-        self._track_actions = [act_choose, act_refetch, act_retranslate]
+        act_offset = menu.addAction(
+            f"{tr('hk_offset_reset')}\t{display_name(self._hotkeys.offset_reset)}")
+        act_offset.triggered.connect(lambda: self._ctrl.reset_offset())
+        self._track_actions = [act_choose, act_refetch, act_retranslate, act_offset]
         menu.aboutToShow.connect(self._update_track_actions)
 
         menu.addSeparator()

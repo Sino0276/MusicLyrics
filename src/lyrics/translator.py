@@ -3,7 +3,7 @@
 발음(pronounce.py)은 로컬에서 바로 만들어 먼저 보내고, 번역(translators/)은 온라인
 결과가 오면 이어서 보낸다. 온라인 번역은 따로 실행해 느려도 다음 곡의 발음을 막지 않는다.
 선택한 서비스가 실패하면 다음 서비스로 넘어간다. 실패한 번역은 저장하지 않아 다음 재생 때
-다시 시도한다.
+다시 시도한다. Google 번역으로 저장된 곡은 재생할 때 선택한 서비스로 바꾼다.
 """
 from __future__ import annotations
 
@@ -22,13 +22,16 @@ from src.lyrics.pronounce import pronounce_lines
 from src.lyrics.race import run_in_background
 from src.lyrics.translators import PROVIDERS, fallback_order
 from src.lyrics.translators.base import (
-    AUTH, BUSY, NO_KEY, QUOTA, TranslationError, TranslationRequest,
+    AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest,
 )
 
 log = logging.getLogger(__name__)
 
 # 오류 뒤 같은 설정으로 다시 요청하기까지 기다리는 시간 (초)
 _COOLDOWN_SEC = {AUTH: 3600.0, QUOTA: 3600.0, BUSY: 300.0}
+
+# 키 없이 쓰는 대체 서비스. 여기서 받은 번역은 선택한 서비스를 쓸 수 있을 때 바꿈
+_STOPGAP = "google"
 
 
 class LyricsTranslator(QObject):
@@ -53,6 +56,7 @@ class LyricsTranslator(QObject):
         self._latest = 0   # 마지막 요청의 번호. 이보다 앞선 요청은 이미 지나간 곡
         self._latest_lyrics: tuple[str, list[str]] = ("", [])   # 마지막 요청의 (곡, 가사)
         self._retranslating: set[str] = set()   # 다시 번역 중인 곡. 여러 번 눌러 비용이 들지 않게 함
+        self._upgrading: set[tuple[str, str]] = set()   # 선택한 서비스로 바꾸는 중이거나 거절당한 (곡, 서비스)
         # 최근 오류: (서비스, 키) → (오류 종류, 재시도 가능 시각)
         self._recent_errors: dict[tuple[str, str], tuple[str, float]] = {}
 
@@ -110,25 +114,49 @@ class LyricsTranslator(QObject):
         if saved is None and number == self._latest:
             run_in_background(lambda: self._translate_online(
                 track_id, lines, prons, src_lang, ui_lang, cfg, fallback_order(cfg.provider)))
+        elif saved is not None and self._can_upgrade(track_id, ui_lang, cfg):
+            self._upgrading.add((track_id, cfg.provider))
+            run_in_background(lambda: self._upgrade(track_id, lines, prons, src_lang, ui_lang, cfg))
+
+    def _can_upgrade(self, track_id: str, ui_lang: str, cfg: TranslationConfig) -> bool:
+        """Google 번역으로 저장된 곡을 선택한 서비스로 바꿀 수 있는지"""
+        return (cfg.provider != _STOPGAP and bool(cfg.api_key(cfg.provider))
+                and (track_id, cfg.provider) not in self._upgrading
+                and lyric_cache.translation_provider(track_id, ui_lang) == _STOPGAP)
+
+    def _upgrade(self, track_id: str, lines: list[str], prons: list[str | None], src_lang: str,
+                 ui_lang: str, cfg: TranslationConfig):
+        """저장된 번역을 선택한 서비스의 번역으로 바꿈. 이미 번역이 보이므로 실패해도 알리지 않음"""
+        try:
+            self._translate_and_save(track_id, lines, prons, src_lang, ui_lang, cfg, [cfg.provider])
+        except TranslationError as e:
+            if e.kind == REFUSED:
+                return   # 다시 요청해도 거절하므로 이번 실행에서는 시도하지 않음
+        self._upgrading.discard((track_id, cfg.provider))
 
     def _translate_online(self, track_id: str, lines: list[str], prons: list[str | None],
                           src_lang: str, ui_lang: str, cfg: TranslationConfig,
                           providers: list[str]) -> str | None:
-        """온라인 번역을 요청해 저장하고 알림. 곡이 넘어가도 이미 받은 번역은 저장해 둠.
-
-        사용한 서비스를 반환하고, 번역을 쓰지 못했으면 None.
-        """
+        """온라인 번역을 요청하고, 실패하면 알림. 사용한 서비스를 반환하고, 번역을 쓰지 못했으면 None"""
         try:
-            translations, provider = self._translate(
-                track_id, lines, src_lang, ui_lang, cfg, providers)
+            return self._translate_and_save(track_id, lines, prons, src_lang, ui_lang, cfg, providers)
         except TranslationError as e:
             self.translation_failed.emit(track_id, e.kind)
             return None
+
+    def _translate_and_save(self, track_id: str, lines: list[str], prons: list[str | None],
+                            src_lang: str, ui_lang: str, cfg: TranslationConfig,
+                            providers: list[str]) -> str | None:
+        """온라인 번역을 요청해 저장하고 알림. 곡이 넘어가도 이미 받은 번역은 저장해 둠.
+
+        사용한 서비스를 반환하고, 그사이 가사가 바뀌어 쓰지 못했으면 None.
+        """
+        translations, provider = self._translate(track_id, lines, src_lang, ui_lang, cfg, providers)
         latest_track, latest_lines = self._latest_lyrics
         if track_id == latest_track and lines != latest_lines:
             return None   # 기다리는 사이 같은 곡의 가사가 바뀌어 줄이 맞지 않음
         result = list(zip(prons, translations))
-        lyric_cache.put_translation(track_id, ui_lang, result)
+        lyric_cache.put_translation(track_id, ui_lang, result, provider)
         if provider != cfg.provider:
             self.translation_fallback.emit(track_id, provider)
         self.translation_ready.emit(track_id, result)

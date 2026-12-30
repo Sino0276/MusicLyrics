@@ -40,9 +40,13 @@ CREATE TABLE IF NOT EXISTS translations (
     ui_lang     TEXT NOT NULL,
     data        TEXT NOT NULL,
     fetched_at  INTEGER NOT NULL,
+    provider    TEXT,   -- 번역한 서비스 (translators.PROVIDERS의 키). 모르면 NULL
     PRIMARY KEY (track_id, ui_lang)
 )
 """
+
+# 이 시각(2026-12-30)보다 먼저 저장한 번역은 모두 Google 번역. 그때까지 다른 서비스를 지원하지 않았음
+_ONLY_GOOGLE_BEFORE = 1798556400
 
 # 보조 사전에서 찾은 드문 한자의 읽기 — 가사가 아니라 사전의 결과이므로 가사를 지워도 남김
 _DDL_READINGS = """
@@ -71,6 +75,9 @@ def _get_con() -> sqlite3.Connection:
         for column in _ADDED_COLUMNS:
             if column not in existing:
                 _con.execute(f"ALTER TABLE lyrics ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+        if "provider" not in [row[1] for row in _con.execute("PRAGMA table_info(translations)")]:
+            _con.execute("ALTER TABLE translations ADD COLUMN provider TEXT")
+            _con.execute("UPDATE translations SET provider = 'google' WHERE fetched_at < ?", (_ONLY_GOOGLE_BEFORE,))
         _con.commit()
     return _con
 
@@ -230,20 +237,29 @@ def get_translation(track_id: str, ui_lang: str) -> Optional[list]:
         return None
 
 
-def put_translation(track_id: str, ui_lang: str, data: list) -> None:
-    """번역/발음 결과를 JSON으로 직렬화해 저장/갱신"""
+def translation_provider(track_id: str, ui_lang: str) -> Optional[str]:
+    """저장된 번역을 만든 서비스. 저장된 번역이 없거나 어디서 번역했는지 모르면 None"""
+    with _lock:
+        row = _get_con().execute(
+            "SELECT provider FROM translations WHERE track_id = ? AND ui_lang = ?", (track_id, ui_lang)).fetchone()
+    return row[0] if row else None
+
+
+def put_translation(track_id: str, ui_lang: str, data: list, provider: Optional[str] = None) -> None:
+    """번역/발음 결과를 JSON으로 직렬화해, 번역한 서비스와 함께 저장/갱신"""
     payload = json.dumps(data, ensure_ascii=False)
     with _lock:
         con = _get_con()
         con.execute(
             """
-            INSERT INTO translations (track_id, ui_lang, data, fetched_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO translations (track_id, ui_lang, data, fetched_at, provider)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(track_id, ui_lang) DO UPDATE SET
                 data=excluded.data,
-                fetched_at=excluded.fetched_at
+                fetched_at=excluded.fetched_at,
+                provider=excluded.provider
             """,
-            (track_id, ui_lang, payload, int(time.time())),
+            (track_id, ui_lang, payload, int(time.time()), provider),
         )
         con.commit()
 

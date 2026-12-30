@@ -117,7 +117,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함
 - **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**. 단, 유튜브 뮤직 창이 비어 있거나 이미 확인한 다른 곡을 표시 중이고, 유튜브 창이 떠 있거나 이번 실행에서 유튜브 뮤직을 확인한 적이 있으면 유튜브 뮤직이 아니라고 보고 허용 목록을 따름(유튜브 미리 보기 등)
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
-- **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
+- **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원. `reset_offset`은 저장한 값을 지워 기본 오프셋으로 되돌림
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 단, 가수까지 확인한 결과(`TrackMatcher.is_verified` → 결과의 `verified`)가 소스 순서보다 먼저이고, 제목만 같은 결과뿐이면 1.5초까지 나머지 소스를 기다림. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only/추정한 곡명)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
 - **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리. 가수를 확인하지 못한 후보는 다른 언어로 부른 버전 표시(`Russian ver.` 등, `matching._TRANSLATED`)가 있거나 가사가 러시아어면 거절
 - **한글로 적힌 외국 가수**: 서버는 `아도`로 Ado를 찾지 못하므로, 가수만 한글이고 제목에는 한글이 없는 곡(커버 제외)은 로마자 이름으로도 동시에 검색(`LyricsFetcher._roman_singer`)
@@ -132,6 +132,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **서버 요청 제한**: lrclib과 NetEase는 짧은 시간에 수십 번 요청하면 거절함(429 등). 저장된 곡 전체를 한꺼번에 다시 검색하지 말 것. 검색 규칙을 고친 뒤의 비교는 저장된 응답을 쓰는 `.claude/skills/lyrics-search-tuning/scripts/replay.py`로 할 것
 - **거절한 서버 쉬게 하기**: 소스의 모든 요청은 `SERVER.ask`를 거침. 거절(403, 429, 본문의 거절 코드는 `PermissionError`로 알림)당하면 5분, 이어서 또 거절당하면 10·20·30분 동안 요청하지 않고 바로 `SourceUnavailable(retry_after)`을 일으킴. 연결 끊김과 5xx는 쉬지 않음. 사용자가 직접 시킨 후보 검색은 `by_user=True`로 쉬는 중에도 요청
 - **거절 중에 찾은 가사**: 답하지 못한 서버가 있으면 가수까지 확인한 싱크 가사만 확정하고, 나머지는 `settled=False`로 저장해 10분이 지난 뒤 재생할 때 다시 확인(`cache._PROVISIONAL`). 재검색에서는 저장된 가사가 있으면 바꾸지 않음
+- **Google 번역 바꾸기**: 번역은 만든 서비스(`translations.provider`)와 함께 저장. `google`로 저장된 곡은 재생할 때 저장된 번역을 먼저 보여 주고, 선택한 서비스로만 다시 번역해 바꿈(`LyricsTranslator._upgrade`). 실패해도 알리지 않음. `provider`가 NULL이면 어디서 번역했는지 모르므로 그대로 둠
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
 - **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것

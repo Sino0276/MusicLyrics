@@ -76,6 +76,7 @@ class HotkeyManager:
             "decrease_size": controller.decrease_font_size,
             "offset_plus": lambda: controller.adjust_offset(+100),
             "offset_minus": lambda: controller.adjust_offset(-100),
+            "offset_reset": controller.reset_offset,
             "choose_lyrics": controller.choose_current_lyrics,
         }
         for action in self._callbacks:

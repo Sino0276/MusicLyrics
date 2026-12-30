@@ -159,6 +159,63 @@ class RetranslateTest(TranslatorCase):
         self.assertEqual((self.calls, self._saved()), (["deepl"], "새 번역"))
 
 
+class UpgradeTest(TranslatorCase):
+    """Google 번역으로 저장된 곡을 재생할 때 선택한 서비스로 바꾸기"""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(translator_module, "pronounce_lines", return_value=[None])   # 사전을 읽지 않게 함
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _play(self, translator, provider="google"):
+        """저장된 번역이 있는 곡을 재생. (요청한 서비스, 화면에 보낸 번역, 저장된 번역)"""
+        cache.put_translation(TRACK, "ko", [["", "옛 번역"]], provider)
+        self.calls.clear()
+        self.log.clear()
+        ran = []
+        with mock.patch.object(translator_module, "run_in_background", lambda job: ran.append(job())):
+            translator.translate_async(TRACK, ["空"], "ko")
+            translator._pool.submit(lambda: None).result(20)
+        return self.calls, [e[2][0][1] if e[0] == "ready" else e for e in self.log], \
+            cache.get_translation(TRACK, "ko")[0][1]
+
+    def test_replaces_google_translation(self):
+        """저장된 번역을 먼저 보여 주고 바꿈. 바꾼 뒤에는 다시 요청하지 않음"""
+        translator = self._make(deepl="d")
+        self.assertEqual(self._play(translator), (["deepl"], ["옛 번역", "deepl"], "deepl"))
+        self.assertEqual(cache.translation_provider(TRACK, "ko"), "deepl")
+
+    def test_keeps_other_translations(self):
+        """다른 서비스의 번역이거나, 어디서 번역했는지 모르거나, 키가 없으면 그대로 둠"""
+        for name, keys, provider in [("선택한 서비스", {"deepl": "d"}, "deepl"), ("다른 서비스", {"deepl": "d"}, "claude"),
+                                     ("모름", {"deepl": "d"}, None), ("키 없음", {"claude": "c"}, "google")]:
+            with self.subTest(name):
+                self.assertEqual(self._play(self._make(**keys), provider), ([], ["옛 번역"], "옛 번역"))
+
+    def test_failure_is_quiet(self):
+        """실패하면 알리거나 다른 서비스로 넘어가지 않음. 나중에 다시 시도하되 거절한 곡은 되풀이하지 않음"""
+        for kind, again in [(QUOTA, ["deepl"]), (REFUSED, [])]:
+            with self.subTest(kind):
+                translator = self._make(deepl="d", claude="c")
+                self.failures["deepl"] = kind
+                self.assertEqual(self._play(translator), (["deepl"], ["옛 번역"], "옛 번역"))
+                translator._recent_errors.clear()   # 쉬는 시간이 지남
+                self.assertEqual(self._play(translator)[0], again)
+
+    def test_marks_translations_saved_before_update(self):
+        """이전 버전의 파일에는 서비스가 적혀 있지 않으므로 저장한 때로 구분"""
+        cache.put_translation("a::옛 곡", "ko", [["", "번역"]])
+        cache.put_translation("a::새 곡", "ko", [["", "번역"]])
+        con = cache._get_con()
+        con.execute("UPDATE translations SET fetched_at = 1700000000 WHERE track_id = 'a::옛 곡'")
+        con.execute("ALTER TABLE translations DROP COLUMN provider")
+        con.commit()
+        con.close()
+        cache._con = None
+        self.assertEqual([cache.translation_provider(f"a::{t}", "ko") for t in ("옛 곡", "새 곡")], ["google", None])
+
+
 class SkippingTest(TranslatorCase):
     """곡을 빨리 넘길 때"""
 
