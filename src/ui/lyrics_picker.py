@@ -1,5 +1,6 @@
 """가사를 직접 고르는 창 — 후보 검색, 미리 보기, 선택"""
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout,
@@ -51,6 +52,23 @@ class LyricsPicker(QDialog):
         search.loaded.connect(self._on_loaded)
         self._start(default_queries(track))
 
+    def bring_to_front(self):
+        """창을 보여 줌. 단축키로 열면 Windows가 다른 창 뒤에 둘 수 있어 항상 위로 띄움"""
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _move_to_cursor_screen(self):
+        """마우스가 있는 모니터의 가운데로 이동"""
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        frame = self.frameGeometry()
+        frame.moveCenter(screen.availableGeometry().center())
+        self.move(frame.topLeft())
+
+    @property
+    def track_id(self) -> str:
+        return self._track.track_id()
+
     # ── UI 구성 ──────────────────────────────────────────────────────────
 
     def _build_ui(self):
@@ -58,7 +76,9 @@ class LyricsPicker(QDialog):
         # 앱 공통 스타일은 모든 위젯의 바탕을 투명하게 하므로 창 바탕을 따로 지정
         self.setObjectName("lyricsPicker")
         self.setStyleSheet(APP_STYLESHEET + f"#lyricsPicker {{ background-color: {BG_DARK}; }}")
+        self.setWindowFlag(Qt.WindowStaysOnTopHint)
         self.resize(860, 560)
+        self._move_to_cursor_screen()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)

@@ -2,7 +2,9 @@
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu
 from PySide6.QtGui import QIcon, QPixmap, QColor, QPainter
 
+from src.config import HotkeyConfig
 from src.i18n import tr, I18n
+from src.ui.hotkeys import display_name
 
 
 def _make_icon(color: str = "#00e676") -> QIcon:
@@ -19,9 +21,10 @@ def _make_icon(color: str = "#00e676") -> QIcon:
 
 
 class SystemTray(QSystemTrayIcon):
-    def __init__(self, controller, parent=None):
+    def __init__(self, controller, hotkeys: HotkeyConfig, parent=None):
         super().__init__(_make_icon(), parent)
         self._ctrl = controller
+        self._hotkeys = hotkeys
         self.setToolTip(tr("app_name"))
         self._build_menu()
         self.activated.connect(self._on_activated)
@@ -41,6 +44,17 @@ class SystemTray(QSystemTrayIcon):
 
         menu.addSeparator()
 
+        # 재생 중인 곡이 있을 때만 사용할 수 있는 항목. 탭 뒤의 글자는 오른쪽에 단축키로 표시됨
+        act_choose = menu.addAction(
+            f"{tr('picker_open')}\t{display_name(self._hotkeys.choose_lyrics)}")
+        act_choose.triggered.connect(lambda: self._ctrl.choose_current_lyrics())
+        act_refetch = menu.addAction(tr("tray_refetch"))
+        act_refetch.triggered.connect(lambda: self._ctrl.refetch_current())
+        self._track_actions = [act_choose, act_refetch]
+        menu.aboutToShow.connect(self._update_track_actions)
+
+        menu.addSeparator()
+
         act_settings = menu.addAction(tr("tray_open_settings"))
         act_settings.triggered.connect(self._ctrl.show_main_window)
 
@@ -50,6 +64,11 @@ class SystemTray(QSystemTrayIcon):
         act_quit.triggered.connect(self._ctrl.quit)
 
         self.setContextMenu(menu)
+
+    def _update_track_actions(self):
+        """메뉴를 열 때 재생 중인 곡이 있는지 반영"""
+        for action in self._track_actions:
+            action.setEnabled(self._ctrl.has_track())
 
     def notify(self, message: str):
         """트레이 알림 표시"""

@@ -21,6 +21,7 @@ _GRIP_SIZE = 18
 MIN_W = 200
 MIN_H = 80
 _OFFSET_FLASH_MS = 1800   # 오프셋 조정 직후 강조 표시 시간
+_NOTICE_MS = 3500         # 안내 문구 표시 시간
 
 
 class LyricsOverlay(QWidget):
@@ -99,13 +100,13 @@ class LyricsOverlay(QWidget):
         # 싱크 오프셋 표시 (적용 중일 때만 노출)
         self._lbl_offset = QLabel("")
         self._lbl_offset.setAlignment(Qt.AlignCenter)
+        self._lbl_offset.setWordWrap(True)   # 긴 안내 문구가 창을 넓히지 않게 함
         self._lbl_offset.hide()
         outer.addWidget(self._lbl_offset)
         self._offset_ms = 0
         # 조정 직후 강조 표시를 되돌리는 타이머
         self._offset_timer = QTimer(self)
         self._offset_timer.setSingleShot(True)
-        self._offset_timer.setInterval(_OFFSET_FLASH_MS)
         self._offset_timer.timeout.connect(self._show_offset_steady)
 
         # 가사 스크롤 영역
@@ -165,8 +166,8 @@ class LyricsOverlay(QWidget):
             if item.widget():
                 item.widget().deleteLater()
 
-    def _show_placeholder(self, text: str, style: str = "accent"):
-        """중앙 안내 텍스트 (style: 'accent' | 'muted' | 'error')"""
+    def _show_placeholder(self, text: str, style: str = "accent", hint: str = ""):
+        """중앙 안내 텍스트 (style: 'accent' | 'muted' | 'error'). hint는 바로 아래에 작게 표시"""
         self._clear_labels()
         if style == "muted":
             color = "rgba(230,237,243,0.45)"
@@ -181,6 +182,14 @@ class LyricsOverlay(QWidget):
             f" font-weight: bold; padding: 8px 0;"
         )
         self._lyrics_layout.addWidget(lbl)
+        if hint:
+            # 위아래 절반씩 나눠 가진 두 라벨을 가운데에서 맞닿게 함
+            lbl.setAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+            lbl_hint = QLabel(hint)
+            lbl_hint.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+            lbl_hint.setWordWrap(True)
+            lbl_hint.setStyleSheet("color: rgba(230,237,243,0.55); font-size: 12px;")
+            self._lyrics_layout.addWidget(lbl_hint)
 
     # ── 스타일 ───────────────────────────────────────────────────────────
 
@@ -400,11 +409,11 @@ class LyricsOverlay(QWidget):
         """적용 중인 오프셋 표시. flash=True면 잠시 강조 (방금 조정한 경우)"""
         self._offset_ms = offset_ms
         if flash:
-            self.flash_message(self._offset_text())
-        else:
+            self.flash_message(self._offset_text(), _OFFSET_FLASH_MS)
+        elif not self._offset_timer.isActive():   # 표시 중인 안내는 끝난 뒤에 되돌림
             self._show_offset_steady()
 
-    def flash_message(self, text: str):
+    def flash_message(self, text: str, duration_ms: int = _NOTICE_MS):
         """오프셋 자리에 강조 문구를 잠시 표시"""
         if self._idle:
             return
@@ -413,7 +422,7 @@ class LyricsOverlay(QWidget):
             f"color: {ACCENT}; font-size: 14px; font-weight: bold;"
         )
         self._lbl_offset.show()
-        self._offset_timer.start()
+        self._offset_timer.start(duration_ms)
 
     def _show_offset_steady(self):
         """평상시 표시 — 오프셋이 0이면 숨김"""
@@ -443,13 +452,13 @@ class LyricsOverlay(QWidget):
         self._btn_back.hide()
         self._show_placeholder(tr("status_fetching"), style="muted")
 
-    def set_no_lyrics(self, message: str | None = None):
-        """가사 없음 상태 표시"""
+    def set_no_lyrics(self, hint: str = ""):
+        """가사 없음 상태 표시. hint는 아래에 작게 덧붙일 안내"""
         self._clear_labels()
         self._current_idx = -1
         self._tracking = True
         self._btn_back.hide()
-        self._show_placeholder(message or tr("lyrics_not_found"), style="error")
+        self._show_placeholder(tr("lyrics_not_found"), style="error", hint=hint)
 
     def set_font_size(self, size: int):
         self._cfg.font_size = size

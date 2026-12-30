@@ -24,7 +24,8 @@ from src.ui.overlay import LyricsOverlay
 from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow, provider_name
 from src.ui.tray import SystemTray
-from src.ui.hotkeys import HotkeyManager
+from src.ui.hotkeys import HotkeyManager, display_name
+from src.ui.library import confirm_refetch_chosen
 
 # 곡이 끝나기 이만큼 전에 다음 곡 검색을 준비 (초)
 _PREPARE_BEFORE_END_SEC = 20
@@ -50,7 +51,7 @@ class AppController(QObject):
         # UI
         self._overlay = LyricsOverlay(config.overlay)
         self._main_window = MainWindow(config, controller=self)
-        self._tray = SystemTray(self)
+        self._tray = SystemTray(self, config.hotkeys)
         self._hotkeys = HotkeyManager(config.hotkeys)
 
         # GSMTC 워커 스레드
@@ -213,13 +214,17 @@ class AppController(QObject):
     def _on_translation_failed(self, track_id: str, kind: str):
         """번역이 비어 있는 이유를 상태 줄에 표시"""
         if track_id == self._current_track_id:
-            self._main_window.set_status(tr(f"translation_error_{kind}"))
+            message = tr(f"translation_error_{kind}")
+            self._main_window.set_status(message)
+            self._overlay.flash_message(message)
 
     def _on_fetch_failed(self, track_id: str):
         if track_id != self._current_track_id:
             return
         self._main_window.set_status(tr("status_not_found"))
-        self._overlay.set_no_lyrics()
+        hotkey = self._cfg.hotkeys.choose_lyrics
+        self._overlay.set_no_lyrics(
+            tr("picker_hint", hotkey=display_name(hotkey)) if hotkey else "")
 
     def _on_refetched(self, track_id: str, outcome: str):
         """재검색 완료 — 가사가 바뀌었으면 이전 가사에 맞춘 오프셋을 지움"""
@@ -227,8 +232,16 @@ class AppController(QObject):
             self._forget_offset(track_id)
         elif outcome == NOT_FOUND and not self._sync.has_lyrics():
             self._on_fetch_failed(track_id)
-        title = self._track_for(track_id).title
-        self._main_window.refresh_library(tr(f"lib_refetch_{outcome}", title=title))
+        self._report(track_id, f"lib_refetch_{outcome}", f"notice_refetch_{outcome}")
+
+    def _report(self, track_id: str, library_key: str, notice_key: str):
+        """작업 결과를 라이브러리에 알리고, 관리 창을 닫아 두었어도 볼 수 있게 오버레이나 트레이에도 표시"""
+        message = tr(library_key, title=self._track_for(track_id).title)
+        self._main_window.refresh_library(message)
+        if track_id == self._current_track_id and self._overlay.isVisible():
+            self._overlay.flash_message(tr(notice_key))   # 곡 이름은 오버레이에 이미 있음
+        elif not self._main_window.isVisible():
+            self._tray.notify(message)
 
     def _tick(self):
         """100ms마다 위치를 읽어 가사 상태를 갱신"""
@@ -351,6 +364,29 @@ class AppController(QObject):
             self._overlay.set_searching()
         self._fetcher.refetch_async(track)
         self._main_window.refresh_library(tr("lib_refetching", title=track.title))
+        if track_id == self._current_track_id:
+            self._overlay.flash_message(tr("notice_refetching"))
+
+    def has_track(self) -> bool:
+        """재생 중인 곡이 있는지"""
+        return self._current_track_id is not None
+
+    def refetch_current(self):
+        """트레이에서 호출 — 재생 중인 곡을 다시 검색. 직접 고른 가사면 먼저 확인"""
+        track_id = self._current_track_id
+        if not track_id:
+            return
+        saved = lyric_cache.get(track_id)
+        if saved and saved["chosen"] and not confirm_refetch_chosen():
+            return
+        self.force_refetch_track(track_id)
+
+    def choose_current_lyrics(self):
+        """단축키/트레이에서 호출 — 관리 창 없이 재생 중인 곡의 가사 고르기 창 열기"""
+        if self.has_track():
+            self.open_lyrics_picker()
+        else:
+            self._tray.notify(tr("picker_no_track"))
 
     def open_lyrics_picker(self, track_id: str | None = None):
         """가사를 직접 고르는 창 열기. 곡을 지정하지 않으면 재생 중인 곡"""
@@ -358,13 +394,17 @@ class AppController(QObject):
         if not track_id:
             return
         if self._picker:
+            if self._picker.track_id == track_id:   # 이미 열려 있으면 고르던 상태 유지
+                self._picker.bring_to_front()
+                return
             self._picker.close()
+        # 관리 창이 닫히거나 최소화되어도 따로 보이도록 부모를 지정하지 않음
         picker = LyricsPicker(self._candidates, self._track_for(track_id),
-                              self._cfg.lyrics.source_priority, self._main_window)
+                              self._cfg.lyrics.source_priority)
         picker.picked.connect(self.use_lyrics)
         picker.finished.connect(lambda _result: self._on_picker_closed(picker))
         self._picker = picker
-        picker.show()
+        picker.bring_to_front()
 
     def _on_picker_closed(self, picker: LyricsPicker):
         """닫힌 창을 정리"""
@@ -378,8 +418,7 @@ class AppController(QObject):
         if lyric_cache.replace(track_id, source, lrc_text, plain_text, chosen=True):
             self._forget_offset(track_id)
         self._fetcher.announce(track_id, source, lrc_text, plain_text)
-        title = self._track_for(track_id).title
-        self._main_window.refresh_library(tr("picker_saved", title=title))
+        self._report(track_id, "picker_saved", "notice_picked")
 
     def _track_for(self, track_id: str) -> TrackInfo:
         """재생 중인 곡이면 그 정보를, 아니면 저장된 식별자로 만든 정보를 반환"""

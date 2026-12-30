@@ -63,6 +63,28 @@ class OverlayTest(unittest.TestCase):
         self.overlay.set_paused(False)
         self.assertEqual(label.text(), "곡  ·  가수")
 
+    def test_notice_survives_loading_lyrics(self):
+        """가사를 바꿨다는 안내가 새 가사를 띄우자마자 지워지지 않음"""
+        label = self.overlay._lbl_offset
+        self.overlay.set_track("곡", "가수")
+        self.overlay.flash_message("안내", 50)
+        self.overlay.load_lyrics([LrcLine(0, "가사")])
+        self.overlay.set_offset(500)
+        self.assertEqual(label.text(), "안내")
+        QTest.qWait(150)
+        self.assertIn("+0.5", label.text())
+        self.overlay.flash_message("안내")
+        self.overlay.set_track("다음 곡", "가수")   # 이전 곡의 안내는 남기지 않음
+        self.assertTrue(label.isHidden())
+
+    def test_long_notice_does_not_widen_window(self):
+        self.overlay.set_size(250, 200)
+        self.overlay.show()
+        self.overlay.set_track("곡", "가수")
+        self.overlay.flash_message("아주 긴 안내 문구 " * 10)
+        QTest.qWait(50)
+        self.assertEqual(self.overlay.width(), 250)
+
 
 if __name__ == "__main__":
     unittest.main()

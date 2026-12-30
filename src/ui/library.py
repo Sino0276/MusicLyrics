@@ -32,6 +32,13 @@ _SRC_COLOR = {
 }
 
 
+def confirm_refetch_chosen(parent: QWidget | None = None) -> bool:
+    """직접 고른 가사를 다시 검색해도 되는지 확인"""
+    return QMessageBox.question(
+        parent, tr("lib_confirm_title"), tr("lib_confirm_refetch_chosen"),
+        QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes
+
+
 class LibraryPage(QWidget):
     """캐시된 가사 목록 조회·삭제·재검색 페이지"""
 
@@ -255,9 +262,7 @@ class LibraryPage(QWidget):
 
     def _on_refetch(self, track_id: str, chosen: bool):
         """다시 검색. 직접 고른 가사는 바뀔 수 있음을 먼저 확인"""
-        if chosen and QMessageBox.question(
-                self, tr("lib_confirm_title"), tr("lib_confirm_refetch_chosen"),
-                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        if chosen and not confirm_refetch_chosen(self):
             return
         if self._ctrl:
             self._ctrl.force_refetch_track(track_id)

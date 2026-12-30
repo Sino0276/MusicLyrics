@@ -102,6 +102,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
 - **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리
 - **가사 직접 고르기**: 고른 가사는 캐시에 `chosen=1`로 저장되어 자동 검색이 덮어쓰지 않음(`cache.put`은 건너뛰고 `cache.replace`만 바꿈). 가사 내용이 바뀌면 번역과 트랙 오프셋을 초기화. 재검색은 새 가사를 찾았을 때만 기존 가사를 바꿈
+- **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
 

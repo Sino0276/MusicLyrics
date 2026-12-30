@@ -4,10 +4,12 @@ from unittest import mock
 
 from PySide6.QtCore import QBuffer
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel, QMessageBox
 
 from src.app import AppController
 from src.config import AppConfig
+from src.i18n import tr
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
 from src.media.base import TrackInfo
@@ -38,6 +40,7 @@ class AppTest(CacheCase):
         self.app._fetcher.shutdown()
         self.app._fetcher = self.fetcher
         self.app._candidates = mock.Mock(start=mock.Mock(return_value=1))
+        self.app._tray.notify = self.notify = mock.Mock()
         self.overlay, self.window = self.app._overlay, self.app._main_window
         self.overlay.show()
         self.addCleanup(self._close)
@@ -127,6 +130,77 @@ class AppTest(CacheCase):
         self.assertEqual(self.app._picker._track.title, "딴 곡")
         self.app._picker.close()
         self.assertIsNone(self.app._picker)
+
+    def _overlay_texts(self) -> list[str]:
+        """오버레이에 보이는 문구"""
+        QTest.qWait(10)   # 새로 만든 라벨이 나타나고 지운 라벨이 사라질 때까지
+        labels = self.overlay.findChildren(QLabel)
+        return [label.text() for label in labels if label.isVisibleTo(self.overlay)]
+
+    def test_shortcut_opens_picker_without_main_window(self):
+        self.app.choose_current_lyrics()   # 재생 중인 곡이 없으면 이유를 알림
+        self.assertIsNone(self.app._picker)
+        self.notify.assert_called_once()
+        self._play("곡")
+        self.app.choose_current_lyrics()
+        picker = self.app._picker
+        self.assertTrue(picker.isVisible())
+        self.assertFalse(self.window.isVisible())
+        picker._edit_title.setText("고치던 검색어")
+        self.app.choose_current_lyrics()   # 다시 눌러도 고르던 상태 유지
+        self.assertIs(self.app._picker, picker)
+        self.assertEqual(picker._edit_title.text(), "고치던 검색어")
+        picker.close()
+
+    def test_shortcut_is_registered(self):
+        with mock.patch("src.ui.hotkeys.keyboard") as keyboard:
+            self.app._hotkeys.register_all(self.app)
+            keys = [call.args[0] for call in keyboard.add_hotkey.call_args_list]
+            self.assertIn("ctrl+alt+p", keys)
+            self.assertEqual(len(keys), len(set(keys)))
+            self._play("곡")
+            self.app._hotkeys._dispatch("ctrl+alt+p")
+            self.app._picker.close()
+            self.app._hotkeys.unregister_all()
+
+    def test_not_found_shows_shortcut(self):
+        track_id = self._play("곡").track_id()
+        self.app._on_fetch_failed(track_id)
+        self.assertTrue(any("Ctrl+Alt+P" in text for text in self._overlay_texts()))
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "가사")], "lrclib")
+        self.assertFalse(any("Ctrl+Alt+P" in text for text in self._overlay_texts()))
+
+    def test_results_are_shown_without_main_window(self):
+        track_id = self._play("곡").track_id()
+        self.app.use_lyrics(track_id, {"lrc_text": "[00:01.00]x", "plain_text": None, "source": "netease"})
+        self.assertIn(tr("notice_picked"), self._overlay_texts())
+        self.app._on_refetched(track_id, "not_found")
+        self.assertIn(tr("notice_refetch_not_found"), self._overlay_texts())
+        self.app._on_translation_failed(track_id, "quota")
+        self.assertIn(tr("translation_error_quota"), self._overlay_texts())
+        self.notify.assert_not_called()
+        self.overlay.hide()   # 오버레이도 관리 창도 없으면 트레이로 알림
+        self.app._on_refetched(track_id, "not_found")
+        self.notify.assert_called_once()
+
+    def test_tray_items_need_a_song(self):
+        tray = self.app._tray
+        for playing in (False, True):
+            if playing:
+                self._play("곡")
+            tray._update_track_actions()
+            self.assertEqual([a.isEnabled() for a in tray._track_actions], [playing, playing])
+
+    def test_tray_refetch_asks_for_chosen_lyrics(self):
+        self.app.refetch_current()   # 재생 중인 곡이 없으면 아무 일도 하지 않음
+        track_id = self._play("곡").track_id()
+        cache.put(track_id, "lrclib", "[00:01.00]x", None)
+        self.app.refetch_current()
+        self.assertEqual(self.fetcher.refetch_async.call_count, 1)
+        cache.replace(track_id, "netease", "[00:01.00]y", None, chosen=True)
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            self.app.refetch_current()
+        self.assertEqual(self.fetcher.refetch_async.call_count, 1)
 
     def test_refetching_chosen_lyrics_asks_first(self):
         library = self.window._page_library

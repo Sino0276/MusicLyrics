@@ -115,5 +115,14 @@
   "picker_unavailable": "(接続不可: {names})",
   "picker_sync_unknown": "選択すると同期を確認",
   "picker_no_lyrics": "歌詞なし",
-  "picker_saved": "選んだ歌詞を保存しました: {title}"
+  "picker_saved": "選んだ歌詞を保存しました: {title}",
+  "hk_choose_lyrics": "歌詞を選ぶ",
+  "tray_refetch": "歌詞を再検索",
+  "picker_hint": "{hotkey} で歌詞を選ぶ",
+  "picker_no_track": "再生中の曲がないため歌詞を選べません",
+  "notice_picked": "選んだ歌詞に変更しました",
+  "notice_refetching": "歌詞を再検索中…",
+  "notice_refetch_changed": "新しい歌詞に変更しました",
+  "notice_refetch_same": "保存済みの歌詞をそのまま使用します",
+  "notice_refetch_not_found": "新しい歌詞が見つかりません"
 }

@@ -115,5 +115,14 @@
   "picker_unavailable": "(접속 안 됨: {names})",
   "picker_sync_unknown": "누르면 싱크 확인",
   "picker_no_lyrics": "가사 없음",
-  "picker_saved": "직접 고른 가사를 저장했습니다: {title}"
+  "picker_saved": "직접 고른 가사를 저장했습니다: {title}",
+  "hk_choose_lyrics": "가사 직접 고르기",
+  "tray_refetch": "가사 다시 검색",
+  "picker_hint": "{hotkey}로 직접 고르기",
+  "picker_no_track": "재생 중인 곡이 없어 가사를 고를 수 없습니다",
+  "notice_picked": "고른 가사로 바꿨습니다",
+  "notice_refetching": "가사를 다시 검색하는 중…",
+  "notice_refetch_changed": "새 가사로 바꿨습니다",
+  "notice_refetch_same": "저장된 가사를 그대로 사용합니다",
+  "notice_refetch_not_found": "새 가사를 찾지 못했습니다"
 }

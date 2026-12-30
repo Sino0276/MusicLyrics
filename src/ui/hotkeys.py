@@ -11,6 +11,11 @@ from PySide6.QtCore import QObject, Signal
 from src.config import HotkeyConfig
 
 
+def display_name(hotkey: str) -> str:
+    """화면에 표시할 단축키 이름 (ctrl+alt+p → Ctrl+Alt+P)"""
+    return "+".join(key.capitalize() for key in hotkey.split("+"))
+
+
 class _HotkeyBridge(QObject):
     """keyboard 스레드 → Qt 메인 스레드 마샬링 브리지.
 
@@ -40,6 +45,7 @@ class HotkeyManager:
             self._cfg.decrease_size: controller.decrease_font_size,
             self._cfg.offset_plus: lambda: controller.adjust_offset(+100),
             self._cfg.offset_minus: lambda: controller.adjust_offset(-100),
+            self._cfg.choose_lyrics: controller.choose_current_lyrics,
         }
         for hotkey, callback in bindings.items():
             self._register(hotkey, callback)

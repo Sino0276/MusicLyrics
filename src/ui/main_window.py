@@ -403,6 +403,7 @@ class MainWindow(QMainWindow):
             ("hk_decrease_size",  self._cfg.hotkeys.decrease_size),
             ("hk_offset_plus",    self._cfg.hotkeys.offset_plus),
             ("hk_offset_minus",   self._cfg.hotkeys.offset_minus),
+            ("hk_choose_lyrics",  self._cfg.hotkeys.choose_lyrics),
         ]
         for name_key, key_str in hk_data:
             row = QWidget()

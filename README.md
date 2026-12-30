@@ -58,6 +58,7 @@ python main.py
 | 글자 작게 | `Ctrl+Alt+-` |
 | 싱크 오프셋 + | `Ctrl+Alt+]` |
 | 싱크 오프셋 − | `Ctrl+Alt+[` |
+| 재생 중인 곡의 가사 직접 고르기 | `Ctrl+Alt+P` |
 
 > 단축키는 설정에서 변경할 수 있습니다.
 

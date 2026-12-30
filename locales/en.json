@@ -115,5 +115,14 @@
   "picker_unavailable": "(unavailable: {names})",
   "picker_sync_unknown": "select to check sync",
   "picker_no_lyrics": "no lyrics",
-  "picker_saved": "Saved the lyrics you chose: {title}"
+  "picker_saved": "Saved the lyrics you chose: {title}",
+  "hk_choose_lyrics": "Choose Lyrics",
+  "tray_refetch": "Search Lyrics Again",
+  "picker_hint": "Press {hotkey} to choose lyrics",
+  "picker_no_track": "No song is playing, so there are no lyrics to choose",
+  "notice_picked": "Now using the lyrics you chose",
+  "notice_refetching": "Searching again…",
+  "notice_refetch_changed": "Replaced with new lyrics",
+  "notice_refetch_same": "Keeping the saved lyrics",
+  "notice_refetch_not_found": "No new lyrics found"
 }
