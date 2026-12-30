@@ -4,14 +4,15 @@ import re
 import requests
 from typing import Optional
 
-from src.log import describe
-from src.lyrics.availability import raise_if_temporary
+from src.lyrics.availability import Server, handle_failure
 from src.lyrics.matching import Candidate, TrackMatcher
 
 log = logging.getLogger(__name__)
 
 _API_BASE = "https://api.genius.com"
 _TIMEOUT = 8
+
+SERVER = Server("genius")
 
 # 연결 풀 재사용을 위한 모듈 레벨 세션 싱글톤
 _SESSION = requests.Session()
@@ -40,16 +41,12 @@ def fetch(artist: str, title: str, api_key: str, matcher: TrackMatcher) -> Optio
 
     # 1단계: 검색으로 트랙 URL 획득
     try:
-        resp = session.get(
-            f"{_API_BASE}/search",
-            params={"q": f"{artist} {title}"},
-            timeout=_TIMEOUT,
-        )
+        resp = SERVER.ask(lambda: session.get(
+            f"{_API_BASE}/search", params={"q": f"{artist} {title}"}, timeout=_TIMEOUT))
         resp.raise_for_status()
         hits = resp.json().get("response", {}).get("hits", [])
     except Exception as e:
-        log.warning("genius 검색 실패: %s", describe(e))
-        raise_if_temporary(e)
+        handle_failure(log, "genius 검색", e)
         return None
 
     chosen = matcher.choose(
@@ -74,7 +71,7 @@ def _scrape_lyrics(session: requests.Session, url: str) -> Optional[str]:
     """Genius 페이지에서 가사 텍스트 추출"""
     try:
         from bs4 import BeautifulSoup
-        resp = session.get(url, timeout=_TIMEOUT)
+        resp = SERVER.ask(lambda: session.get(url, timeout=_TIMEOUT))
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
         containers = soup.find_all("div", attrs={"data-lyrics-container": "true"})
@@ -87,6 +84,5 @@ def _scrape_lyrics(session: requests.Session, url: str) -> Optional[str]:
             parts.append(div.get_text())
         return "\n".join(parts).strip()
     except Exception as e:
-        log.warning("genius 가사 읽기 실패: %s", describe(e))
-        raise_if_temporary(e)
+        handle_failure(log, "genius 가사 읽기", e)
         return None

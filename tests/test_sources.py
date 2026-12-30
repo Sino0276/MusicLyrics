@@ -8,12 +8,13 @@ import requests
 
 from src.config import LyricsConfig
 from src.lyrics import cache, fetcher as fetcher_module
-from src.lyrics.availability import SourceUnavailable
+from src.lyrics.availability import Server, SourceUnavailable
 from src.lyrics.fetcher import LyricsFetcher
 from src.lyrics.matching import TrackMatcher
-from src.lyrics.sources import azlyrics, genius
+from src.lyrics.sources import azlyrics, genius, netease
 from src.media.base import TrackInfo
-from tests.support import CacheCase
+from tests import TEMP
+from tests.support import CacheCase, wake_servers
 
 
 def lrc(*lines: str) -> str:
@@ -32,12 +33,16 @@ class FakeServers:
         self.lrclib: list = []
         self.netease: dict = {}
         self.netease_lyrics: dict = {}
+        self.netease_lyrics_code = 200
+        self.asked: list[str] = []   # 요청받은 주소
         self.musixmatch: list = []
         self.musixmatch_status = 200
+        self.musixmatch_lyrics_status = 200
         self.lrclib_down = False
         self.lrclib_status = 200
 
     def get(self, _session, url, params=None, **_kwargs):
+        self.asked.append(url)
         response = requests.Response()
         response.status_code, response.url = 200, url
         response.encoding = "utf-8"
@@ -53,15 +58,17 @@ class FakeServers:
         elif "search/pc" in url:
             body = self.netease
         elif "song/lyric" in url:
-            body = {"lrc": {"lyric": self.netease_lyrics[params["id"]]}}
+            body = ({"lrc": {"lyric": self.netease_lyrics[params["id"]]}} if self.netease_lyrics_code == 200
+                    else {"code": self.netease_lyrics_code})
         else:
             if "token.get" in url:
                 content = {"user_token": "t"}
             elif "track.search" in url:
                 content = {"track_list": self.musixmatch}
             else:
-                content = {"subtitle": {"subtitle_body": ENGLISH}}
-            status = 200 if "token.get" in url else self.musixmatch_status
+                content = {"subtitle": {"subtitle_body": ENGLISH}} if self.musixmatch_lyrics_status == 200 else []
+            status = (200 if "token.get" in url else self.musixmatch_status if "track.search" in url
+                      else self.musixmatch_lyrics_status)
             body = {"message": {"header": {"status_code": status}, "body": content}}
         response._content = json.dumps(body).encode()
         return response
@@ -128,6 +135,7 @@ class SearchTest(ServerCase):
                 self.servers.lrclib_status = status
                 self._search("A", "B")
             self.assertIsNone(cache.get("a::b"))
+            wake_servers()
         self.servers.lrclib_status = 400
         self.assertEqual(self._search("A", "B"), ("none", None))
         cache.clear_all()
@@ -139,6 +147,22 @@ class SearchTest(ServerCase):
         self.servers.musixmatch_status = 401
         with self.assertRaises(SourceUnavailable):
             self._search("A", "B")
+
+    def test_fake_token_stays_in_temp_folder(self):
+        """테스트가 받은 가짜 토큰이 실제 앱이 쓰는 파일에 저장되던 문제"""
+        self._search("A", "B")
+        self.assertTrue((TEMP / "syncedlyrics" / "musixmatch_token.json").exists())
+
+    def test_musixmatch_refuses_lyrics(self):
+        """가사를 받을 때의 거절도 가사 없음과 구분. 이 곡만 제공하지 않는 403은 거절이 아님"""
+        track = {"track": {"track_id": 1, "track_name": "B", "artist_name": "A", "track_length": 100}}
+        self.servers.musixmatch = [track]
+        self.servers.musixmatch_lyrics_status = 402
+        with self.assertRaises(SourceUnavailable):
+            self._search("A", "B")
+        wake_servers()
+        self.servers.musixmatch_lyrics_status = 403
+        self.assertEqual(self._search("A", "B"), ("none", None))
 
     def test_musixmatch(self):
         other = {"track": {"track_id": 1, "track_name": "Song", "artist_name": "Other", "track_length": 100}}
@@ -156,6 +180,85 @@ class SearchTest(ServerCase):
         self.servers.lrclib = [lrclib_item("Kenshi Yonezu", "LADY", ENGLISH, 244),
                                lrclib_item("Kenshi Yonezu", "LADY", JAPANESE, 207)]
         self.assertEqual(self._search("Kenshi Yonezu", "LADY", 207), ("lrclib", JAPANESE))
+
+
+class RefusalTest(ServerCase):
+    """요청을 거절한 서버를 쉬게 하기"""
+
+    def _count(self, part: str) -> int:
+        """주소에 part가 들어간 요청 수. 세고 나면 비움"""
+        count = sum(part in url for url in self.servers.asked)
+        self.servers.asked.clear()
+        return count
+
+    def test_refused_lyrics_are_not_missing(self):
+        """곡은 찾았는데 가사를 받을 때 거절당하면 가사 없음으로 저장하지 않음"""
+        self.servers.netease = {"result": {"songs": [netease_song(1, "B", "A")]}}
+        self.servers.netease_lyrics = {1: ENGLISH}
+        self.servers.netease_lyrics_code = 405
+        with self.assertRaises(SourceUnavailable):
+            self._search("A", "B")
+        self.assertIsNone(cache.get("a::b"))
+        wake_servers()
+        self.servers.netease_lyrics_code = 404   # 이 곡만 가사가 없음
+        self.assertEqual(self._search("A", "B"), ("none", None))
+
+    def test_refusing_server_is_left_alone(self):
+        """거절한 서버에는 한동안 요청하지 않고, 다른 서버에서는 계속 찾음"""
+        self.servers.netease = {"code": 405}
+        with self.assertRaises(SourceUnavailable) as refused:
+            self._search("A", "B")
+        self.assertAlmostEqual(refused.exception.retry_after, 300, delta=5)
+        self.assertEqual(self._count("163.com"), 1)
+        self.servers.lrclib = [lrclib_item("A", "C", ENGLISH)]
+        self.assertEqual(self._search("A", "C"), ("lrclib", ENGLISH))
+        self.assertEqual(self._count("163.com"), 0)
+
+    def test_user_can_ask_resting_server(self):
+        """직접 고르기는 쉬는 서버에도 요청하고, 서버가 답하면 자동 검색도 다시 요청"""
+        self.servers.netease = {"code": 405}
+        with self.assertRaises(SourceUnavailable):
+            self._search("A", "B")
+        with self.assertRaises(SourceUnavailable):
+            netease.list_candidates("A", "B")
+        self.servers.netease = {"result": {"songs": [netease_song(1, "B", "A")]}}
+        self.servers.netease_lyrics = {1: ENGLISH}
+        self.assertEqual(len(netease.list_candidates("A", "B")), 1)
+        self.assertEqual(self._search("A", "B"), ("netease", ENGLISH))
+
+    def test_connection_error_is_not_refusal(self):
+        """인터넷이 끊긴 것은 거절이 아니므로 다시 연결되면 바로 요청"""
+        self.servers.lrclib_down = True
+        with self.assertRaises(SourceUnavailable) as failed:
+            self._search("A", "B")
+        self.assertEqual(failed.exception.retry_after, 0)
+        self.servers.lrclib_down = False
+        self.servers.lrclib = [lrclib_item("A", "B", ENGLISH)]
+        self.assertEqual(self._search("A", "B"), ("lrclib", ENGLISH))
+
+    def test_rests_longer_when_refused_again(self):
+        """다시 요청해도 거절당하면 점점 오래 쉬고, 서버가 정한 시간이 더 길면 따름"""
+        def _refuse(headers=None):
+            response = requests.Response()
+            response.status_code = 429
+            response.headers.update(headers or {})
+            return response
+
+        def _rest(**kwargs) -> int:
+            with self.assertRaises(SourceUnavailable) as refused:
+                server.ask(lambda: _refuse(**kwargs))
+            return round(refused.exception.retry_after)
+
+        clock = mock.patch("src.lyrics.availability.time.monotonic", side_effect=lambda: now[0])
+        now, server = [1000.0], Server("시험")
+        with clock:
+            for expected in (300, 600, 1200, 1800, 1800):
+                self.assertEqual(_rest(), expected)
+                now[0] += 100   # 쉬는 동안에는 요청하지 않고 남은 시간만 알림
+                self.assertEqual(_rest(), expected - 100)
+                now[0] += expected
+            self.assertEqual(server.ask(lambda: "답"), "답")
+            self.assertEqual(_rest(headers={"Retry-After": "900"}), 900)   # 답한 뒤에는 처음부터 다시 셈
 
 
 class PlainSourceTest(unittest.TestCase):

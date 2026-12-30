@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
+from PySide6.QtCore import Qt
+
 from src.media import gsmtc, service_filter as sf
 from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
@@ -122,6 +124,76 @@ class SessionChoiceTest(GsmtcCase):
         self.assertEqual(worker._track.duration, 0.0)
         worker._fill_duration(180.0)
         self.assertEqual(worker._track.duration, 180.0)
+
+
+class RestartTest(GsmtcCase):
+    """감지가 중단된 채로 남지 않아야 함"""
+
+    def _run(self, request, enough, **changes) -> GsmtcWorker:
+        """감지 스레드를 실행하고 조건이 참이 되면 종료"""
+        worker = GsmtcWorker([sf.SPOTIFY])
+        worker.track_changed.connect(lambda t: self.titles.append(t.title), Qt.DirectConnection)
+        patches = {"_Manager": SimpleNamespace(request_async=request), "_RESTART_SEC": (0.01,),
+                   "_POLL_SEC": 0.01, "_AVAILABLE": True, **changes}
+        with mock.patch.multiple(gsmtc, create=True, **patches):
+            thread = threading.Thread(target=worker.run)
+            thread.start()
+            finished = wait_until(enough)
+            worker.stop()
+            thread.join(5)
+        self.assertTrue(finished)
+        self.assertFalse(thread.is_alive())
+        return worker
+
+    def setUp(self):
+        super().setUp()
+        self.titles = []
+
+    def test_windows_does_not_answer_at_first(self):
+        """앱을 켤 때 Windows가 재생 정보를 주지 못해도 나중에 감지"""
+        requests = []
+
+        async def _request():
+            requests.append(1)
+            if len(requests) < 3:
+                raise OSError("준비되지 않음")
+            return manager(FakeSession("A"))
+
+        self._run(_request, lambda: self.titles)
+        self.assertEqual((self.titles, len(requests)), (["A"], 3))
+
+    def test_connection_breaks_later(self):
+        """감지하던 중에 연결이 끊기면 새로 연결하고, 같은 곡을 다시 알리지 않음"""
+        first, second = manager(FakeSession("A")), manager(FakeSession("A"))
+        waiting = [first, second]
+
+        async def _request():
+            return waiting.pop(0)
+
+        def _done():
+            if self.titles and waiting:
+                first.get_sessions = mock.Mock(side_effect=OSError("연결이 끊김"))
+                worker_session = first.get_current_session()
+                worker_session.get_playback_info = mock.Mock(side_effect=OSError("연결이 끊김"))
+            return not waiting and reconnected()
+
+        def reconnected():
+            return len(second.get_current_session()._handlers) > 1
+
+        self._run(_request, _done)
+        self.assertEqual(self.titles, ["A"])
+
+    def test_stops_while_waiting_to_restart(self):
+        """다시 시작하기를 기다리는 중에도 바로 종료"""
+        asked = []
+
+        async def _request():
+            asked.append(1)
+            raise OSError("준비되지 않음")
+
+        started = time.monotonic()
+        self._run(_request, lambda: asked, _RESTART_SEC=(60,))
+        self.assertLess(time.monotonic() - started, 3)
 
 
 class PositionTest(GsmtcCase):

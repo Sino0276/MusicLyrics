@@ -8,7 +8,7 @@ from typing import Optional
 import requests
 
 from src.log import describe
-from src.lyrics.availability import SourceUnavailable, first_found, raise_if_temporary
+from src.lyrics.availability import Server, first_found, handle_failure
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, GuessMatcher, TrackMatcher, same_lyrics
 from src.lyrics.race import run_in_background
@@ -23,10 +23,18 @@ _TIMEOUT = 8
 _MIN_SAME_SONGS = 3    # 제목이 같은 노래가 하나뿐이라고 볼 최소 등록 수
 _JAPANESE_WAIT = 2.0   # 로마자 가사를 찾은 뒤 일본어 가사를 더 찾아보는 시간 (초)
 
+SERVER = Server("lrclib")
+
 
 def warm_up() -> None:
     """검색할 때 기다리지 않도록 서버에 미리 접속"""
+    SERVER.check()
     _SESSION.head("https://lrclib.net/", timeout=5)
+
+
+def _get(path: str, params: dict, by_user: bool = False) -> requests.Response:
+    """API 요청"""
+    return SERVER.ask(lambda: _SESSION.get(f"{_BASE}{path}", params=params, timeout=_TIMEOUT), by_user)
 
 
 def list_candidates(artist: str, title: str) -> list[Candidate]:
@@ -34,9 +42,8 @@ def list_candidates(artist: str, title: str) -> list[Candidate]:
     searches = [{"q": f"{artist} {title}".strip()}]
     if title:
         searches.append({"track_name": title})
-    requests_ = [run_in_background(
-        lambda params=params: _SESSION.get(f"{_BASE}/search", params=params, timeout=_TIMEOUT))
-        for params in searches]
+    requests_ = [run_in_background(lambda params=params: _get("/search", params, by_user=True))
+                 for params in searches]
     found, errors = [], []
     for request in requests_:
         try:
@@ -86,9 +93,7 @@ class LrclibSearch:
             found = _to_candidates([resp.json()])
             return self._to_answer(found[0], found, self._matcher) if found else None
         except Exception as e:
-            if not isinstance(e, SourceUnavailable):   # 위 검색의 실패는 이미 기록됨
-                log.warning("lrclib 조회 실패: %s", describe(e))
-            raise_if_temporary(e)
+            handle_failure(log, "lrclib 조회", e)
             return None
 
     def search_by_title(self, title: str) -> Optional[dict]:
@@ -124,8 +129,7 @@ class LrclibSearch:
         key = (path, *sorted(params.items()))
         with self._lock:
             if key not in self._requests:
-                self._requests[key] = run_in_background(
-                    lambda: _SESSION.get(f"{_BASE}{path}", params=params, timeout=_TIMEOUT))
+                self._requests[key] = run_in_background(lambda: _get(path, params))
             return self._requests[key]
 
     def _candidates(self, params: dict) -> list[Candidate]:
@@ -135,8 +139,7 @@ class LrclibSearch:
             resp.raise_for_status()
             return _to_candidates(resp.json())
         except Exception as e:
-            log.warning("lrclib 검색 실패: %s", describe(e))
-            raise_if_temporary(e)
+            handle_failure(log, "lrclib 검색", e)
             return []
 
     def _search(self, params: dict, matcher: Optional[TrackMatcher] = None) -> Optional[dict]:

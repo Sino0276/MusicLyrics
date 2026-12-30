@@ -6,6 +6,8 @@
   diff     : 기준선 대비 정규화 출력이 달라진 트랙 추출 (오프라인)
   probe    : 실제 온라인 소스에 질의해 가사 획득 등급 확인 (온라인, 앱 캐시 우회)
 
+probe는 곡마다 여러 번 요청하므로 몇 곡만 확인할 때 쓴다. 많은 곡은 replay.py로 비교한다.
+
 프로젝트 루트에서 실행한다:
   python .claude/skills/lyrics-search-tuning/scripts/tune.py snapshot --out .tune/baseline.json
 """
@@ -228,6 +230,15 @@ def _verdict(old: str, new: str) -> str:
 
 
 def cmd_probe(args) -> int:
+    from src.lyrics.availability import SourceUnavailable
+    try:
+        return _probe(args)
+    except SourceUnavailable:
+        sys.exit("서버가 답하지 못해 중단했습니다. 거절이 길어지지 않도록 바로 되풀이하지 마세요.")
+
+
+def _probe(args) -> int:
+    """probe의 세 방식 중 하나를 실행"""
     _bypass_cache()
     fetcher, cfg = _build_fetcher()
 
@@ -338,8 +349,8 @@ def main() -> int:
     p_probe.add_argument("--baseline", default=".tune/baseline.json")
     p_probe.add_argument("--ids", nargs="*", help="--failures 대신 특정 track_id만")
     p_probe.add_argument("--only-ok", action="store_true", help="--pairs에서 성공 트랙만 검사")
-    p_probe.add_argument("--workers", type=int, default=3,
-                         help="동시 실행 수 (각 작업이 내부적으로 또 병렬이므로 낮게 유지)")
+    p_probe.add_argument("--workers", type=int, default=1,
+                         help="동시 실행 수 (각 작업이 내부적으로 또 병렬이고, 많으면 서버가 거절함)")
     p_probe.set_defaults(func=cmd_probe)
 
     args = ap.parse_args()

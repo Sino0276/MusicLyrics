@@ -74,7 +74,17 @@ class SearchRace:
         self._arrived: queue.Queue = queue.Queue()
         self._pending: dict[Hashable, _Entry] = {}
         self._done: dict[Hashable, _Entry] = {}
-        self.interrupted = False   # 답을 받지 못한 검색이 있어, 찾지 못했어도 가사가 없다고 할 수 없음
+        self._unanswered: list[float] = []   # 답을 받지 못한 검색마다, 다시 찾기 전에 기다려야 하는 시간
+
+    @property
+    def interrupted(self) -> bool:
+        """답을 받지 못한 검색이 있어, 찾지 못했어도 가사가 없다고 할 수 없는지"""
+        return bool(self._unanswered)
+
+    @property
+    def retry_after(self) -> float:
+        """답하지 못한 서버 중 하나라도 답할 수 있을 때까지의 시간 (초)"""
+        return min(self._unanswered, default=0.0)
 
     def start(self, key: Hashable, source: str, rank: int,
               search: Callable[[], Optional[dict]]) -> None:
@@ -99,10 +109,11 @@ class SearchRace:
             key, error, result = self._arrived.get(timeout=_CHECK_SEC)
         except queue.Empty:
             waiting = {k: e for k, e in self._pending.items() if e.age() < GIVE_UP}
-            self.interrupted |= len(waiting) < len(self._pending)
+            self._unanswered += [0.0] * (len(self._pending) - len(waiting))
             self._pending = waiting
         else:
-            self.interrupted |= isinstance(error, SourceUnavailable)
+            if isinstance(error, SourceUnavailable):
+                self._unanswered.append(error.retry_after)
             entry = self._pending.pop(key, None)
             if entry:
                 entry.result = result

@@ -30,6 +30,7 @@ from src.ui.overlay import LyricsOverlay
 from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow
 from src.ui.main_window_host import MainWindowHost
+from src.ui.pause_hider import PauseHider
 from src.ui.settings_page import provider_name
 from src.ui.tray import SystemTray
 from src.ui.undo_bar import place_of
@@ -64,6 +65,7 @@ class AppController(QObject):
         # UI
         theme.use_theme(config.overlay.theme)   # 관리 창을 열지 않아도 가사 고르기 창이 테마 색을 따르게 함
         self._overlay = LyricsOverlay(config.overlay)
+        self._pause_hider = PauseHider(self._overlay, config.overlay)
         self._main_window = MainWindowHost(lambda: MainWindow(config, controller=self))
         self._tray = SystemTray(self, config.hotkeys, config.overlay)
         self._hotkeys = HotkeyManager(config.hotkeys)
@@ -109,6 +111,7 @@ class AppController(QObject):
         # 오버레이 드래그 이동/리사이즈 완료 → 설정 창 스핀박스 동기화
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
         self._overlay.geometry_changed.connect(self._changed_outside)
+        self._overlay.geometry_changed.connect(self._pause_hider.refresh)   # 더블클릭으로 잠갔을 수 있음
         # 번역 완료 → 오버레이 발음/번역 라벨 반영
         self._translator.translation_ready.connect(self._on_translation_ready)
         self._translator.translation_fallback.connect(self._on_translation_fallback)
@@ -165,7 +168,7 @@ class AppController(QObject):
 
         # 오버레이가 숨겨져 있으면 검색하지 않음 (불필요한 네트워크 요청 방지).
         # 트랙 정보는 위에서 갱신했으므로, 나중에 오버레이를 켜면 그때 검색한다.
-        if not self._overlay.isVisible():
+        if not self.is_overlay_visible():
             self._main_window.set_status(tr("status_overlay_off"))
             return
 
@@ -182,6 +185,7 @@ class AppController(QObject):
     def _on_playback_changed(self, is_playing: bool):
         self._is_playing = is_playing
         self._overlay.set_paused(not is_playing)
+        self._pause_hider.set_paused(not is_playing)
 
     def _on_service_changed(self, service: str):
         """유튜브 뮤직 구분 실패 시 설정 화면과 트레이로 알림"""
@@ -277,24 +281,25 @@ class AppController(QObject):
         self._overlay.set_no_lyrics(hint)
         self._main_window.show_lyrics_message(tr("lyrics_not_found"), "error", hint)
 
-    def _on_fetch_interrupted(self, track_id: str):
-        """서버가 답하지 못함 — 가사가 없다고 하지 않고 잠시 뒤 다시 검색"""
+    def _on_fetch_interrupted(self, track_id: str, retry_after: float = 0.0):
+        """서버가 답하지 못함 — 가사가 없다고 하지 않고 잠시 뒤 다시 검색. 거절한 서버가 쉬는 동안에는 기다림"""
         if track_id != self._current_track_id or self._sync.has_lyrics():
             return
         message, hint = tr("lyrics_unavailable"), tr("lyrics_unavailable_hint")
         self._main_window.set_status(message)
         self._overlay.set_unavailable(message, hint)
         self._main_window.show_lyrics_message(message, "muted", hint)
-        self._retry_timer.start(_RETRY_SEC[min(self._retries, len(_RETRY_SEC) - 1)] * 1000)
+        seconds = max(_RETRY_SEC[min(self._retries, len(_RETRY_SEC) - 1)], retry_after)
+        self._retry_timer.start(round(seconds * 1000))
 
     def _retry_fetch(self):
         """답을 받지 못한 곡을 다시 검색. 화면의 안내는 결과가 나올 때까지 그대로 둠"""
         if self._current_track is None or self._sync.has_lyrics():
             return
-        if not self._overlay.isVisible():
+        if not self.is_overlay_visible():
             return   # 오버레이를 다시 켤 때 검색함
         if not self._is_playing:
-            self._retry_timer.start()   # 멈춰 둔 동안에는 요청하지 않음
+            self._retry_timer.start(_RETRY_SEC[0] * 1000)   # 멈춰 둔 동안에는 요청하지 않음
             return
         self._retries += 1
         self._fetcher.fetch_async(self._current_track)
@@ -340,7 +345,7 @@ class AppController(QObject):
     def _prepare_next_track(self, position: float):
         """곡이 끝날 무렵 다음 곡의 가사 검색을 미리 준비 (오버레이가 숨겨져 있으면 생략)"""
         track = self._current_track
-        if self._next_prepared or track is None or not self._overlay.isVisible():
+        if self._next_prepared or track is None or not self.is_overlay_visible():
             return
         if track.duration > 0 and 0 < track.duration - position < _PREPARE_BEFORE_END_SEC:
             self._next_prepared = True
@@ -351,11 +356,12 @@ class AppController(QObject):
     # ------------------------------------------------------------------
 
     def toggle_overlay(self):
-        """단축키/트레이 — 현재 표시 상태 반전"""
+        """단축키/트레이 — 화면에 보이는 상태 반전. 일시정지로 숨겨진 동안 누르면 표시"""
         self.set_overlay_visible(not self._overlay.isVisible())
 
     def set_overlay_visible(self, visible: bool):
         """설정 토글/단축키 공용 — 오버레이 표시를 명시적으로 on/off"""
+        self._pause_hider.release()
         if visible:
             self._overlay.show()
             # 숨김 중 트랙이 바뀌어 검색을 건너뛴 경우 지금 검색 시작
@@ -366,8 +372,13 @@ class AppController(QObject):
         self._main_window.sync_state()
 
     def is_overlay_visible(self) -> bool:
-        """설정 UI 토글 초기 상태용"""
-        return self._overlay.isVisible()
+        """사용자가 오버레이를 켜 두었는지. 일시정지로 잠시 숨긴 동안에도 True"""
+        return self._overlay.isVisible() or self._pause_hider.is_hiding
+
+    def set_hide_when_paused(self, enabled: bool):
+        """설정에서 호출 — 일시정지하면 숨기기"""
+        self._cfg.overlay.hide_when_paused = enabled
+        self._pause_hider.refresh()
 
     def open_log(self):
         """설정에서 호출 — 오류 기록을 메모장 등 연결된 앱으로 열기"""
@@ -434,6 +445,7 @@ class AppController(QObject):
             self.set_default_offset(cfg.lyrics.default_offset_ms)
         if any(path.startswith("overlay.") for path in paths):
             self._overlay.reload_config()
+            self._pause_hider.refresh()
             self._show_style()
         if any(path.startswith("translation.") for path in paths):
             self.refresh_translation()
@@ -466,6 +478,7 @@ class AppController(QObject):
     def set_click_through(self, enabled: bool):
         """설정 UI / 단축키 공용 — 명시적 활성화/비활성화"""
         self._overlay.set_click_through(enabled)
+        self._pause_hider.refresh()
         self._main_window.sync_state()
 
     def toggle_click_through(self):

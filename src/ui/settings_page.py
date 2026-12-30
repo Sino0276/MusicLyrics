@@ -115,6 +115,9 @@ class SettingsPage(CategoryView):
         self._toggle_click_through = ToggleSwitch(cfg.click_through)
         self._toggle_click_through.toggled.connect(self._on_click_through_toggled)
         shown.add_row(tr("click_through_mode"), self._toggle_click_through)
+        hide_when_paused = ToggleSwitch(cfg.hide_when_paused)
+        hide_when_paused.toggled.connect(self._on_hide_when_paused_toggled)
+        shown.add_row(tr("hide_when_paused"), hide_when_paused)
         self._cmb_monitor = QComboBox()
         self._cmb_monitor.setFixedWidth(_FIELD_WIDTH)
         self._cmb_monitor.activated.connect(self._on_monitor_selected)
@@ -162,6 +165,12 @@ class SettingsPage(CategoryView):
     def _on_overlay_visible_toggled(self, enabled: bool):
         if self._ctrl:
             self._ctrl.set_overlay_visible(enabled)
+
+    def _on_hide_when_paused_toggled(self, enabled: bool):
+        """멈춰 둔 상태에서 바꿔도 바로 반영되도록 컨트롤러로 전달"""
+        if self._ctrl:
+            self._ctrl.set_hide_when_paused(enabled)
+        self._set(self._cfg.overlay, "hide_when_paused", enabled)
 
     def _on_click_through_toggled(self, enabled: bool):
         """컨트롤러의 set_click_through로 전달 (toggle이 아님 — 상태 역전 방지)"""

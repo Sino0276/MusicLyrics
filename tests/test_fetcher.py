@@ -316,6 +316,58 @@ class NotificationTest(FetcherCase):
         self.sources.plans["곡"] = {"netease": (0, unverified(self.OLD))}
         self.assertEqual(self._recheck(8, plain_text=text), self.OLD)
 
+    def _saved_while_refusing(self, result, plan) -> dict:
+        """서버 하나가 거절할 때 찾아 저장하고, 서버가 돌아온 뒤 다시 재생했을 때의 가사"""
+        cache.delete("a::곡")
+        track = TrackInfo("곡", ARTIST, duration=200.0)
+        self.sources.plans["곡"] = {"netease": (0, SourceUnavailable), "lrclib": (0, result)}
+        self.fetcher._fetch_blocking(track)
+        self.sources.plans["곡"] = plan
+        self.sources.called.clear()
+        self.fetcher._recheck(track)
+        self.assertEqual(self.sources.called, {})   # 방금 찾았으면 되풀이하지 않음
+        with mock.patch.object(cache.time, "time", return_value=time.time() + 700):
+            self.fetcher._recheck(track)
+            return cache.get("a::곡")
+
+    def test_lyrics_found_while_refusing_are_checked_again(self):
+        """서버가 거절할 때 저장한 덜 확실한 가사가 굳어지던 문제"""
+        answer = {"netease": (0, synced(self.OTHER))}
+        for name, result, changes in [
+            ("가수를 확인하지 못함", unverified(self.OLD), True),
+            ("싱크가 없음", plain("처음 저장된 노래의 가사"), True),
+            ("가수까지 확인한 싱크 가사", synced(self.OLD), False),
+        ]:
+            with self.subTest(name):
+                saved = self._saved_while_refusing(result, answer)
+                self.assertEqual(saved["lrc_text"] == self.OTHER, changes)
+                self.assertEqual(bool(self.sources.called), changes)
+                self.assertFalse(cache.is_review_due("a::곡", -1))
+
+    def test_still_refusing_keeps_waiting(self):
+        """다시 재생했을 때도 답하지 않으면 다음에 또 확인. 모두 답했으면 일주일 뒤에 확인"""
+        later = mock.patch.object(cache.time, "time", return_value=time.time() + 2000)
+        refusing = {"netease": (0, SourceUnavailable), "lrclib": (0, unverified(self.OLD + "\n[00:09.00]다른 줄"))}
+        self._saved_while_refusing(plain("가사"), {"netease": (0, SourceUnavailable)})
+        with later:
+            self.assertTrue(cache.is_review_due("a::곡", 7 * 86400))
+        self._saved_while_refusing(unverified(self.OTHER), refusing)
+        with later:
+            self.assertTrue(cache.is_review_due("a::곡", 7 * 86400))
+        self._saved_while_refusing(plain("가사"), {})
+        with later:
+            self.assertFalse(cache.is_review_due("a::곡", 7 * 86400))
+
+    def test_refetch_while_refusing_keeps_saved_lyrics(self):
+        """재검색할 때 답하지 못한 서버가 있으면 덜 확실한 가사로 바꾸지 않음"""
+        cache.put("a::곡", "netease", self.OLD, None)
+        for result in (unverified(self.OTHER), plain("싱크 없는 가사")):
+            self.sources.plans["곡"] = {"netease": (0, SourceUnavailable), "lrclib": (0, result)}
+            self.assertEqual(self.fetcher._refetch_blocking(TrackInfo("곡", ARTIST)), ("unavailable", None))
+        self.assertEqual(cache.get("a::곡")["lrc_text"], self.OLD)
+        cache.delete("a::곡")   # 저장된 가사가 없으면 우선 사용
+        self.assertEqual(self.fetcher._refetch_blocking(TrackInfo("곡", ARTIST))[0], "changed")
+
     def test_right_song_saved_by_old_rules_is_kept(self):
         """같은 노래면 저장된 가사와 번역을 그대로 두고 다시 확인하지 않음"""
         shifted = self.OLD.replace("00:0", "00:1")

@@ -51,6 +51,7 @@ class OverlayConfig:
     font_size: int = 18
     opacity: float = 0.88
     click_through: bool = True
+    hide_when_paused: bool = False  # 일시정지하면 숨기고, 다시 재생하면 표시
     locked: bool = False
     # (레거시) 더 이상 사용하지 않음 — 기존 config.json 호환을 위해 필드만 유지. 모니터는 x, y로 정해짐
     monitor: int = 0

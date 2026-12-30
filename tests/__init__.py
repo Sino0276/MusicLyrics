@@ -20,6 +20,7 @@ TEMP = Path(_temp_dir.name)
 config.CONFIG_PATH = TEMP / "config.json"
 cache.CACHE_PATH = TEMP / "cache.db"
 log.LOG_PATH = TEMP / "app.log"
+os.environ["LOCALAPPDATA"] = str(TEMP)   # syncedlyrics가 받은 토큰을 저장하는 곳. 가짜 토큰이 앱에서 쓰이지 않게 함
 logging.getLogger("src").addHandler(logging.NullHandler())   # 일부러 낸 오류를 화면에 출력하지 않음
 
 

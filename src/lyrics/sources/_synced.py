@@ -10,8 +10,7 @@ from typing import Callable, Optional
 
 from requests.adapters import HTTPAdapter
 
-from src.log import describe
-from src.lyrics.availability import raise_if_temporary
+from src.lyrics.availability import handle_failure
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
 
@@ -61,6 +60,5 @@ def fetch_synced(
                 return {"lrc_text": lrc, "plain_text": None, "source": source_name,
                         "verified": matcher.is_verified(candidate)}
     except Exception as e:
-        log.warning("%s 검색 실패: %s", source_name, describe(e))
-        raise_if_temporary(e)
+        handle_failure(log, f"{source_name} 검색", e)
     return None

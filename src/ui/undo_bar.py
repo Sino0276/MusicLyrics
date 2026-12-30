@@ -31,6 +31,7 @@ _PLACES = {
     "minimize_to_tray": Place("settings", "general", "minimize_to_tray"),
     "allowed_services": Place("settings", "services"),
     "overlay.click_through": Place("settings", "overlay", "click_through_mode"),
+    "overlay.hide_when_paused": Place("settings", "overlay", "hide_when_paused"),
     "overlay.x": Place("settings", "overlay", "target_monitor"),
     "overlay.y": Place("settings", "overlay", "target_monitor"),
     "overlay.width": Place("settings", "overlay", "overlay_width"),

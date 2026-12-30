@@ -40,6 +40,26 @@ python $S probe --failures --baseline .tune/baseline.json   # 실패 목록 전�
 
 `.tune/`은 작업용 임시 폴더다. 프로젝트에 커밋하지 말 것 (`.gitignore` 확인).
 
+많은 곡을 비교할 때는 `replay.py`를 쓴다. 실제 서버의 응답을 한 번만 받아 두고 되풀이해 쓰므로
+서버가 거절하지 않는다. lrclib과 NetEase는 짧은 시간에 수십 번 요청하면 거절하고, 그동안 사용자의
+앱도 가사를 찾지 못한다. `probe`는 몇 곡만 확인할 때 쓰고, 거절당하면 바로 멈춘다.
+
+```bash
+R=.claude/skills/lyrics-search-tuning/scripts/replay.py
+
+# 고치기 전 코드의 사본 (이미 고쳤으면 HEAD 대신 고치기 전 커밋)
+mkdir -p .tune/before && git archive HEAD src | tar -x -C .tune/before
+python $R --code .tune/before run --out .tune/old.json    # 고치기 전 결과 (오프라인)
+python $R run --out .tune/new.json                        # 고친 뒤 결과 (오프라인)
+python $R compare .tune/old.json .tune/new.json           # 나빠진 곡이 0개여야 함
+
+python $R fill --sample 10       # 비교할 곡을 늘리고 부족한 응답 받기 (온라인, 한 번에 40개까지)
+python $R fill --ids "가수::제목"
+```
+
+응답이 부족한 곡은 비교에서 빠지므로, 빠진 곡 수를 함께 보고한다. `--sources lrclib`을 붙이면
+lrclib의 응답만 있는 곡도 비교할 수 있다.
+
 ---
 
 ## Step 0 — 기준선 스냅샷 (코드를 건드리기 전에)
@@ -139,6 +159,7 @@ python $S diff --baseline .tune/baseline.json --emit-changed .tune/changed.json
 python $S probe --pairs .tune/changed.json
 ```
 
+먼저 저장된 응답으로 기존 곡 전체를 비교하고(위의 `replay.py`), 바뀐 항목이 10곡 안팎일 때만 이 명령을 쓴다.
 바뀐 항목마다 **옛 검색어와 새 검색어로 각각 실제 질의**해 결과 등급을 비교한다.
 등급은 `synced`(싱크 LRC) > `plain`(가사만) > `none`(없음).
 

@@ -213,6 +213,68 @@ class AppTest(AppCase):
         self.app.set_overlay_visible(True)
         self.fetcher.fetch_async.assert_called_once_with(track)
 
+    def _pause(self, paused=True):
+        """일시정지하고 숨기기까지 기다리는 시간이 지난 상태로 만듦"""
+        self.app._on_playback_changed(not paused)
+        self._pass_time()
+
+    def _pass_time(self):
+        timer = self.app._pause_hider._timer
+        if timer.isActive():
+            timer.stop()
+            timer.timeout.emit()
+
+    def test_hides_while_paused(self):
+        """켜면 일시정지할 때 숨고 재생하면 나타남. 꺼져 있거나 잠금을 푼 동안에는 숨기지 않음"""
+        self.app.set_click_through(True)
+        self._pause()
+        self.assertTrue(self.overlay.isVisible())   # 기본값은 꺼짐
+        self.app.set_hide_when_paused(True)         # 멈춘 상태에서 켜도 바로 적용
+        self._pass_time()
+        self.assertFalse(self.overlay.isVisible())
+        self.assertTrue(self.app.is_overlay_visible())
+        self.app.set_click_through(False)           # 옮기려고 잠금을 풀면 표시
+        self.assertTrue(self.overlay.isVisible())
+        self.app.set_click_through(True)
+        self._pass_time()
+        self.assertFalse(self.overlay.isVisible())
+        self._pause(False)
+        self.assertTrue(self.overlay.isVisible())
+
+    def test_short_pause_does_not_flicker(self):
+        """곡을 넘길 때 잠깐 멈춘 것으로는 숨기지 않음"""
+        self.app.set_click_through(True)
+        self.app.set_hide_when_paused(True)
+        self.app._on_playback_changed(False)
+        self.assertTrue(self.overlay.isVisible())
+        self.app._on_playback_changed(True)
+        self._pass_time()
+        self.assertTrue(self.overlay.isVisible())
+
+    def test_showing_or_hiding_by_hand_wins(self):
+        """일시정지로 숨겨진 동안 단축키를 누르면 표시하고, 직접 끈 오버레이는 재생해도 나타나지 않음"""
+        self.app.set_click_through(True)
+        self.app.set_hide_when_paused(True)
+        self._pause()
+        self.app.toggle_overlay()
+        self._pause()   # 같은 상태를 다시 알려 옴
+        self.assertTrue(self.overlay.isVisible())
+        self._pause(False)
+        self._pause()
+        self.assertFalse(self.overlay.isVisible())
+        self.app.set_overlay_visible(False)
+        self._pause(False)
+        self.assertFalse(self.overlay.isVisible())
+        self.assertFalse(self.app.is_overlay_visible())
+
+    def test_song_changed_while_hidden_is_searched(self):
+        """일시정지로 숨긴 동안 곡이 바뀌어도 재생하면 가사가 준비되어 있어야 함"""
+        self.app.set_click_through(True)
+        self.app.set_hide_when_paused(True)
+        self._pause()
+        track = self._play("다음 곡")
+        self.fetcher.fetch_async.assert_called_once_with(track)
+
     def test_width_setting_keeps_dragged_height(self):
         """드래그로 키운 높이가 너비만 바꿔도 줄어들던 문제"""
         self.overlay.resize(2500, 900)
@@ -365,6 +427,8 @@ class AppTest(AppCase):
         self.assertFalse(timer.isActive())
         self.app._on_fetch_interrupted("가수::다음 곡")
         self.assertEqual(timer.interval(), 30_000)
+        self.app._on_fetch_interrupted("가수::다음 곡", 290.4)   # 거절한 서버가 쉬는 동안에는 찾아도 소용없음
+        self.assertEqual(timer.interval(), 290_400)
 
     def test_does_not_search_again_when_not_needed(self):
         """멈춰 둔 동안에는 미루고, 오버레이를 껐거나 가사를 직접 골랐으면 하지 않음"""

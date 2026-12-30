@@ -43,13 +43,18 @@ NOT_FOUND = "not_found"   # 찾지 못해 저장된 가사를 그대로 둠
 UNAVAILABLE = "unavailable"   # 서버가 답하지 못함
 
 
+def _is_settled(result: dict) -> bool:
+    """다시 확인하지 않아도 되는 결과인지. 답하지 못한 서버가 있었으면 가수까지 확인한 싱크 가사만 인정"""
+    return not result.get("interrupted") or bool(result.get("lrc_text") and result.get("verified", True))
+
+
 class LyricsFetcher(QObject):
     """멀티소스 가사 패처 — 결과를 Qt Signal로 전달"""
 
     lyrics_ready = Signal(str, list, str)   # track_id, [LrcLine], source
     plain_ready = Signal(str, str, str)     # track_id, plain_text, source
     fetch_failed = Signal(str)              # track_id
-    fetch_interrupted = Signal(str)         # track_id. 서버가 답하지 못해 가사가 있는지 알 수 없음
+    fetch_interrupted = Signal(str, float)  # track_id, 다시 찾기 전에 기다릴 시간(초). 서버가 답하지 못해 가사가 있는지 알 수 없음
     refetched = Signal(str, str)            # track_id, 재검색 결과. 찾은 가사는 위 신호로 이어서 전달
 
     def __init__(self, cfg: LyricsConfig, parent=None):
@@ -81,7 +86,7 @@ class LyricsFetcher(QObject):
         """다시 확인할 때가 된 곡을 검색해, 싱크 가사를 찾았을 때만 바꿈.
 
         싱크 없는 가사: 싱크 가사가 올라왔는지 가끔 확인.
-        이전 판정 규칙으로 저장한 싱크 가사: 다른 노래의 가사였을 때만 바꾸고, 맞으면 다시 확인하지 않음.
+        이전 판정 규칙으로 저장했거나 서버가 거절할 때 찾은 싱크 가사: 다른 노래의 가사였을 때만 바꾸고, 맞으면 다시 확인하지 않음.
         로마자로 적은 일본어 가사: 같은 노래의 일본어 가사가 올라왔는지 가끔 확인.
         """
         track_id = track.track_id()
@@ -98,14 +103,15 @@ class LyricsFetcher(QObject):
             # 길이를 모르면 동명이곡을 잘못 고를 수 있어 확인하지 않음
             if not self._wait_for_duration(track):
                 return
-        elif not before["plain_text"] or not lyric_cache.is_recheck_due(track_id, _RECHECK_SEC):
+        elif not before["plain_text"] or not (may_be_wrong or lyric_cache.is_recheck_due(track_id, _RECHECK_SEC)):
             return
         try:
             found = self.search_online(normalize_artist(track.artist), normalize_title(track.title), track)
         except SourceUnavailable:
             return   # 확인하지 못했으므로 다음에 재생할 때 다시 시도
         is_verified = not found or found[1].get("verified", True)
-        if is_verified or not found[1].get("interrupted"):   # 아니면 다음에 재생할 때 다시 시도
+        is_settled = not found or _is_settled(found[1])
+        if is_settled:   # 아니면 다음에 재생할 때 다시 시도
             lyric_cache.mark_checked(track_id)
         lrc_text = found[1].get("lrc_text") if found else None
         if not lrc_text or not sync_quality(lrc_text) or lyric_cache.get(track_id) != before:
@@ -123,7 +129,7 @@ class LyricsFetcher(QObject):
         if not (is_verified or same_lyrics(saved, new) or is_japanese_version(new, saved)):
             return   # 제목만 같은 다른 노래일 수 있어, 맞을지도 모르는 저장된 가사를 지킴
         source = found[0]
-        lyric_cache.replace(track_id, source, lrc_text, found[1].get("plain_text"))
+        lyric_cache.replace(track_id, source, lrc_text, found[1].get("plain_text"), settled=is_settled)
         self.refetched.emit(track_id, CHANGED)
         self.announce(track_id, source, lrc_text, None)
 
@@ -157,8 +163,9 @@ class LyricsFetcher(QObject):
             return track_id, cached.get("lrc_text"), cached.get("plain_text"), cached["source"]
 
         # 가사가 없다는 결과도 캐시에 저장 (10분 TTL 후 재시도 허용). 서버가 답하지 못하면 예외로 끝나 저장하지 않음
-        source, lrc_text, plain_text = self._search(track) or ("none", None, None)
-        lyric_cache.put(track_id, source, lrc_text, plain_text)
+        source, result = self._search(track) or ("none", {})
+        lrc_text, plain_text = result.get("lrc_text"), result.get("plain_text")
+        lyric_cache.put(track_id, source, lrc_text, plain_text, settled=_is_settled(result))
         # 검색하는 사이 사용자가 가사를 직접 골랐으면 그 가사를 사용
         saved = lyric_cache.get(track_id)
         if saved and saved["chosen"]:
@@ -173,7 +180,9 @@ class LyricsFetcher(QObject):
             found = self._search(track)
         except SourceUnavailable:
             return UNAVAILABLE, None
-        if found and not (sync_quality(found[1] or "") or (found[2] or "").strip()):
+        source, result = found or ("none", {})
+        lrc_text, plain_text = result.get("lrc_text"), result.get("plain_text")
+        if not (sync_quality(lrc_text or "") or (plain_text or "").strip()):
             found = None   # 읽을 수 없는 가사로 바꾸지 않음
         now = lyric_cache.get(track_id)
         if now and now["chosen"] and now != before:
@@ -182,21 +191,21 @@ class LyricsFetcher(QObject):
             if now is None:
                 lyric_cache.put(track_id, "none", None, None)
             return NOT_FOUND, None
-        return CHANGED if lyric_cache.replace(track_id, *found) else SAME, found
+        is_settled = _is_settled(result)
+        if not is_settled and now and now["source"] != "none":
+            return UNAVAILABLE, None   # 답하지 못한 서버가 있어, 맞을지도 모르는 저장된 가사를 지킴
+        changed = lyric_cache.replace(track_id, source, lrc_text, plain_text, settled=is_settled)
+        return CHANGED if changed else SAME, (source, lrc_text, plain_text)
 
-    def _search(self, track: TrackInfo) -> Optional[tuple[str, Optional[str], Optional[str]]]:
-        """로컬 폴더 → 온라인 순서로 검색. (소스, 싱크 가사, 일반 가사) 또는 None"""
+    def _search(self, track: TrackInfo) -> Optional[tuple[str, dict]]:
+        """로컬 폴더 → 온라인 순서로 검색. (소스, 결과) 또는 None"""
         artist = normalize_artist(track.artist)
         title = normalize_title(track.title)
         if self._cfg.use_local_folder and self._cfg.local_folder:
             local = self._try_local(artist, title)
             if local:
-                return "local", *local
-        found = self.search_online(artist, title, track)
-        if not found:
-            return None
-        source, result = found
-        return source, result.get("lrc_text"), result.get("plain_text")
+                return "local", {"lrc_text": local[0], "plain_text": local[1]}
+        return self.search_online(artist, title, track)
 
     def search_online(self, artist: str, title: str, track: TrackInfo,
                       fallbacks: bool = True) -> Optional[tuple[str, dict]]:
@@ -256,7 +265,7 @@ class LyricsFetcher(QObject):
                 return source, {**result, "interrupted": True} if race.interrupted else result
             if not race.wait():
                 if race.interrupted:
-                    raise SourceUnavailable()
+                    raise SourceUnavailable(race.retry_after)
                 return None
 
     @staticmethod
@@ -355,8 +364,8 @@ class LyricsFetcher(QObject):
         """스레드 풀 콜백 — Qt Signal 발행 (크로스스레드 안전). 어떤 경우든 결과를 알림"""
         try:
             _, lrc_text, plain_text, source = future.result()
-        except SourceUnavailable:
-            self.fetch_interrupted.emit(track_id)
+        except SourceUnavailable as e:
+            self.fetch_interrupted.emit(track_id, e.retry_after)
             return
         except Exception:
             log.exception("가사 검색 오류")

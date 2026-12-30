@@ -14,6 +14,8 @@ from src.lyrics.matching import RULES_VERSION
 
 CACHE_PATH = Path.home() / ".lyrics_overlay" / "cache.db"
 _FAIL_TTL = 600  # 실패 캐시(source="none") 10분 만료
+_PROVISIONAL = -1        # rules 값: 답하지 못한 서버가 있을 때 찾아, 다시 확인해야 하는 가사
+_PROVISIONAL_SEC = 600   # 그런 가사를 다시 확인하기까지 기다리는 시간
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS lyrics (
@@ -99,19 +101,29 @@ def is_recheck_due(track_id: str, interval_sec: float) -> bool:
 
 
 def mark_checked(track_id: str) -> None:
-    """더 좋은 가사가 있는지 확인했음을 기록 (목록의 저장 날짜는 그대로 둠)"""
+    """더 좋은 가사가 있는지 모든 서버에서 확인했음을 기록 (목록의 저장 날짜는 그대로 둠)"""
     with _lock:
         con = _get_con()
-        con.execute("UPDATE lyrics SET checked_at = ? WHERE track_id = ?", (int(time.time()), track_id))
+        con.execute("UPDATE lyrics SET checked_at = ?, rules = MAX(rules, 0) WHERE track_id = ?",
+                    (int(time.time()), track_id))
         con.commit()
 
 
 def is_review_due(track_id: str, interval_sec: float) -> bool:
-    """이전 판정 규칙으로 저장해 다른 노래의 가사일 수 있고, 확인을 시도한 지 오래됐는지"""
+    """다른 노래의 가사일 수 있어 확인할 때가 됐는지.
+
+    이전 판정 규칙으로 저장한 가사는 확인을 시도한 지 오래됐을 때, 답하지 못한 서버가 있을 때
+    찾은 가사는 서버가 다시 답할 만큼 지났을 때 확인한다.
+    """
     with _lock:
         row = _get_con().execute(
-            "SELECT rules, checked_at FROM lyrics WHERE track_id = ?", (track_id,)).fetchone()
-    return row is not None and row[0] < RULES_VERSION and time.time() - row[1] > interval_sec
+            "SELECT rules, checked_at, fetched_at FROM lyrics WHERE track_id = ?", (track_id,)).fetchone()
+    if row is None:
+        return False
+    rules, checked_at, fetched_at = row
+    if rules == _PROVISIONAL:
+        return time.time() - fetched_at > _PROVISIONAL_SEC
+    return rules < RULES_VERSION and time.time() - checked_at > interval_sec
 
 
 def mark_reviewed(track_id: str) -> None:
@@ -122,8 +134,17 @@ def mark_reviewed(track_id: str) -> None:
         con.commit()
 
 
-def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str]) -> None:
-    """자동으로 찾은 가사를 저장/갱신 (실패 시 source="none"). 사용자가 고른 가사는 덮어쓰지 않음"""
+def _rules(settled: bool) -> int:
+    """새로 저장하는 가사의 rules 값"""
+    return RULES_VERSION if settled else _PROVISIONAL
+
+
+def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str],
+        settled: bool = True) -> None:
+    """자동으로 찾은 가사를 저장/갱신 (실패 시 source="none"). 사용자가 고른 가사는 덮어쓰지 않음.
+
+    settled=False면 나중에 재생할 때 다시 확인한다.
+    """
     with _lock:
         con = _get_con()
         con.execute(
@@ -138,13 +159,13 @@ def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optiona
                 rules=excluded.rules
             WHERE lyrics.chosen = 0
             """,
-            (track_id, source, lrc_text, plain_text, int(time.time()), RULES_VERSION),
+            (track_id, source, lrc_text, plain_text, int(time.time()), _rules(settled)),
         )
         con.commit()
 
 
 def replace(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str],
-            chosen: bool = False) -> bool:
+            chosen: bool = False, settled: bool = True) -> bool:
     """가사를 새것으로 바꿈 (직접 선택, 재검색). 내용이 달라졌으면 이전 가사의 번역을 지우고 True 반환"""
     with _lock:
         con = _get_con()
@@ -156,7 +177,7 @@ def replace(track_id: str, source: str, lrc_text: Optional[str], plain_text: Opt
         con.execute(
             "INSERT OR REPLACE INTO lyrics (track_id, source, lrc_text, plain_text, fetched_at, chosen, rules)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (track_id, source, lrc_text, plain_text, int(time.time()), int(chosen), RULES_VERSION),
+            (track_id, source, lrc_text, plain_text, int(time.time()), int(chosen), _rules(settled)),
         )
         con.commit()
     return changed

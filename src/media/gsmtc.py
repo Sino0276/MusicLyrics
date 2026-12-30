@@ -11,6 +11,8 @@ from typing import Any, Callable, Iterable, Optional
 
 from PySide6.QtCore import QObject, Signal, QThread
 
+from src.log import describe
+
 from .base import TrackInfo
 from .position import PositionTracker
 from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
@@ -36,6 +38,8 @@ _PENDING_POLL_SEC = 0.1   # 창 제목이 바뀌기를 기다리는 동안의 �
 _SETTLE_SEC = 0.05        # 연달아 오는 변경 이벤트를 한 번에 처리하기 위한 대기
 _FOLLOW_UP_SEC = 2.0      # 변경 이벤트 뒤 값이 늦게 바뀔 수 있어 곡 정보를 계속 다시 읽는 시간
 _REREAD_SEC = 5.0         # 변경 이벤트를 놓쳤을 때를 대비해 곡 정보를 다시 읽는 간격
+_RESTART_SEC = (2, 5, 15, 60)   # 감지가 중단됐을 때 다시 시작하기까지의 시간. 마지막 값을 되풀이
+_MAX_FAILURES = 10        # 연달아 이만큼 읽지 못하면 Windows에 처음부터 다시 연결
 
 
 @dataclass
@@ -100,6 +104,7 @@ class GsmtcWorker(QObject):
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._running = False
         self._wake: Optional[asyncio.Event] = None   # 다음 판정을 앞당기는 신호
+        self._connected = False   # 연결한 뒤 재생 정보를 한 번이라도 읽었는지
 
         # 재생 위치 추정 (자체 잠금으로 스레드 안전)
         self._tracker = PositionTracker()
@@ -153,7 +158,7 @@ class GsmtcWorker(QObject):
         asyncio.set_event_loop(self._loop)
         self._running = True
         try:
-            self._loop.run_until_complete(self._async_main())
+            self._loop.run_until_complete(self._keep_watching())
         except Exception:
             if self._running:   # 종료할 때 루프를 멈춰 생기는 오류는 정상
                 log.exception("재생 감지가 중단됨")
@@ -164,7 +169,24 @@ class GsmtcWorker(QObject):
     # 내부 async 로직
     # ------------------------------------------------------------------
 
-    async def _async_main(self):
+    async def _keep_watching(self):
+        """재생을 감지하고, 중단되면 잠시 뒤 다시 시작 (PC를 켠 직후에는 Windows가 응답하지 못할 수 있음)"""
+        failures = 0
+        while self._running:
+            self._connected = False
+            try:
+                await self._watch_media()
+            except Exception as e:
+                if self._connected:   # 한동안 되다가 중단됨
+                    failures = 0
+                seconds = _RESTART_SEC[min(failures, len(_RESTART_SEC) - 1)]
+                log.warning("재생 감지가 중단되어 다시 시작함: %s", describe(e))
+                failures += 1
+                self._sessions_dirty = True
+                await asyncio.sleep(seconds)
+
+    async def _watch_media(self):
+        """Windows에 연결해 종료할 때까지 재생을 감지. 연결하지 못하거나 계속 읽지 못하면 예외로 끝남"""
         self._wake = asyncio.Event()
         manager = await _Manager.request_async()
 
@@ -175,21 +197,27 @@ class GsmtcWorker(QObject):
         token = manager.add_sessions_changed(_on_sessions_changed)
 
         # 창 제목은 변경 이벤트가 없으므로 주기적으로 세션을 다시 판정
-        while self._running:
-            self._wake.clear()
-            pending = False
-            try:
-                pending = await self._refresh(manager)
-            except Exception:
-                log.exception("재생 정보를 읽지 못함")
-                self._sessions_dirty = True
-            await self._wait_for_change(_PENDING_POLL_SEC if pending else _POLL_SEC)
-
+        failures = 0
         try:
-            manager.remove_sessions_changed(token)
-        except Exception:
-            pass
-        self._watch([])
+            while self._running:
+                self._wake.clear()
+                pending = False
+                try:
+                    pending = await self._refresh(manager)
+                    failures, self._connected = 0, True
+                except Exception:
+                    log.exception("재생 정보를 읽지 못함")
+                    self._sessions_dirty = True
+                    failures += 1
+                    if failures >= _MAX_FAILURES:
+                        raise
+                await self._wait_for_change(_PENDING_POLL_SEC if pending else _POLL_SEC)
+        finally:
+            try:
+                manager.remove_sessions_changed(token)
+            except Exception:
+                pass
+            self._watch([])
 
     async def _wait_for_change(self, timeout: float):
         """변경 이벤트가 오거나 시간이 지날 때까지 대기"""
