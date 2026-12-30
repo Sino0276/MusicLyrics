@@ -5,15 +5,17 @@
   LyricsFetcher → lyrics_ready / plain_ready → SyncEngine.load_*
   QTimer(100ms) → _tick → SyncEngine.get_state → Overlay.update_state
 """
+import logging
 import os
 
 from PySide6.QtCore import QObject, QThread, QTimer
 from PySide6.QtWidgets import QApplication
 
 from src import log
-from src.i18n import tr
+from src.history import SettingsHistory
+from src.i18n import I18n, tr
 
-from src.config import AppConfig, save_config
+from src.config import AppConfig, save_config, set_startup_registry
 from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
@@ -29,8 +31,11 @@ from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow
 from src.ui.settings_page import provider_name
 from src.ui.tray import SystemTray
+from src.ui.undo_bar import place_of
 from src.ui.hotkeys import HotkeyManager, display_name
 from src.ui.library import confirm_refetch_chosen
+
+_logger = logging.getLogger(__name__)
 
 # 곡이 끝나기 이만큼 전에 다음 곡 검색을 준비 (초)
 _PREPARE_BEFORE_END_SEC = 20
@@ -74,7 +79,8 @@ class AppController(QObject):
         self._save_timer = QTimer()
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(500)
-        self._save_timer.timeout.connect(lambda: save_config(self._cfg))
+        self._save_timer.timeout.connect(self._save)
+        self._history = SettingsHistory(config)   # 설정 되돌리기
 
         self._wire_signals()
 
@@ -90,6 +96,7 @@ class AppController(QObject):
         self._fetcher.refetched.connect(self._on_refetched)
         # 오버레이 드래그 이동/리사이즈 완료 → 설정 창 스핀박스 동기화
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
+        self._overlay.geometry_changed.connect(self._changed_outside)
         # 번역 완료 → 오버레이 발음/번역 라벨 반영
         self._translator.translation_ready.connect(self._on_translation_ready)
         self._translator.translation_fallback.connect(self._on_translation_fallback)
@@ -115,7 +122,7 @@ class AppController(QObject):
         self._gsmtc.stop()
         self._gsmtc_thread.quit()
         self._gsmtc_thread.wait(3000)
-        save_config(self._cfg)
+        self._save()
         # 트레이 아이콘을 명시적으로 숨겨야 프로세스 종료 후 고스트 아이콘이 남지 않음
         self._tray.hide()
         QApplication.quit()
@@ -323,11 +330,78 @@ class AppController(QObject):
         except OSError:
             self._main_window.set_status(tr("log_open_failed"))
 
+    # ------------------------------------------------------------------
+    # 설정 저장과 되돌리기
+    # ------------------------------------------------------------------
+
+    def _save(self):
+        """설정 저장. 실패하면 알리고 다음 변경이나 종료 때 다시 시도"""
+        self._save_timer.stop()
+        try:
+            save_config(self._cfg)
+        except OSError as e:
+            _logger.warning("설정을 저장하지 못함: %s", log.describe(e))
+            self._main_window.show_undo_message(tr("autosave_failed"))
+
+    def settings_changed(self):
+        """관리 창이나 트레이에서 설정을 바꿈 — 되돌릴 수 있게 기록하고 잠시 뒤 저장"""
+        self._history.record()
+        self._main_window.set_can_undo(self._history.can_undo())
+        self._save_timer.start()
+
+    def _changed_outside(self):
+        """단축키나 끌기로 바꿈 — 저장만 하고 되돌리기에는 넣지 않음 (잠금을 풀 때마다 쌓이는 것을 막음)"""
+        self._history.absorb()
+        self._save_timer.start()
+
+    def undo_setting(self):
+        """마지막으로 바꾼 설정을 이전 값으로 되돌림"""
+        self._restore(self._history.undo(), "undo_done", "undo_empty")
+
+    def redo_setting(self):
+        """되돌린 설정을 다시 적용"""
+        self._restore(self._history.redo(), "redo_done", "redo_empty")
+
+    def _restore(self, paths: list[str], done: str, empty: str):
+        """설정에 넣은 값을 실제 동작과 화면에 반영하고 무엇이 바뀌었는지 안내"""
+        if not paths:
+            self._main_window.show_undo_message(tr(empty))
+            return
+        self._apply_settings(paths)
+        self._history.absorb()   # 화면 밖 좌표 보정처럼 반영하면서 바뀐 값
+        place = place_of(paths)
+        self._main_window.show_restored_setting(place)
+        self._main_window.set_can_undo(self._history.can_undo())
+        self._main_window.show_undo_message(tr(done, name=place.title()))
+        self._save_timer.start()
+
+    def _apply_settings(self, paths: list[str]):
+        """바뀐 항목마다 필요한 동작 실행. 쓸 때마다 설정을 읽는 항목(소스 순서 등)은 할 일이 없음"""
+        cfg = self._cfg
+        if "language" in paths:
+            I18n.instance().set_language(cfg.language)
+        if "launch_on_startup" in paths:
+            set_startup_registry(cfg.launch_on_startup)
+        if "allowed_services" in paths:
+            self._gsmtc.set_allowed_services(cfg.allowed_services)
+        if "lyrics.default_offset_ms" in paths:
+            self.set_default_offset(cfg.lyrics.default_offset_ms)
+        if any(path.startswith("overlay.") for path in paths):
+            self._overlay.reload_config()
+            self._show_style()
+        if any(path.startswith("translation.") for path in paths):
+            self.refresh_translation()
+        hotkeys = [path.split(".")[1] for path in paths if path.startswith("hotkeys.")]
+        for action in hotkeys:
+            self._hotkeys.change(action, getattr(cfg.hotkeys, action))
+        if hotkeys:
+            self._tray.rebuild_menu()
+
     def set_hotkey(self, action: str, hotkey: str):
         """설정에서 호출 — 단축키를 바꿔 바로 적용하고 저장"""
         self._hotkeys.change(action, hotkey)
         self._tray.rebuild_menu()   # 메뉴에 표시된 단축키 갱신
-        save_config(self._cfg)
+        self.settings_changed()
 
     def pause_hotkeys(self, paused: bool):
         """설정에서 새 단축키를 누르는 동안 전역 단축키를 멈춤"""
@@ -351,18 +425,15 @@ class AppController(QObject):
     def toggle_click_through(self):
         """단축키에서 호출 — 현재 상태 반전"""
         self.set_click_through(not self._cfg.overlay.click_through)
+        self._changed_outside()
 
     def increase_font_size(self):
-        size = min(48, self._cfg.overlay.font_size + 2)
-        self._cfg.overlay.font_size = size
-        self._overlay.set_font_size(size)
-        self._main_window.sync_state()
+        self.set_font_size(self._cfg.overlay.font_size + 2)
+        self._changed_outside()
 
     def decrease_font_size(self):
-        size = max(10, self._cfg.overlay.font_size - 2)
-        self._cfg.overlay.font_size = size
-        self._overlay.set_font_size(size)
-        self._main_window.sync_state()
+        self.set_font_size(self._cfg.overlay.font_size - 2)
+        self._changed_outside()
 
     def adjust_offset(self, delta_ms: int):
         """현재 트랙의 오프셋을 delta_ms만큼 조정하고 즉시 적용"""
@@ -377,7 +448,7 @@ class AppController(QObject):
         self._cfg.track_offsets[self._current_track_id] = new_offset
         self._sync.set_offset(new_offset)
         self._overlay.set_offset(new_offset, flash=True)
-        save_config(self._cfg)
+        self._save()
 
     def set_default_offset(self, offset_ms: int):
         """설정 스핀박스에서 호출 — 트랙별 값이 없는 현재 곡에도 즉시 적용"""
@@ -408,11 +479,15 @@ class AppController(QObject):
 
     def apply_overlay_style(self):
         """테마 페이지에서 호출 — 바뀐 모양을 적용하고 저장"""
+        self._show_style()
+        self.settings_changed()
+
+    def _show_style(self):
+        """설정의 모양을 오버레이와 열린 창에 표시"""
         self._overlay.apply_style()
         self._main_window.apply_overlay_style()
         if self._picker:
             self._picker.apply_colors()
-        self._save_timer.start()
 
     def use_look(self, choice: looks.Choice, *_):
         """트레이 메뉴에서 고른 테마로 바꿈"""
@@ -512,7 +587,7 @@ class AppController(QObject):
     def _forget_offset(self, track_id: str):
         """가사가 바뀐 곡의 싱크 오프셋을 기본값으로 되돌림"""
         if self._cfg.track_offsets.pop(track_id, None) is not None:
-            save_config(self._cfg)
+            self._save()
 
     def show_main_window(self):
         self._main_window.show_restored()

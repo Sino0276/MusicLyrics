@@ -306,6 +306,10 @@ QCheckBox::indicator:checked {{
 }}
 
 /* 버튼 */
+QPushButton:disabled {{
+    color: {c.dim};
+    background-color: transparent;
+}}
 QPushButton {{
     background-color: {c.card};
     border: 1px solid {c.border};

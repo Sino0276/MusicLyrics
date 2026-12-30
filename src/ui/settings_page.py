@@ -1,6 +1,7 @@
 """설정 페이지 — 왼쪽에서 분류를 고르면 오른쪽에 그 분류의 설정만 표시.
 
 분류를 추가하려면 _CATEGORIES에 이름을 넣고 _build_<이름>과 locales의 settings_<이름>을 만든다.
+새 설정값은 undo_bar._PLACES에도 추가해야 되돌릴 때 이름과 위치를 표시할 수 있다.
 """
 from typing import Callable
 
@@ -8,16 +9,16 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QListWidgetItem, QPushButton, QSizePolicy, QSpinBox, QWidget,
 )
 
-from src.config import AppConfig, save_config, set_startup_registry
+from src.config import AppConfig, set_startup_registry
 from src.i18n import I18n, tr
 from src.media.service_filter import SERVICES
+from src.ui.category_view import CategoryView
 from src.ui.hotkey_card import HotkeyCard
 from src.ui.overlay import MIN_H, MIN_W
-from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, scroll_column, set_state, text_style
+from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, leave_undo_to_window, text_style
 
 _CATEGORIES = ("general", "overlay", "services", "lyrics", "translation", "hotkeys")
 
@@ -39,75 +40,27 @@ def provider_name(provider: str) -> str:
     return _PROVIDER_NAMES.get(provider, provider)
 
 
-class SettingsPage(QWidget):
-    """분류별 설정. 언어를 바꾸면 MainWindow가 새로 만듦"""
+class SettingsPage(CategoryView):
+    """분류별 설정. 바꾸는 즉시 반영하고 저장하므로, 설정값을 바꾼 뒤에는 항상 changed를 보낼 것"""
 
-    saved = Signal()         # 저장 버튼을 누름
+    changed = Signal()       # 설정값이 바뀜 (이미 반영됨)
     open_themes = Signal()   # 테마 화면 열기를 누름
 
-    def __init__(self, cfg: AppConfig, controller=None, category: str = _CATEGORIES[0], parent=None):
+    def __init__(self, cfg: AppConfig, controller=None, parent=None):
         super().__init__(parent)
         self._cfg = cfg
         self._ctrl = controller
-        self._buttons: dict[str, QPushButton] = {}
-        self._stack = QStackedWidget()
-
-        menu = QWidget()
-        menu.setObjectName("categoryMenu")
-        menu.setAttribute(Qt.WA_StyledBackground)   # 오른쪽 경계선을 그리기 위해 필요
-        menu.setFixedWidth(150)
-        menu_layout = QVBoxLayout(menu)
-        menu_layout.setContentsMargins(10, 16, 10, 16)
-        menu_layout.setSpacing(4)
         for name in _CATEGORIES:
-            button = QPushButton(tr(f"settings_{name}"))
-            button.setObjectName("categoryBtn")
-            button.setCursor(Qt.PointingHandCursor)
-            button.clicked.connect(lambda _, n=name: self.show_category(n))
-            menu_layout.addWidget(button)
-            self._buttons[name] = button
-            scroll, column = scroll_column()
-            for card in getattr(self, f"_build_{name}")():
-                column.addWidget(card)
-            column.addStretch()
-            self._stack.addWidget(scroll)
-        menu_layout.addStretch()
-
-        body = QHBoxLayout()
-        body.setSpacing(0)
-        body.addWidget(menu)
-        body.addWidget(self._stack, 1)
-
-        # 저장 버튼 — 분류나 스크롤 위치와 관계없이 항상 보임
-        btn_save = QPushButton(tr("save"))
-        btn_save.setObjectName("primaryBtn")
-        btn_save.setFixedWidth(100)
-        btn_save.clicked.connect(self._save)
-        footer = QHBoxLayout()
-        footer.setContentsMargins(20, 10, 20, 10)
-        footer.addStretch()
-        footer.addWidget(btn_save)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addLayout(body, 1)
-        layout.addLayout(footer)
+            self.add_category(name, tr(f"settings_{name}"), getattr(self, f"_build_{name}")())
         ignore_wheel(self)
+        leave_undo_to_window(self)
         self.set_service_warning(False)
-        self.show_category(category)
+        self.show_category(_CATEGORIES[0])
 
-    # ── 분류 ─────────────────────────────────────────────────────────────
-
-    def category(self) -> str:
-        """보고 있는 분류"""
-        return _CATEGORIES[self._stack.currentIndex()]
-
-    def show_category(self, name: str):
-        """분류의 설정을 표시"""
-        self._stack.setCurrentIndex(_CATEGORIES.index(name))
-        for other, button in self._buttons.items():
-            set_state(button, "active", other == name)
+    def _set(self, target, name: str, value):
+        """설정 하나를 바꾸고 알림"""
+        setattr(target, name, value)
+        self.changed.emit()
 
     # ── 일반 ─────────────────────────────────────────────────────────────
 
@@ -124,7 +77,7 @@ class SettingsPage(QWidget):
 
         self._add_check(card, tr("launch_on_startup"), self._cfg.launch_on_startup, self._on_startup_toggled)
         self._add_check(card, tr("minimize_to_tray"), self._cfg.minimize_to_tray,
-                        lambda enabled: setattr(self._cfg, "minimize_to_tray", enabled))
+                        lambda enabled: self._set(self._cfg, "minimize_to_tray", enabled))
         btn_log = QPushButton(tr("open_log"))
         if self._ctrl:
             btn_log.clicked.connect(self._ctrl.open_log)
@@ -144,10 +97,11 @@ class SettingsPage(QWidget):
         """언어 전환 (→ language_changed → MainWindow가 페이지를 다시 만듦)"""
         self._cfg.language = self._cmb_lang.currentData()
         I18n.instance().set_language(self._cfg.language)
+        self.changed.emit()
 
     def _on_startup_toggled(self, enabled: bool):
-        self._cfg.launch_on_startup = enabled
         set_startup_registry(enabled)
+        self._set(self._cfg, "launch_on_startup", enabled)
 
     # ── 오버레이 ─────────────────────────────────────────────────────────
 
@@ -215,6 +169,7 @@ class SettingsPage(QWidget):
             self._ctrl.set_click_through(enabled)
         else:
             self._cfg.overlay.click_through = enabled
+        self.changed.emit()
 
     def refresh_monitors(self):
         """모니터 목록을 다시 채우고 오버레이가 있는 모니터를 선택"""
@@ -232,23 +187,27 @@ class SettingsPage(QWidget):
     def _on_monitor_selected(self, index: int):
         if self._ctrl:
             self._ctrl.move_overlay_to_screen(index)
+            self.changed.emit()
 
     def _on_overlay_size_changed(self, _value: int):
         cfg = self._cfg.overlay
         cfg.width, cfg.height = self._spn_overlay_w.value(), self._spn_overlay_h.value()
         if self._ctrl:
             self._ctrl.set_overlay_size(cfg.width, cfg.height)
+        self.changed.emit()
 
     def _on_font_size_changed(self, size: int):
         if self._ctrl:
             self._ctrl.set_font_size(size)
         else:
             self._cfg.overlay.font_size = size
+        self.changed.emit()
 
     def _on_opacity_changed(self, value: int):
         self._cfg.overlay.opacity = value / 100
         if self._ctrl:
             self._ctrl.set_overlay_opacity(value / 100)
+        self.changed.emit()
 
     def sync_overlay(self):
         """단축키나 드래그로 바뀐 오버레이 상태를 표시. 신호를 막아 다시 컨트롤러로 돌아가지 않게 함"""
@@ -285,6 +244,7 @@ class SettingsPage(QWidget):
             self._ctrl.set_allowed_services(services)
         else:
             self._cfg.allowed_services = services
+        self.changed.emit()
 
     def set_service_warning(self, visible: bool):
         """유튜브 뮤직 구분 실패 경고. 다른 분류를 보고 있어도 알 수 있게 메뉴에도 표시"""
@@ -314,11 +274,11 @@ class SettingsPage(QWidget):
 
         local = SectionCard(tr("section_local"))
         toggle = ToggleSwitch(cfg.use_local_folder)
-        toggle.toggled.connect(lambda enabled: setattr(cfg, "use_local_folder", enabled))
+        toggle.toggled.connect(lambda enabled: self._set(cfg, "use_local_folder", enabled))
         local.add_row(tr("use_local_folder"), toggle)
         self._edit_folder = QLineEdit(cfg.local_folder)
         self._edit_folder.setPlaceholderText(tr("folder_path_placeholder"))
-        self._edit_folder.textChanged.connect(lambda path: setattr(cfg, "local_folder", path))
+        self._edit_folder.textChanged.connect(lambda path: self._set(cfg, "local_folder", path))
         btn_browse = QPushButton(tr("browse"))
         btn_browse.clicked.connect(self._browse_folder)
         folder = QWidget()
@@ -340,13 +300,13 @@ class SettingsPage(QWidget):
         edit.setPlaceholderText(placeholder)
         edit.setEchoMode(QLineEdit.Password)
         edit.setFixedWidth(_FIELD_WIDTH)
-        edit.textChanged.connect(lambda key: setattr(target, name, key.strip()))
+        edit.textChanged.connect(lambda key: self._set(target, name, key.strip()))
         card.add_row(label, edit)
         return edit
 
     def _on_priority_reordered(self):
-        self._cfg.lyrics.source_priority = [
-            self._lst_priority.item(i).data(Qt.UserRole) for i in range(self._lst_priority.count())]
+        self._set(self._cfg.lyrics, "source_priority", [
+            self._lst_priority.item(i).data(Qt.UserRole) for i in range(self._lst_priority.count())])
 
     def _browse_folder(self):
         path = QFileDialog.getExistingDirectory(self, tr("use_local_folder"))
@@ -358,6 +318,7 @@ class SettingsPage(QWidget):
             self._ctrl.set_default_offset(offset_ms)
         else:
             self._cfg.lyrics.default_offset_ms = offset_ms
+        self.changed.emit()
 
     # ── 번역 ─────────────────────────────────────────────────────────────
 
@@ -372,7 +333,7 @@ class SettingsPage(QWidget):
         combo.setCurrentIndex(max(0, combo.findData(cfg.provider)))
 
         def _on_provider_changed(_index: int):
-            cfg.provider = combo.currentData()
+            self._set(cfg, "provider", combo.currentData())
             self._refresh_translation()
 
         combo.currentIndexChanged.connect(_on_provider_changed)
@@ -385,8 +346,7 @@ class SettingsPage(QWidget):
         return [card]
 
     def _refresh_translation(self):
-        """번역 설정 변경을 저장하고 현재 곡에 반영"""
-        save_config(self._cfg)
+        """번역 설정 변경을 현재 곡에 반영"""
         if self._ctrl:
             self._ctrl.refresh_translation()
 
@@ -398,7 +358,3 @@ class SettingsPage(QWidget):
             card.changed.connect(self._ctrl.set_hotkey)
             card.capturing_changed.connect(self._ctrl.pause_hotkeys)
         return [card]
-
-    def _save(self):
-        save_config(self._cfg)
-        self.saved.emit()

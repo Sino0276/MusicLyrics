@@ -11,12 +11,15 @@ from PySide6.QtWidgets import (
 from src.config import OverlayConfig, SavedTheme
 from src.i18n import I18n, tr
 from src.sync.engine import LyricState
+from src.ui.category_view import CategoryView
 from src.ui.lyrics_view import LyricsStyle, LyricsView
 from src.ui import looks, theme
 from src.ui.overlay_colors import OUTLINE_OFFSETS, PRESETS, OverlayColors
-from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, scroll_column, text_style
+from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, leave_undo_to_window, text_style
 
+_CATEGORIES = ("presets", "effects", "font", "colors")
 _PRESET_COLUMNS = 4
+_PRESET_SIZE = (108, 104)   # 창을 가장 작게 해도 네 칸이 들어가는 크기
 _COLOR_FIELDS = ("highlight", "text", "background")
 _WEIGHTS = ("regular", "current", "bold")
 _PREVIEW_LINES = 100
@@ -81,7 +84,7 @@ class PresetButton(QPushButton):
         self.setToolTip(title)   # 긴 이름은 줄여서 표시하므로
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumSize(130, 108)
+        self.setMinimumSize(*_PRESET_SIZE)
 
     def look(self) -> SavedTheme:
         return self._look
@@ -91,7 +94,7 @@ class PresetButton(QPushButton):
         base_font = QFont(p.font())
         if self._look.font_family:
             p.setFont(QFont(self._look.font_family))
-        paint_sample(p, self.rect().adjusted(3, 3, -3, -27), self._look, 14)
+        paint_sample(p, self.rect().adjusted(3, 3, -3, -27), self._look, 13)
         p.setFont(base_font)
         active = self.isChecked() or self.underMouse() or self.hasFocus()
         colors = theme.colors()
@@ -206,8 +209,8 @@ class FontCombo(QComboBox):
         super().showPopup()
 
 
-class ThemePage(QWidget):
-    """오버레이 모양 페이지. 미리 보기는 스크롤해도 위에 남아 있음"""
+class ThemePage(CategoryView):
+    """오버레이 모양 페이지. 미리 보기는 어느 분류에서나 위에 남아 있음"""
 
     changed = Signal()   # 모양이 바뀜 (설정에는 이미 반영됨)
 
@@ -218,22 +221,13 @@ class ThemePage(QWidget):
         self._presets: dict[str, PresetButton] = {}
         self._saved: dict[str, SavedThemeButton] = {}
         self._color_buttons: dict[str, QPushButton] = {}
-        scroll, column = scroll_column()
-        column.addWidget(self._build_presets())
-        column.addWidget(self._build_animation())
-        column.addWidget(self._build_font())
-        column.addWidget(self._build_custom())
-        column.addStretch()
         self._preview = OverlayPreview(cfg)
-        top = QVBoxLayout()
-        top.setContentsMargins(20, 16, 20, 0)
-        top.addWidget(self._preview)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addLayout(top)
-        layout.addWidget(scroll, 1)
+        self.set_header(self._preview)
+        for name in _CATEGORIES:
+            self.add_category(name, tr(f"theme_menu_{name}"), [getattr(self, f"_build_{name}")()])
         ignore_wheel(self)
+        leave_undo_to_window(self)
+        self.show_category(_CATEGORIES[0])
         self.refresh()
 
     def _build_presets(self) -> SectionCard:
@@ -247,7 +241,7 @@ class ThemePage(QWidget):
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setSpacing(10)
         self._btn_save = QPushButton(tr("theme_save"))
-        self._btn_save.setMinimumSize(130, 108)
+        self._btn_save.setMinimumSize(*_PRESET_SIZE)
         self._btn_save.setCursor(Qt.PointingHandCursor)
         self._btn_save.setObjectName("saveThemeBtn")
         self._btn_save.clicked.connect(self._save_look)
@@ -257,7 +251,7 @@ class ThemePage(QWidget):
 
     def _fill_grid(self):
         """기본 테마, 내 테마, 저장 버튼 순서로 다시 배치"""
-        for button in self._buttons():
+        for button in self._theme_buttons():
             self._grid.removeWidget(button)
             button.hide()
             button.deleteLater()
@@ -273,14 +267,14 @@ class ThemePage(QWidget):
                 presets.append(button)
             button.clicked.connect(lambda _, c=choice: self._use(c))
         self._presets = dict(zip(PRESETS, presets))
-        for i, button in enumerate([*self._buttons(), self._btn_save]):
+        for i, button in enumerate([*self._theme_buttons(), self._btn_save]):
             self._grid.addWidget(button, i // _PRESET_COLUMNS, i % _PRESET_COLUMNS)
 
-    def _buttons(self) -> list[PresetButton]:
+    def _theme_buttons(self) -> list[PresetButton]:
         """테마 버튼을 목록 순서대로"""
         return [*self._presets.values(), *self._saved.values()]
 
-    def _build_custom(self) -> SectionCard:
+    def _build_colors(self) -> SectionCard:
         """항목별 색 바꾸기"""
         card = SectionCard(tr("theme_custom"))
         for name in _COLOR_FIELDS:
@@ -315,7 +309,7 @@ class ThemePage(QWidget):
         card.add_row(tr("theme_weight"), self._cmb_weight)
         return card
 
-    def _build_animation(self) -> SectionCard:
+    def _build_effects(self) -> SectionCard:
         """줄 전환 애니메이션 켜기와 강도, 위아래 흐리게"""
         card = SectionCard(tr("theme_animation_section"))
         self._toggle_animation = ToggleSwitch(self._cfg.line_animation)
@@ -407,7 +401,7 @@ class ThemePage(QWidget):
 
     def refresh(self):
         """현재 모양을 버튼, 글꼴 칸, 미리 보기에 반영 (트레이에서 바꿨을 때도 호출됨)"""
-        for button, chosen in zip(self._buttons(), looks.selected(self._cfg, self._choices)):
+        for button, chosen in zip(self._theme_buttons(), looks.selected(self._cfg, self._choices)):
             button.setChecked(chosen)
         self._cmb_font.select(self._cfg.font_family)
         self._cmb_weight.blockSignals(True)

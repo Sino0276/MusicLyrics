@@ -40,6 +40,7 @@ src/
 ├── log.py                   # 오류 기록 파일 설정 (app.log), describe(오류)
 ├── protect.py               # API 키 암호화 (Windows DPAPI)
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
+├── history.py               # SettingsHistory: 설정 되돌리기 (전체를 비교해 바뀐 항목만 기록)
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
 │   ├── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
@@ -70,17 +71,19 @@ src/
 │   └── engine.py            # SyncEngine: bisect로 position → LyricState 매핑
 └── ui/
     ├── theme.py             # 관리 창의 색(WindowColors, 오버레이 테마에서 계산)과 스타일시트
-    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel, scroll_column, ignore_wheel, text_style, set_state
+    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel, scroll_column, ignore_wheel, leave_undo_to_window, text_style, set_state
     ├── overlay.py           # LyricsOverlay: 클릭 투과 + 항상 위 반투명 창 (가사는 lyrics_view.py가 그림)
     ├── lyrics_view.py       # LyricsView: 가사 그리기, 현재 줄 따라가기, 줄 전환 애니메이션 (오버레이·Now Playing·미리 보기 공용)
     ├── overlay_colors.py    # 오버레이 테마 목록(PRESETS)과 글자·배경색 규칙
     ├── looks.py             # 고를 수 있는 모양(기본 테마 + 내 테마)의 목록과 적용 (테마 화면·트레이 공용)
-    ├── theme_page.py        # ThemePage: 테마, 색, 글꼴, 애니메이션 설정과 미리 보기
+    ├── theme_page.py        # ThemePage: 분류(테마·애니메이션·글꼴·색)별 모양 설정과 미리 보기
     ├── help_page.py         # HelpPage: 주제별 도움말 (글은 locales의 help_*)
     ├── lazy_list.py         # LazyRowList: 보이는 줄의 위젯만 만드는 목록
     ├── library.py           # LibraryPage: 저장된 가사 목록, 재검색·가사 고르기 버튼
     ├── lyrics_picker.py     # LyricsPicker: 가사 직접 고르기 창 (검색어 수정, 미리 보기)
     ├── main_window.py       # MainWindow: 사이드바 네비 + 상단 곡 정보 + 페이지 전환
+    ├── category_view.py     # CategoryView: 왼쪽 분류 메뉴 + 카드 (설정·테마 화면의 바탕)
+    ├── undo_bar.py          # UndoBar: 자동 저장 안내와 되돌리기 버튼, 설정 항목이 있는 화면 표(_PLACES)
     ├── settings_page.py     # SettingsPage: 분류(일반·오버레이·재생 서비스·가사 검색·번역·단축키)별 설정
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
     ├── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키 등록·변경
@@ -124,6 +127,10 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 창에 바로 그리면 배경까지 흐려지므로 `LyricsView._layer`에 따로 그림. 외곽선도 여기서 먼저 넣음
 - **관리 창 색**: 위젯에 색을 직접 적지 않음. 글자는 `text_style(위젯, 역할, 크기)`, 상태는 `set_state`, 직접 그리는 위젯은 `theme.colors()`를 사용. 기본 테마는 원래 색 그대로이고, 다른 테마는 `window_colors`가 읽을 수 있는 명암비로 맞춤
 - **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
+- **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음
+- **설정 되돌리기**: 설정·테마 화면에서만 Ctrl+Z / Ctrl+Y. 설정 항목을 추가하면 `undo_bar._PLACES`에 넣고(빠지면 테스트 실패), 바꿀 때 실행할 동작이 있으면 `AppController._apply_settings`에도 추가. 되돌린 뒤에는 두 화면을 새로 만들어 값을 표시
+- **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
+- **트레이 테마 아이콘**: `tray._theme_icon`이 현재 가사·나머지 글자·배경 색을 그림. 메뉴 아이콘은 스타일시트로 키울 수 없어 `_ThemeMenuStyle` 사용
 - **휠**: 숫자 칸·목록·막대가 있는 페이지는 다 만든 뒤 `ignore_wheel(page)` 호출. 휠로 페이지를 넘기다가 값이 바뀌는 것을 막음
 - **글꼴 목록**: `FontCombo`가 처음 열 때 채움. 미리 채우면 앱 시작이 0.8초 느려졌음
 - **긴 목록**: 줄마다 위젯이 있는 목록은 `LazyRowList` 사용. 모두 만들면 435곡에서 글자를 칠 때마다 1.7초 멈췄음

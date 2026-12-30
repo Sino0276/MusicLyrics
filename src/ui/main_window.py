@@ -4,7 +4,7 @@
 설정 페이지처럼 위젯이 많은 경우 재빌드 방식, 단순 레이블은 ref 추적 방식으로 처리.
 """
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QLabel, QStackedWidget,
 )
@@ -19,10 +19,12 @@ from src.ui.library import LibraryPage
 from src.ui.lyrics_view import LyricsStyle, LyricsView, motion_of
 from src.ui.settings_page import SettingsPage
 from src.ui.theme_page import ThemePage
+from src.ui.undo_bar import Place, UndoBar
 
 _LYRICS_FONT_SIZE = 16   # Now Playing 화면의 가사 크기 (pt)
 
 _NAV_IDS = ["now_playing", "library", "settings", "themes", "help"]
+_UNDO_PAGES = ("settings", "themes")   # Ctrl+Z로 설정을 되돌리는 화면
 _NAV_ICONS = ["♫", "☰", "⚙", "◉", "?"]
 
 
@@ -45,6 +47,7 @@ class MainWindow(QMainWindow):
         self._page_library: LibraryPage | None = None
         self._page_settings: SettingsPage | None = None
         self._page_themes: ThemePage | None = None
+        self._undo_shortcuts: list[QShortcut] = []
         self._service_warning = False   # 유튜브 뮤직 구분 실패 표시 (페이지를 다시 만들어도 유지)
 
         self.setWindowTitle(tr("app_title"))
@@ -86,6 +89,18 @@ class MainWindow(QMainWindow):
         self._stack = QStackedWidget()
         self._rebuild_pages()
         content_layout.addWidget(self._stack, 1)
+
+        # 설정과 테마 화면 아래의 되돌리기 줄. 누른 뒤 화면을 다시 만들어도 남도록 페이지 밖에 둠
+        self._undo_bar = UndoBar()
+        if self._ctrl:
+            self._undo_bar.undo_clicked.connect(self._ctrl.undo_setting)
+            for key, action in ((QKeySequence.Undo, self._ctrl.undo_setting),
+                                (QKeySequence.Redo, self._ctrl.redo_setting)):
+                shortcut = QShortcut(self)
+                shortcut.setKeys(QKeySequence.keyBindings(key))
+                shortcut.activated.connect(action)
+                self._undo_shortcuts.append(shortcut)
+        content_layout.addWidget(self._undo_bar)
 
         root_layout.addWidget(content_frame, 1)
 
@@ -188,17 +203,21 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_page_settings(self) -> SettingsPage:
-        """설정 페이지. 다시 만들 때는 보고 있던 분류를 유지"""
-        opened = {"category": self._page_settings.category()} if self._page_settings else {}
-        page = SettingsPage(self._cfg, self._ctrl, **opened)
+        """설정 페이지. 다시 만들 때는 보고 있던 위치를 유지"""
+        page = SettingsPage(self._cfg, self._ctrl)
+        if self._page_settings:
+            page.restore_place(self._page_settings)
         page.set_service_warning(self._service_warning)
         page.open_themes.connect(lambda: self._switch_page("themes"))
-        page.saved.connect(lambda: self._lbl_status.setText(tr("status_saved")))
+        if self._ctrl:
+            page.changed.connect(self._ctrl.settings_changed)
         return page
 
     def _build_page_themes(self) -> ThemePage:
         """테마 페이지 — 모양을 바꾸면 오버레이에 바로 적용"""
         page = ThemePage(self._cfg.overlay)
+        if self._page_themes:
+            page.restore_place(self._page_themes)
         if self._ctrl:
             page.changed.connect(self._ctrl.apply_overlay_style)
         return page
@@ -223,6 +242,7 @@ class MainWindow(QMainWindow):
             btn.setToolTip(tr(f"nav_{page_id}"))
         self._btn_pick.setText(tr("picker_open"))
         self._btn_retranslate.setText(tr("retranslate"))
+        self._undo_bar.retranslate()
 
         # Now Playing 패널 (트랙 없을 때만 no_track 표시)
         if not self._has_track:
@@ -252,6 +272,11 @@ class MainWindow(QMainWindow):
         page = self._pages.get(page_id)
         if page:
             self._stack.setCurrentWidget(page)
+        # 다른 화면에서는 보이지 않는 설정이 바뀌지 않게 하고, 검색칸의 Ctrl+Z를 그대로 쓸 수 있게 함
+        undoable = page_id in _UNDO_PAGES
+        self._undo_bar.setVisible(undoable)
+        for shortcut in self._undo_shortcuts:
+            shortcut.setEnabled(undoable)
         if page_id == "library" and self._page_library:
             self._page_library.refresh()
         elif page_id == "help":
@@ -282,6 +307,30 @@ class MainWindow(QMainWindow):
     def sync_state(self):
         """단축키/드래그 조작 후 설정 화면을 현재 상태로 동기화"""
         self._page_settings.sync_overlay()
+
+    def set_can_undo(self, enabled: bool):
+        """되돌릴 설정이 있는지 버튼에 반영"""
+        self._undo_bar.set_can_undo(enabled)
+
+    def show_undo_message(self, text: str):
+        """설정 화면 아래에 결과를 잠시 표시"""
+        self._undo_bar.show_message(text)
+
+    def show_restored_setting(self, place: Place):
+        """되돌린 값을 다시 읽어 표시하고, 그 항목이 있는 화면으로 이동"""
+        self._stack.setFocus()   # 사라지는 입력칸 대신 다음 입력칸으로 커서가 넘어가지 않게 함
+        for page_id, build in (("settings", self._build_page_settings), ("themes", self._build_page_themes)):
+            old = self._pages[page_id]
+            page = build()
+            self._stack.addWidget(page)
+            self._pages[page_id] = page
+            setattr(self, f"_page_{page_id}", page)
+            self._stack.removeWidget(old)
+            old.deleteLater()
+        page = self._pages[place.page]
+        if page.category() != place.category:
+            page.show_category(place.category)
+        self._switch_page(place.page)
 
     def changeEvent(self, event):
         """"트레이로 최소화"를 켰으면 최소화할 때 작업 표시줄에도 남기지 않음"""

@@ -32,7 +32,9 @@ def png() -> bytes:
     return buffer.data().data()
 
 
-class AppTest(CacheCase):
+class AppCase(CacheCase):
+    """감지와 검색 없이 화면만 연결한 앱"""
+
     def setUp(self):
         super().setUp()
         patcher = mock.patch.object(fetcher_module, "_WARM_UPS", {})
@@ -52,6 +54,7 @@ class AppTest(CacheCase):
         self.addCleanup(self._close)
 
     def _close(self):
+        self.app._save_timer.stop()   # 끝난 검사의 설정이 나중에 저장되지 않게 함
         self.app._translator.shutdown()
         self.overlay.hide()
         self.window.deleteLater()
@@ -62,6 +65,8 @@ class AppTest(CacheCase):
         self.app._on_track_changed(track)
         return track
 
+
+class AppTest(AppCase):
     def test_settings_cards_do_not_spread(self):
         """창을 크게 늘려도 설정 카드의 높이와 간격은 그대로"""
         def heights():
@@ -83,15 +88,13 @@ class AppTest(CacheCase):
         self.window.show()
         self.addCleanup(self.window.hide)
         settings = self.window._page_settings
-        for page_id in ("general", "overlay", "lyrics", "translation", "themes"):
-            if page_id == "themes":
-                self.window._switch_page("themes")
-                page = self.window._page_themes
-            else:
-                settings.show_category(page_id)
-                page = settings._stack.currentWidget()
-                page.widget().setMinimumHeight(1500)   # 짧은 분류도 스크롤되게 함
-            scroll = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
+        themes = self.window._page_themes
+        for view, page_id in [*((settings, name) for name in ("general", "overlay", "lyrics", "translation")),
+                              *((themes, name) for name in ("effects", "font", "colors"))]:
+            self.window._switch_page("settings" if view is settings else "themes")
+            view.show_category(page_id)
+            page = scroll = view._stack.currentWidget()
+            page.widget().setMinimumHeight(1500)   # 짧은 분류도 스크롤되게 함
             bar = scroll.verticalScrollBar()
             QTest.qWait(1)
             inputs = [w for kind in (QSpinBox, QComboBox, QSlider) for w in page.findChildren(kind)]
@@ -325,6 +328,7 @@ class AppTest(CacheCase):
     def test_changed_shortcut_is_shown_everywhere(self):
         with mock.patch("src.ui.hotkeys.keyboard"), mock.patch("src.app.save_config") as save:
             self.app.set_hotkey("choose_lyrics", "ctrl+alt+g")
+            QTest.qWait(700)
             save.assert_called_once()
         self.assertIn("Ctrl+Alt+G", self.app._tray._track_actions[0].text())
         self.app._on_fetch_failed(self._play("곡").track_id())

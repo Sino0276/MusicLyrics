@@ -1,8 +1,8 @@
 """공용 커스텀 위젯"""
 from PySide6.QtCore import QEvent, QObject, Qt, Signal, QSize
-from PySide6.QtGui import QPainter, QColor, QPixmap
+from PySide6.QtGui import QKeySequence, QPainter, QColor, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QComboBox, QFrame, QScrollArea, QSlider,
+    QAbstractSpinBox, QComboBox, QFrame, QLineEdit, QScrollArea, QSlider,
     QWidget, QLabel, QHBoxLayout, QVBoxLayout,
     QPushButton, QSizePolicy,
 )
@@ -56,6 +56,26 @@ def ignore_wheel(page: QWidget):
     """페이지를 휠로 넘기다가 숫자 칸·목록·막대의 값이 바뀌지 않게 함. 페이지를 다 만든 뒤에 호출"""
     guard = _WheelGuard(page)
     for kind in (QAbstractSpinBox, QComboBox, QSlider):
+        for widget in page.findChildren(kind):
+            widget.installEventFilter(guard)
+
+
+class _UndoGuard(QObject):
+    """입력칸의 자체 되돌리기를 막아 창의 단축키가 대신 실행되게 함"""
+
+    def eventFilter(self, _obj, event):
+        if event.type() == QEvent.ShortcutOverride and (
+                event.matches(QKeySequence.Undo) or event.matches(QKeySequence.Redo)):
+            event.ignore()
+            return True
+        return False
+
+
+def leave_undo_to_window(page: QWidget):
+    """입력칸에 커서가 있어도 Ctrl+Z가 설정 되돌리기로 동작하게 함. 페이지를 다 만든 뒤에 호출.
+    특히 가려진 입력칸(API 키)의 자체 되돌리기는 내용을 모두 지우므로 그대로 두면 안 됨"""
+    guard = _UndoGuard(page)
+    for kind in (QLineEdit, QAbstractSpinBox):
         for widget in page.findChildren(kind):
             widget.installEventFilter(guard)
 
