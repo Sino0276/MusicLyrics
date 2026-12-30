@@ -135,7 +135,7 @@ packaging/build_exe.py       # 배포용 실행 파일 만들기 (PyInstaller)
 
 ## 기술 스택
 
-Python 3.14 · PySide6 · winrt(GSMTC) · keyboard · requests · beautifulsoup4 · syncedlyrics
+Python 3.14 · PySide6 · winrt(GSMTC) · requests · beautifulsoup4 · syncedlyrics
 
 ---
 

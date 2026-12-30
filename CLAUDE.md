@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 현재 PC에서 재생 중인 음악을 감지해, 화면 위에 **클릭 투과(click-through)·항상 위(always-on-top)** 오버레이로 가사를 음악 흐름에 맞춰 실시간 트래킹하며 표시하는 Windows 전용 데스크톱 앱.
 
-**기술 스택**: Python 3.14 · PySide6 6.11 · winrt 4 (winsdk는 Python 3.13부터 설치 파일이 없어 사용하지 않음) · keyboard · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
+**기술 스택**: Python 3.14 · PySide6 6.11 · winrt 4 (winsdk는 Python 3.13부터 설치 파일이 없어 사용하지 않음) · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
 
 ## 개발 명령
 
@@ -94,7 +94,7 @@ src/
     ├── undo_bar.py          # UndoBar: 자동 저장 안내와 되돌리기 버튼, 설정 항목이 있는 화면 표(_PLACES)
     ├── settings_page.py     # SettingsPage: 분류(일반·오버레이·재생 서비스·가사 검색·번역·단축키)별 설정
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
-    ├── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키 등록·변경
+    ├── hotkeys.py           # HotkeyManager: Windows RegisterHotKey로 전역 단축키 등록·변경
     └── hotkey_card.py       # HotkeyCard: 설정에서 키를 눌러 단축키 바꾸기
 tests/                       # 자동 테스트 (표준 unittest). __init__.py가 설정·캐시 경로를 임시 폴더로 바꾸고 접속을 차단
 ```
@@ -139,6 +139,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **Google 번역 바꾸기**: 번역은 만든 서비스(`translations.provider`)와 함께 저장. `google`로 저장된 곡은 재생할 때 저장된 번역을 먼저 보여 주고, 선택한 서비스로만 다시 번역해 바꿈(`LyricsTranslator._upgrade`). 실패해도 알리지 않음. `provider`가 NULL이면 어디서 번역했는지 모르므로 그대로 둠
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
+- **단축키는 Windows에 등록**: 키보드 입력을 직접 받아 눌린 키를 기억하는 방식(keyboard 라이브러리)은 뗐다는 신호를 놓친 키가 하나만 있어도 모든 단축키가 듣지 않으므로 사용하지 말 것. 등록한 키는 다른 프로그램에 전달되지 않고, 다른 프로그램이 먼저 등록한 키는 쓸 수 없음(app.log에 기록)
 - **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것
 - **오버레이 색**: `OverlayColors`에서만 만들고 색을 직접 적지 않음. 오버레이에 새 라벨을 추가하면 `apply_style`에서도 다시 칠할 것. 테마 추가는 `PRESETS` 한 줄과 locales의 `theme_<이름>`
 - **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달

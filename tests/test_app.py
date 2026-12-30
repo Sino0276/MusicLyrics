@@ -409,7 +409,7 @@ class AppTest(AppCase):
         picker.close()
 
     def test_changed_shortcut_is_shown_everywhere(self):
-        with mock.patch("src.ui.hotkeys.keyboard"), mock.patch("src.app.save_config") as save:
+        with mock.patch("src.ui.hotkeys._user32"), mock.patch("src.app.save_config") as save:
             self.app.set_hotkey("choose_lyrics", "ctrl+alt+g")
             QTest.qWait(700)
             save.assert_called_once()
