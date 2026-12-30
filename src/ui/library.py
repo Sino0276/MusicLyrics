@@ -1,17 +1,21 @@
 """가사 캐시 라이브러리 페이지 — 검색, 삭제, 재검색"""
 import datetime
 
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QSizePolicy,
+    QLineEdit, QMessageBox, QSizePolicy,
 )
 
 from src.i18n import tr
 from src.lyrics import cache as lyric_cache
+from src.media.base import TrackInfo
+from src.ui.lazy_list import LazyRowList
 from src.ui.theme import (
     ACCENT, ACCENT_BLUE, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_DIM, BORDER, BG_CARD,
 )
+
+_ROW_HEIGHT = 52
 
 # 소스의 짧은 이름 (가사 고르기 창과 함께 사용)
 SOURCE_LABELS = {
@@ -46,6 +50,7 @@ class LibraryPage(QWidget):
         super().__init__(parent)
         self._ctrl = controller
         self._current_track_id: str | None = None
+        self._rows: list[dict] = []   # 저장된 전체 목록
         self._build_ui()
 
     # ── UI 구성 ──────────────────────────────────────────────────────────
@@ -63,7 +68,7 @@ class LibraryPage(QWidget):
 
         self._search = QLineEdit()
         self._search.setPlaceholderText(tr("lib_search_placeholder"))
-        self._search.textChanged.connect(self._on_search_changed)
+        self._search.textChanged.connect(lambda _: self._show_rows())
         tl.addWidget(self._search, 1)
 
         self._lbl_count = QLabel("")
@@ -105,54 +110,38 @@ class LibraryPage(QWidget):
         layout.addWidget(self._lbl_message)
 
         # 항목 리스트
-        self._list = QListWidget()
-        self._list.setSpacing(2)
+        self._list = LazyRowList(self._make_row_widget, _ROW_HEIGHT)
         self._list.setStyleSheet(
-            f"QListWidget {{ background: transparent; border: none; }}"
-            f"QListWidget::item {{ background: {BG_CARD}; border: 1px solid {BORDER};"
+            f"QListView {{ background: transparent; border: none; }}"
+            f"QListView::item {{ background: {BG_CARD}; border: 1px solid {BORDER};"
             f" border-radius: 6px; padding: 0; margin: 1px 0; }}"
-            f"QListWidget::item:hover {{ border-color: {ACCENT_BLUE}; }}"
+            f"QListView::item:hover {{ border-color: {ACCENT_BLUE}; }}"
         )
         layout.addWidget(self._list, 1)
 
     # ── 데이터 로드 ──────────────────────────────────────────────────────
 
     def refresh(self):
-        """캐시 데이터 다시 로드"""
-        self._on_search_changed(self._search.text())
+        """저장된 목록을 다시 읽음. 보고 있던 위치는 유지"""
+        self._rows = lyric_cache.list_all()
+        for data in self._rows:
+            data["search_key"] = data["track_id"].replace("::", " ").casefold()
+        self._show_rows(keep_position=True)
 
-    def _on_search_changed(self, text: str):
-        rows = lyric_cache.list_all(text.strip())
-        self._populate(rows)
+    def _show_rows(self, keep_position: bool = False):
+        """검색어의 단어가 제목이나 가수에 모두 들어 있는 곡만 표시 (단어 순서는 상관없음)"""
+        words = self._search.text().casefold().split()
+        rows = [data for data in self._rows if all(word in data["search_key"] for word in words)]
+        self._list.set_rows(rows, keep_position)
+        total = len(self._rows)
+        self._lbl_count.setText(f"{len(rows)} / {total}" if words else tr("lib_count", n=total))
 
-    def _populate(self, rows: list[dict]):
-        self._list.clear()
-        for data in rows:
-            self._add_row(data)
-        total = lyric_cache.count()
-        shown = len(rows)
-        if self._search.text().strip():
-            self._lbl_count.setText(f"{shown} / {total}")
-        else:
-            self._lbl_count.setText(tr("lib_count", n=total))
-
-    def _add_row(self, data: dict):
+    def _make_row_widget(self, data: dict) -> QWidget:
+        """곡 하나의 줄 — 제목, 가수, 가사 정보, 버튼"""
         track_id = data["track_id"]
-        parts = track_id.split("::", 1)
-        artist = parts[0].title() if len(parts) > 1 else ""
-        title = parts[1].title() if len(parts) > 1 else track_id
+        track = TrackInfo.from_track_id(track_id)
+        artist, title = track.artist.title(), track.title.title()
 
-        row_w = self._make_row_widget(track_id, artist, title, data)
-
-        item = QListWidgetItem()
-        item.setSizeHint(QSize(0, 52))
-        item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
-        self._list.addItem(item)
-        self._list.setItemWidget(item, row_w)
-
-    def _make_row_widget(
-        self, track_id: str, artist: str, title: str, data: dict
-    ) -> QWidget:
         w = QWidget()
         w.setStyleSheet("background: transparent;")
         hl = QHBoxLayout(w)
@@ -296,4 +285,6 @@ class LibraryPage(QWidget):
 
     def set_current_track_id(self, track_id: str | None):
         """현재 재생 중인 트랙 ID 갱신 — 재검색 버튼 강조에 사용"""
-        self._current_track_id = track_id
+        if track_id != self._current_track_id:
+            self._current_track_id = track_id
+            self._list.refresh_widgets()

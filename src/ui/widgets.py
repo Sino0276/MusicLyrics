@@ -2,11 +2,28 @@
 from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QPainter, QColor, QPixmap
 from PySide6.QtWidgets import (
+    QFrame, QScrollArea,
     QWidget, QLabel, QHBoxLayout, QVBoxLayout,
     QPushButton, QSizePolicy,
 )
 
-from src.ui.theme import ACCENT, BG_CARD, BORDER, TEXT_PRIMARY, TEXT_SECONDARY
+from src.ui.theme import ACCENT, BG_CARD, BG_DARK, BORDER, TEXT_PRIMARY, TEXT_SECONDARY
+
+
+def scroll_column() -> tuple[QScrollArea, QVBoxLayout]:
+    """카드를 위에서부터 쌓는 세로 스크롤 영역과 그 안의 레이아웃"""
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    container = QWidget()
+    container.setObjectName("scrollContent")
+    container.setStyleSheet(f"#scrollContent {{ background-color: {BG_DARK}; }}")
+    column = QVBoxLayout(container)
+    column.setContentsMargins(20, 20, 20, 20)
+    column.setSpacing(14)
+    scroll.setWidget(container)
+    return scroll, column
 
 
 class ToggleSwitch(QWidget):

@@ -7,7 +7,7 @@
 - 언어 다를 때: 원본 아래에 발음(히라가나/병음) + 번역 표시
 """
 from PySide6.QtCore import Qt, QPoint, QSize, QRect, QTimer, Signal, QEvent
-from PySide6.QtGui import QPainter, QColor, QPainterPath, QPen, QGuiApplication
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QGuiApplication
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QScrollArea, QPushButton, QSizePolicy,
 )
@@ -15,13 +15,14 @@ from PySide6.QtWidgets import (
 from src.config import OverlayConfig
 from src.i18n import tr
 from src.sync.engine import LyricState
-from src.ui.theme import ACCENT
+from src.ui.overlay_colors import OutlineEffect, OverlayColors, css
 
 _GRIP_SIZE = 18
 MIN_W = 200
 MIN_H = 80
 _OFFSET_FLASH_MS = 1800   # 오프셋 조정 직후 강조 표시 시간
 _NOTICE_MS = 3500         # 안내 문구 표시 시간
+_MIN_GRAB_ALPHA = 40       # 잠금을 푼 동안 배경의 최소 불투명도 (0~255)
 
 
 class LyricsOverlay(QWidget):
@@ -33,6 +34,8 @@ class LyricsOverlay(QWidget):
     def __init__(self, cfg: OverlayConfig, parent=None):
         super().__init__(parent)
         self._cfg = cfg
+        self._colors = OverlayColors(cfg.theme)
+        self._placeholder: tuple | None = None   # 가사 대신 표시 중인 안내 (글, 종류, 덧붙인 안내)
         self._click_through = cfg.click_through
         self._current_idx: int = -1
         self._progress: float | None = None   # 싱크 없는 가사의 어림 위치 (0~1)
@@ -93,9 +96,6 @@ class LyricsOverlay(QWidget):
         # 트랙 이름 (상단 고정)
         self._lbl_track = QLabel("")
         self._lbl_track.setAlignment(Qt.AlignCenter)
-        self._lbl_track.setStyleSheet(
-            "color: rgba(230,237,243,0.55); font-size: 11px;"
-        )
         outer.addWidget(self._lbl_track)
 
         # 싱크 오프셋 표시 (적용 중일 때만 노출)
@@ -132,21 +132,33 @@ class LyricsOverlay(QWidget):
         outer.addWidget(self._scroll)
 
         # 트래킹 복귀 버튼 (절대 위치, 스크롤 모드에서만 표시)
-        self._btn_back = QPushButton("◎  현재로", self)
+        self._btn_back = QPushButton(self)
         self._btn_back.setFixedHeight(26)
         self._btn_back.setCursor(Qt.PointingHandCursor)
         self._btn_back.clicked.connect(self._restore_tracking)
-        self._btn_back.setStyleSheet(
-            f"QPushButton {{"
-            f"  background: rgba(0,230,118,0.15); color: {ACCENT};"
-            f"  border: 1px solid rgba(0,230,118,0.4); border-radius: 12px;"
-            f"  font-size: 11px; padding: 0 14px;"
-            f"}}"
-            f"QPushButton:hover {{ background: rgba(0,230,118,0.30); }}"
-        )
         self._btn_back.hide()
 
         self._show_placeholder("♫")
+        self.apply_theme()
+
+    def apply_theme(self):
+        """설정의 테마 색을 다시 읽어 표시 중인 모든 글자와 배경에 적용"""
+        self._colors = OverlayColors(self._cfg.theme)
+        colors = self._colors
+        self._lbl_track.setStyleSheet(f"color: {css(colors.text(0.55))}; font-size: 11px;")
+        self._style_offset(strong=self._offset_timer.isActive())
+        self._btn_back.setStyleSheet(
+            f"QPushButton {{"
+            f"  background: {css(colors.highlight(0.15))}; color: {css(colors.highlight())};"
+            f"  border: 1px solid {css(colors.highlight(0.4))}; border-radius: 12px;"
+            f"  font-size: 11px; padding: 0 14px;"
+            f"}}"
+            f"QPushButton:hover {{ background: {css(colors.highlight(0.30))}; }}"
+        )
+        for widget in (self._lbl_track, self._lbl_offset, self._scroll):
+            widget.setGraphicsEffect(OutlineEffect(colors.outline(), widget) if colors.see_through else None)
+        self._reapply_all_styles()
+        self.update()
 
     def _reposition_btn(self):
         """창 크기 변경 시 복귀 버튼 위치 재계산 (하단 중앙)"""
@@ -162,6 +174,7 @@ class LyricsOverlay(QWidget):
         self._line_labels = []
         self._pron_labels = []
         self._trans_labels = []
+        self._placeholder = None
         while self._lyrics_layout.count():
             item = self._lyrics_layout.takeAt(0)
             if item.widget():
@@ -170,12 +183,13 @@ class LyricsOverlay(QWidget):
     def _show_placeholder(self, text: str, style: str = "accent", hint: str = ""):
         """중앙 안내 텍스트 (style: 'accent' | 'muted' | 'error'). hint는 바로 아래에 작게 표시"""
         self._clear_labels()
+        self._placeholder = (text, style, hint)
         if style == "muted":
-            color = "rgba(230,237,243,0.45)"
+            color = css(self._colors.text(0.45))
         elif style == "error":
             color = "rgba(255,90,90,0.75)"
         else:
-            color = ACCENT
+            color = css(self._colors.highlight())
         lbl = QLabel(text)
         lbl.setAlignment(Qt.AlignCenter)
         lbl.setStyleSheet(
@@ -189,41 +203,44 @@ class LyricsOverlay(QWidget):
             lbl_hint = QLabel(hint)
             lbl_hint.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
             lbl_hint.setWordWrap(True)
-            lbl_hint.setStyleSheet("color: rgba(230,237,243,0.55); font-size: 12px;")
+            lbl_hint.setStyleSheet(f"color: {css(self._colors.text(0.55))}; font-size: 12px;")
             self._lyrics_layout.addWidget(lbl_hint)
 
     # ── 스타일 ───────────────────────────────────────────────────────────
 
     def _style_current(self) -> str:
         s = self._cfg.font_size
-        return f"color: {ACCENT}; font-size: {s}pt; font-weight: bold; padding: 4px 0 1px 0;"
+        return f"color: {css(self._colors.highlight())}; font-size: {s}pt; font-weight: bold; padding: 4px 0 1px 0;"
 
     def _style_adjacent(self) -> str:
         s = max(10, self._cfg.font_size - 2)
-        return f"color: rgba(230,237,243,0.50); font-size: {s}pt; padding: 3px 0 1px 0;"
+        return f"color: {css(self._colors.text(0.50))}; font-size: {s}pt; padding: 3px 0 1px 0;"
 
     def _style_normal(self) -> str:
         s = max(10, self._cfg.font_size - 3)
-        return f"color: rgba(230,237,243,0.27); font-size: {s}pt; padding: 2px 0 1px 0;"
+        return f"color: {css(self._colors.text(0.27))}; font-size: {s}pt; padding: 2px 0 1px 0;"
 
     def _style_pron(self) -> str:
         s = max(9, self._cfg.font_size - 4)
-        return f"color: rgba(230,237,243,0.32); font-size: {s}pt; padding: 0;"
+        return f"color: {css(self._colors.text(0.32))}; font-size: {s}pt; padding: 0;"
 
     def _style_pron_current(self) -> str:
         s = max(9, self._cfg.font_size - 4)
-        return f"color: rgba(0,230,118,0.60); font-size: {s}pt; padding: 0;"
+        return f"color: {css(self._colors.highlight(0.60))}; font-size: {s}pt; padding: 0;"
 
     def _style_trans(self) -> str:
         s = max(9, self._cfg.font_size - 3)
-        return f"color: rgba(230,237,243,0.30); font-size: {s}pt; padding: 0 0 3px 0;"
+        return f"color: {css(self._colors.text(0.30))}; font-size: {s}pt; padding: 0 0 3px 0;"
 
     def _style_trans_current(self) -> str:
         s = max(9, self._cfg.font_size - 3)
-        return f"color: rgba(230,237,243,0.58); font-size: {s}pt; padding: 0 0 3px 0;"
+        return f"color: {css(self._colors.text(0.58))}; font-size: {s}pt; padding: 0 0 3px 0;"
 
     def _reapply_all_styles(self):
-        """폰트 크기 변경 시 전체 라벨 스타일 갱신"""
+        """폰트 크기나 색이 바뀌었을 때 전체 라벨 스타일 갱신"""
+        if self._placeholder:
+            self._show_placeholder(*self._placeholder)
+            return
         for i, lbl in enumerate(self._line_labels):
             is_cur = (i == self._current_idx)
             is_adj = (self._current_idx >= 0 and abs(i - self._current_idx) == 1)
@@ -427,9 +444,7 @@ class LyricsOverlay(QWidget):
         if self._idle:
             return
         self._lbl_offset.setText(text)
-        self._lbl_offset.setStyleSheet(
-            f"color: {ACCENT}; font-size: 14px; font-weight: bold;"
-        )
+        self._style_offset(strong=True)
         self._lbl_offset.show()
         self._offset_timer.start(duration_ms)
 
@@ -437,8 +452,14 @@ class LyricsOverlay(QWidget):
         """평상시 표시 — 오프셋이 0이면 숨김"""
         self._offset_timer.stop()
         self._lbl_offset.setText(self._offset_text())
-        self._lbl_offset.setStyleSheet("color: rgba(0,230,118,0.65); font-size: 11px;")
+        self._style_offset(strong=False)
         self._lbl_offset.setVisible(self._offset_ms != 0)
+
+    def _style_offset(self, strong: bool):
+        """오프셋 자리의 글자 모양. strong은 방금 조정했거나 안내할 때"""
+        color = css(self._colors.highlight(1.0 if strong else 0.65))
+        self._lbl_offset.setStyleSheet(
+            f"color: {color}; " + ("font-size: 14px; font-weight: bold;" if strong else "font-size: 11px;"))
 
     def _offset_text(self) -> str:
         """오프셋을 초 단위와 방향으로 표현 (+는 가사가 늦게 나옴)"""
@@ -535,6 +556,7 @@ class LyricsOverlay(QWidget):
         """수동 스크롤 시작 — 트래킹 해제 + 복귀 버튼 표시"""
         if self._tracking and self._line_labels:
             self._tracking = False
+            self._btn_back.setText(tr("overlay_back"))
             self._reposition_btn()
             self._btn_back.show()
             self._btn_back.raise_()
@@ -554,11 +576,16 @@ class LyricsOverlay(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         path = QPainterPath()
         path.addRoundedRect(self.rect(), 12, 12)
-        p.fillPath(path, QColor(13, 17, 23, 210))
+        background = self._colors.background
+        if not self._click_through and background.alpha() < _MIN_GRAB_ALPHA:
+            # Windows는 완전히 투명한 부분의 클릭을 뒤 창으로 넘기므로, 옮길 수 있게 옅게 칠함
+            background = QColor(background)
+            background.setAlpha(_MIN_GRAB_ALPHA)
+        p.fillPath(path, background)
 
         # 클릭 투과 OFF 시 리사이즈 그립 표시
         if not self._click_through:
-            pen = QPen(QColor(255, 255, 255, 55), 1.5)
+            pen = QPen(self._colors.text(0.22), 1.5)
             p.setPen(pen)
             x0, y0 = self.width() - 4, self.height() - 4
             for offset in (10, 6, 2):

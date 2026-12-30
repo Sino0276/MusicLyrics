@@ -393,6 +393,11 @@ class AppController(QObject):
         self._overlay.set_font_size(size)
         self._main_window.sync_state()
 
+    def apply_theme(self):
+        """테마 페이지에서 호출 — 바뀐 색을 오버레이에 적용하고 저장"""
+        self._overlay.apply_theme()
+        save_config(self._cfg)
+
     def set_overlay_opacity(self, opacity: float):
         """설정 스핀박스에서 호출 — 투명도 직접 지정"""
         self._overlay.set_opacity(opacity)

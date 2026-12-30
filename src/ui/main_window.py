@@ -22,8 +22,10 @@ from src.ui.theme import (
 )
 from src.ui.widgets import ToggleSwitch, SectionCard, AlbumArtLabel
 from src.ui.hotkey_card import HotkeyCard
+from src.ui.help_page import HelpPage
 from src.ui.library import LibraryPage
 from src.ui.overlay import MIN_W, MIN_H
+from src.ui.theme_page import ThemePage
 
 # 오버레이 크기 입력칸의 상한. 드래그로 키운 크기가 잘리지 않도록 모니터보다 넉넉하게 둠
 _MAX_OVERLAY_SIZE = 9999
@@ -205,8 +207,8 @@ class MainWindow(QMainWindow):
             "now_playing": self._build_page_now_playing(),
             "library":     lib_page,
             "settings":    self._build_page_settings(),
-            "themes":      self._build_page_placeholder("themes_placeholder"),
-            "help":        self._build_page_placeholder("help_placeholder"),
+            "themes":      self._build_page_themes(),
+            "help":        self._build_page_help(),
         }
         for page in self._pages.values():
             self._stack.addWidget(page)
@@ -508,13 +510,18 @@ class MainWindow(QMainWindow):
         if self._ctrl:
             self._ctrl.refresh_translation()
 
-    def _build_page_placeholder(self, msg_key: str) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignCenter)
-        lbl = QLabel(tr(msg_key))
-        lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 14px;")
-        layout.addWidget(lbl)
+    def _build_page_themes(self) -> ThemePage:
+        """테마 페이지 — 색을 바꾸면 오버레이에 바로 적용"""
+        page = ThemePage(self._cfg.overlay.theme)
+        if self._ctrl:
+            page.changed.connect(self._ctrl.apply_theme)
+        return page
+
+    def _build_page_help(self) -> HelpPage:
+        """도움말 페이지"""
+        page = HelpPage(self._cfg.hotkeys)
+        if self._ctrl:
+            page.open_log.connect(self._ctrl.open_log)
         return page
 
     # ------------------------------------------------------------------
@@ -563,6 +570,8 @@ class MainWindow(QMainWindow):
             self._stack.setCurrentWidget(page)
         if page_id == "library" and self._page_library:
             self._page_library.refresh()
+        elif page_id == "help":
+            page.refresh()
 
     # ------------------------------------------------------------------
     # 이벤트 핸들러

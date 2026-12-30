@@ -26,6 +26,15 @@ class HotkeyConfig:
 
 
 @dataclass
+class ThemeConfig:
+    """오버레이 색 (#rrggbb)"""
+    highlight: str = "#00e676"      # 현재 줄
+    text: str = "#e6edf3"           # 나머지 글자
+    background: str = "#0d1117"
+    background_opacity: int = 82    # 배경만의 불투명도(%). 창 전체는 OverlayConfig.opacity
+
+
+@dataclass
 class OverlayConfig:
     x: int = 100
     y: int = 80
@@ -38,6 +47,7 @@ class OverlayConfig:
     # (레거시) 더 이상 사용하지 않음 — 기존 config.json 호환을 위해 필드만 유지. 모니터는 x, y로 정해짐
     monitor: int = 0
     show_prev_next: bool = True
+    theme: ThemeConfig = field(default_factory=ThemeConfig)
 
 
 @dataclass

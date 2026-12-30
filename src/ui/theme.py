@@ -15,16 +15,16 @@ TOGGLE_OFF = "#484f58"
 
 
 APP_STYLESHEET = f"""
-QMainWindow, QDialog {{
-    background-color: {BG_DARK};
-    color: {TEXT_PRIMARY};
-}}
-
 QWidget {{
     background-color: transparent;
     color: {TEXT_PRIMARY};
     font-family: 'Segoe UI', sans-serif;
     font-size: 13px;
+}}
+
+/* 창 배경 — 위의 QWidget 규칙보다 뒤에 있어야 적용됨 (색 고르기, 삭제 확인 창 포함) */
+QMainWindow, QDialog {{
+    background-color: {BG_DARK};
 }}
 
 /* 사이드바 */
@@ -185,22 +185,5 @@ QSlider::handle:horizontal {{
 QSlider::sub-page:horizontal {{
     background: {ACCENT_BLUE};
     border-radius: 2px;
-}}
-"""
-
-OVERLAY_STYLESHEET = f"""
-QLabel#trackName {{
-    color: rgba(230,237,243,0.7);
-    font-size: 12px;
-    font-family: 'Segoe UI', sans-serif;
-}}
-QLabel#prevNext {{
-    color: rgba(230,237,243,0.35);
-    font-family: 'Segoe UI', sans-serif;
-}}
-QLabel#currentLyric {{
-    color: {ACCENT};
-    font-family: 'Segoe UI', sans-serif;
-    font-weight: bold;
 }}
 """

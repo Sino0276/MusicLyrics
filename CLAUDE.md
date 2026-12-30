@@ -69,9 +69,13 @@ src/
 ├── sync/
 │   └── engine.py            # SyncEngine: bisect로 position → LyricState 매핑
 └── ui/
-    ├── theme.py             # 다크 테마 스타일시트 + 색상 상수
-    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel
+    ├── theme.py             # 관리 창의 다크 테마 스타일시트 + 색상 상수 (오버레이 색은 overlay_colors.py)
+    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel, scroll_column
     ├── overlay.py           # LyricsOverlay: 클릭 투과 + 항상 위 반투명 창
+    ├── overlay_colors.py    # 오버레이 테마 목록(PRESETS)과 글자·배경색 규칙
+    ├── theme_page.py        # ThemePage: 테마 고르기, 색 직접 지정
+    ├── help_page.py         # HelpPage: 주제별 도움말 (글은 locales의 help_*)
+    ├── lazy_list.py         # LazyRowList: 보이는 줄의 위젯만 만드는 목록
     ├── library.py           # LibraryPage: 저장된 가사 목록, 재검색·가사 고르기 버튼
     ├── lyrics_picker.py     # LyricsPicker: 가사 직접 고르기 창 (검색어 수정, 미리 보기)
     ├── main_window.py       # MainWindow: 사이드바 네비 + 설정 2단 카드 레이아웃
@@ -109,6 +113,9 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
 - **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것
+- **오버레이 색**: `OverlayColors`에서만 만들고 색을 직접 적지 않음. 새 라벨을 추가하면 `apply_theme`에서도 다시 칠할 것. 테마 추가는 `PRESETS` 한 줄과 locales의 `theme_<이름>`
+- **긴 목록**: 줄마다 위젯이 있는 목록은 `LazyRowList` 사용. 모두 만들면 435곡에서 글자를 칠 때마다 1.7초 멈췄음
+- **도움말**: 사용법이 바뀌면 `help_*` 문구(3개 언어)도 함께 고칠 것
 - **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)

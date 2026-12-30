@@ -197,20 +197,18 @@ def put_translation(track_id: str, ui_lang: str, data: list) -> None:
         con.commit()
 
 
-def list_all(query: str = "") -> list[dict]:
-    """모든 캐시 항목 반환. query로 track_id(artist::title) 필터링."""
-    pattern = f"%{query}%" if query else "%"
+def list_all() -> list[dict]:
+    """모든 캐시 항목을 최근에 저장한 순서로 반환 (가사 내용은 제외)"""
     sql = """
         SELECT track_id, source,
                lrc_text IS NOT NULL  AS has_lrc,
                plain_text IS NOT NULL AS has_plain,
                fetched_at, chosen
         FROM lyrics
-        WHERE track_id LIKE ?
         ORDER BY fetched_at DESC
     """
     with _lock:
-        rows = _get_con().execute(sql, (pattern,)).fetchall()
+        rows = _get_con().execute(sql).fetchall()
     return [
         {
             "track_id": r[0],
@@ -222,10 +220,3 @@ def list_all(query: str = "") -> list[dict]:
         }
         for r in rows
     ]
-
-
-def count() -> int:
-    """캐시에 저장된 전체 항목 수"""
-    with _lock:
-        row = _get_con().execute("SELECT COUNT(*) FROM lyrics").fetchone()
-    return row[0] if row else 0
