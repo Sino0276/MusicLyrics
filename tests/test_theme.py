@@ -9,9 +9,12 @@ from unittest import mock
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontDatabase, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QColorDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QColorDialog, QInputDialog, QMessageBox, QWidget
 
-from src.config import AppConfig, HotkeyConfig, OverlayConfig, ThemeConfig
+from src.config import (
+    CONFIG_PATH, AppConfig, HotkeyConfig, OverlayConfig, SavedTheme, ThemeConfig, load_config,
+    read_saved_theme, save_config,
+)
 from src.i18n import I18n
 from src.lyrics.lrc_parser import LrcLine
 from src.sync.engine import LyricState
@@ -155,6 +158,72 @@ class ThemePageTest(unittest.TestCase):
             self.page._color_buttons["text"].click()
         self.changed.assert_not_called()
 
+
+    def _save(self, name, accepted=True):
+        with mock.patch.object(QInputDialog, "getText", return_value=(name, accepted)) as ask:
+            self.page._btn_save.click()
+        return ask
+
+    def _saved_checked(self):
+        return [name for name, button in self.page._saved.items() if button.isChecked()]
+
+    def test_save_and_use_my_theme(self):
+        """색, 글꼴, 굵기를 저장해 두고 다른 모양에서 한 번에 돌아옴"""
+        family = QFontDatabase.families()[0]
+        self.page._presets["pink"].click()
+        self.page._spn_opacity.setValue(33)
+        self.cfg.font_family, self.cfg.font_weight = family, "bold"
+        self._save("  나의 것 ")
+        self.assertEqual((self._saved_checked(), self._checked()), (["나의 것"], []))
+        saved = asdict(self.theme)
+        self.page._presets["light"].click()
+        self.page._cmb_font.setCurrentIndex(0)
+        self.page._cmb_weight.setCurrentIndex(0)
+        self.assertEqual((self._saved_checked(), self._checked()), ([], ["light"]))
+        self.page._saved["나의 것"].click()
+        self.assertEqual(asdict(self.theme), saved)
+        self.assertEqual((self.cfg.font_family, self.cfg.font_weight), (family, "bold"))
+        self.assertEqual((self.page._cmb_font.currentData(), self.page._cmb_weight.currentData()), (family, "bold"))
+        self.page._spn_opacity.setValue(60)   # 고른 뒤 고쳐도 저장한 테마는 그대로
+        self.assertEqual(self.cfg.saved_themes["나의 것"]["theme"]["background_opacity"], 33)
+
+    def test_save_names(self):
+        self._save("", True)
+        self._save("취소", False)
+        self.assertEqual(self.cfg.saved_themes, {})
+        self.assertEqual(self._save("내 테마 1").call_args.kwargs["text"], "내 테마 1")
+        self.assertEqual(self._save("x", False).call_args.kwargs["text"], "내 테마 2")
+        self.page._presets["blue"].click()
+        for answer, color in [(QMessageBox.No, "#00e676"), (QMessageBox.Yes, "#58a6ff")]:
+            with mock.patch.object(QMessageBox, "question", return_value=answer):
+                self._save("내 테마 1")   # 같은 이름은 확인한 뒤에만 바꿈
+            self.assertEqual(self.cfg.saved_themes["내 테마 1"]["theme"]["highlight"], color)
+        self.assertEqual(len(self.page._saved), 1)
+
+    def test_delete_my_theme(self):
+        """확인한 뒤에만 지우고, 지금 쓰는 모양은 그대로 둠"""
+        self.page._presets["amber"].click()
+        self._save("가")
+        self._save("나")
+        for answer, left in [(QMessageBox.No, ["가", "나"]), (QMessageBox.Yes, ["나"])]:
+            with mock.patch.object(QMessageBox, "question", return_value=answer):
+                self.page._saved["가"]._btn_delete.click()
+            self.assertEqual((list(self.cfg.saved_themes), list(self.page._saved)), (left, left))
+        self.assertEqual(asdict(self.theme), asdict(PRESETS["amber"]))
+
+    def test_my_themes_survive_restart(self):
+        cfg = AppConfig()
+        cfg.overlay.saved_themes = {"가": asdict(SavedTheme(ThemeConfig("#111111"), "글꼴", "bold")),
+                                    "손상": {"theme": {"highlight": 3}, "font_weight": None}, "숫자": 5}
+        save_config(cfg)
+        self.addCleanup(CONFIG_PATH.unlink)
+        overlay = load_config().overlay
+        self.assertEqual(read_saved_theme(overlay.saved_themes["가"]),
+                         SavedTheme(ThemeConfig("#111111"), "글꼴", "bold"))
+        page = ThemePage(overlay)
+        self.addCleanup(page.deleteLater)
+        self.assertEqual([page._saved[n].look() for n in ("손상", "숫자")], [SavedTheme()] * 2)
+        page.grab()
 
     def test_font_list(self):
         """기본 글꼴이 맨 위에 있고, 화면 언어의 글자가 있는 글꼴이 앞에 나옴"""

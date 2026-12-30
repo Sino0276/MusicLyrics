@@ -20,7 +20,7 @@ from src.ui.theme import (
     APP_STYLESHEET, BG_DARK, BG_CARD, BG_SIDEBAR,
     ACCENT, ACCENT_BLUE, TEXT_PRIMARY, TEXT_SECONDARY, BORDER,
 )
-from src.ui.widgets import ToggleSwitch, SectionCard, AlbumArtLabel
+from src.ui.widgets import ToggleSwitch, SectionCard, AlbumArtLabel, ignore_wheel
 from src.ui.hotkey_card import HotkeyCard
 from src.ui.help_page import HelpPage
 from src.ui.library import LibraryPage
@@ -442,6 +442,7 @@ class MainWindow(QMainWindow):
         page_vl.setSpacing(0)
         page_vl.addWidget(scroll, 1)
         page_vl.addWidget(btn_row)
+        ignore_wheel(page)
         return page
 
     @staticmethod

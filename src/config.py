@@ -35,6 +35,14 @@ class ThemeConfig:
 
 
 @dataclass
+class SavedTheme:
+    """이름을 붙여 저장한 오버레이 모양"""
+    theme: ThemeConfig = field(default_factory=ThemeConfig)
+    font_family: str = ""
+    font_weight: str = "current"
+
+
+@dataclass
 class OverlayConfig:
     x: int = 100
     y: int = 80
@@ -52,6 +60,7 @@ class OverlayConfig:
     font_weight: str = "current"    # regular: 모두 보통, current: 현재 줄만 굵게, bold: 모두 굵게
     line_animation: bool = True     # 줄이 바뀔 때 부드럽게 움직임
     animation_strength: int = 50    # 움직임의 강도 (1~100)
+    saved_themes: dict = field(default_factory=dict)   # 이름 → SavedTheme의 내용 (read_saved_theme로 읽음)
 
 
 @dataclass
@@ -120,6 +129,14 @@ def _apply(target, data: dict) -> None:
                 _apply(default, value)
         elif _same_kind(value, default):
             setattr(target, f.name, value)
+
+
+def read_saved_theme(data) -> SavedTheme:
+    """저장된 내 테마를 읽음. 잘못된 항목은 기본값"""
+    saved = SavedTheme()
+    if isinstance(data, dict):
+        _apply(saved, data)
+    return saved
 
 
 def _same_kind(value, default) -> bool:

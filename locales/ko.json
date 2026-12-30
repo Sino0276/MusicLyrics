@@ -139,7 +139,7 @@
   "log_open_failed": "오류 기록을 열 수 없습니다",
   "overlay_back": "◎  현재로",
   "theme_presets": "◉  오버레이 테마",
-  "theme_hint": "고르면 오버레이에 바로 적용되고 저장됩니다.",
+  "theme_hint": "고르면 오버레이에 바로 적용되고 저장됩니다. '+ 현재 모양 저장'을 누르면 색, 글꼴, 굵기를 내 테마로 저장합니다.",
   "theme_green": "기본",
   "theme_blue": "블루",
   "theme_pink": "핑크",
@@ -181,5 +181,12 @@
   "theme_animation_strength": "강도",
   "theme_animation_hint": "낮으면 짧고 담백하게, 높으면 길고 탄력 있게 움직입니다. Now Playing 화면에도 적용됩니다.",
   "help_look_title": "오버레이 모양 바꾸기",
-  "help_look_body": "테마 화면에서 색, 글꼴, 굵기를 바꿀 수 있고, 위쪽 미리 보기에서 바로 확인할 수 있습니다.\n\n가사가 다음 줄로 넘어갈 때의 움직임이 불편하면 같은 화면에서 '줄 전환 애니메이션'을 끄거나 강도를 낮추세요."
+  "help_look_body": "테마 화면에서 색, 글꼴, 굵기를 바꿀 수 있고, 위쪽 미리 보기에서 바로 확인할 수 있습니다.\n마음에 드는 모양은 '+ 현재 모양 저장'으로 이름을 붙여 저장해 두고 언제든 다시 고를 수 있습니다.\n\n가사가 다음 줄로 넘어갈 때의 움직임이 불편하면 같은 화면에서 '줄 전환 애니메이션'을 끄거나 강도를 낮추세요.",
+  "theme_save": "+ 현재 모양 저장",
+  "theme_save_title": "내 테마 저장",
+  "theme_save_name": "테마 이름",
+  "theme_save_default": "내 테마 {n}",
+  "theme_replace_confirm": "'{name}' 테마가 이미 있습니다. 현재 모양으로 바꿀까요?",
+  "theme_delete": "내 테마 삭제",
+  "theme_delete_confirm": "'{name}' 테마를 삭제할까요? 되돌릴 수 없습니다."
 }

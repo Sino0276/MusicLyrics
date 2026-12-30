@@ -70,7 +70,7 @@ src/
 │   └── engine.py            # SyncEngine: bisect로 position → LyricState 매핑
 └── ui/
     ├── theme.py             # 관리 창의 다크 테마 스타일시트 + 색상 상수 (오버레이 색은 overlay_colors.py)
-    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel, scroll_column
+    ├── widgets.py           # ToggleSwitch, SectionCard, AlbumArtLabel, scroll_column, ignore_wheel
     ├── overlay.py           # LyricsOverlay: 클릭 투과 + 항상 위 반투명 창 (가사는 lyrics_view.py가 그림)
     ├── lyrics_view.py       # LyricsView: 가사 그리기, 현재 줄 따라가기, 줄 전환 애니메이션 (오버레이·Now Playing·미리 보기 공용)
     ├── overlay_colors.py    # 오버레이 테마 목록(PRESETS)과 글자·배경색 규칙
@@ -118,6 +118,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달
 - **줄 전환 애니메이션**: `motion_duration`·`motion_curve`가 강도를 시간과 탄력으로 바꿈. 화면 높이보다 멀리 이동하거나 창이 숨겨져 있으면 움직이지 않음. 멈춰 있을 때는 타이머가 돌지 않음
 - **스타일시트 그림**: 화살표와 체크 표시는 `src/ui/icons/*.svg` (Qt 스타일시트는 테두리로 삼각형을 그리지 못함)
+- **내 테마**: `overlay.saved_themes`에 이름별로 저장(색·글꼴·굵기, 애니메이션 제외). 읽을 때는 `read_saved_theme` 사용. 저장할 항목을 늘리면 `SavedTheme`과 `ThemePage._look`·`_use_saved`를 함께 고칠 것
+- **휠**: 숫자 칸·목록·막대가 있는 페이지는 다 만든 뒤 `ignore_wheel(page)` 호출. 휠로 페이지를 넘기다가 값이 바뀌는 것을 막음
 - **글꼴 목록**: `FontCombo`가 처음 열 때 채움. 미리 채우면 앱 시작이 0.8초 느려졌음
 - **긴 목록**: 줄마다 위젯이 있는 목록은 `LazyRowList` 사용. 모두 만들면 435곡에서 글자를 칠 때마다 1.7초 멈췄음
 - **도움말**: 사용법이 바뀌면 `help_*` 문구(3개 언어)도 함께 고칠 것

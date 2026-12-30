@@ -1,8 +1,8 @@
 """공용 커스텀 위젯"""
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import QEvent, QObject, Qt, Signal, QSize
 from PySide6.QtGui import QPainter, QColor, QPixmap
 from PySide6.QtWidgets import (
-    QFrame, QScrollArea,
+    QAbstractSpinBox, QComboBox, QFrame, QScrollArea, QSlider,
     QWidget, QLabel, QHBoxLayout, QVBoxLayout,
     QPushButton, QSizePolicy,
 )
@@ -24,6 +24,24 @@ def scroll_column() -> tuple[QScrollArea, QVBoxLayout]:
     column.setSpacing(14)
     scroll.setWidget(container)
     return scroll, column
+
+
+class _WheelGuard(QObject):
+    """휠을 입력칸 대신 바깥 페이지로 넘김"""
+
+    def eventFilter(self, _obj, event):
+        if event.type() == QEvent.Wheel:
+            event.ignore()   # 처리하지 않은 휠은 Qt가 부모에게 전달
+            return True
+        return False
+
+
+def ignore_wheel(page: QWidget):
+    """페이지를 휠로 넘기다가 숫자 칸·목록·막대의 값이 바뀌지 않게 함. 페이지를 다 만든 뒤에 호출"""
+    guard = _WheelGuard(page)
+    for kind in (QAbstractSpinBox, QComboBox, QSlider):
+        for widget in page.findChildren(kind):
+            widget.installEventFilter(guard)
 
 
 class ToggleSwitch(QWidget):

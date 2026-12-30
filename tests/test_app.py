@@ -2,10 +2,12 @@
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QBuffer, QCoreApplication, QEvent
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import (
+    QComboBox, QLabel, QMessageBox, QScrollArea, QSlider, QSpinBox,
+)
 
 from src.app import AppController
 from src.config import AppConfig
@@ -69,6 +71,33 @@ class AppTest(CacheCase):
         before = heights()
         self.window.resize(1200, 1700)
         self.assertEqual(heights(), before)
+
+    def test_wheel_scrolls_page_instead_of_changing_values(self):
+        """설정을 휠로 넘기다가 숫자 칸·목록·막대 위에 있어도 값은 그대로이고 페이지가 넘어감"""
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        for page_id in ("settings", "themes"):
+            self.window._switch_page(page_id)
+            page = self.window._pages[page_id]
+            bar = page.findChild(QScrollArea).verticalScrollBar()
+            QTest.qWait(1)
+            inputs = [w for kind in (QSpinBox, QComboBox, QSlider) for w in page.findChildren(kind)]
+            self.assertGreater(len(inputs), 3)
+            for widget in inputs:
+                with self.subTest(page=page_id, widget=type(widget).__name__):
+                    def value():
+                        return widget.currentIndex() if isinstance(widget, QComboBox) else widget.value()
+                    widget.setFocus()
+                    page.findChild(QScrollArea).ensureWidgetVisible(widget)
+                    # 페이지가 움직일 수 있는 방향으로 돌림
+                    before, position = value(), bar.value()
+                    delta = -120 if position < bar.maximum() else 120
+                    # 창을 거쳐 보내야 실제 마우스처럼 처리하지 않은 휠이 페이지로 전달됨
+                    point = widget.mapTo(self.window, widget.rect().center())
+                    QTest.wheelEvent(self.window.windowHandle(), QPointF(point), QPoint(0, delta))
+                    QTest.qWait(1)
+                    self.assertEqual(value(), before)
+                    self.assertNotEqual(bar.value(), position)
 
     def test_hidden_overlay_searches_when_shown(self):
         self.app.set_overlay_visible(False)
