@@ -10,7 +10,7 @@ import requests
 from src.log import describe
 from src.lyrics.availability import SourceUnavailable, first_found, raise_if_temporary
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
-from src.lyrics.matching import Candidate, TrackMatcher
+from src.lyrics.matching import Candidate, GuessMatcher, TrackMatcher, same_lyrics
 from src.lyrics.race import run_in_background
 from src.lyrics.romaji import is_japanese_version, is_romaji
 
@@ -20,6 +20,7 @@ _BASE = "https://lrclib.net/api"
 _SESSION = requests.Session()
 _SESSION.headers["User-Agent"] = "LyricsOverlay/0.1 (github.com/example/lyrics-overlay)"
 _TIMEOUT = 8
+_MIN_SAME_SONGS = 3    # 제목이 같은 노래가 하나뿐이라고 볼 최소 등록 수
 _JAPANESE_WAIT = 2.0   # 로마자 가사를 찾은 뒤 일본어 가사를 더 찾아보는 시간 (초)
 
 
@@ -101,6 +102,23 @@ class LrclibSearch:
             queries.append({"track_name": title})
         return first_found(*(lambda q=query: self._search(q, matcher) for query in queries))
 
+    def search_only_song(self, title: str, matcher: GuessMatcher) -> Optional[dict]:
+        """추정한 곡명으로 등록된 노래가 하나뿐이면 가수를 확인하지 못해도 그 가사를 반환.
+
+        번역한 제목(유령도쿄)이나 커버한 사람만 적힌 제목은 원곡 가수를 알 수 없어 이 방법으로만 찾을 수 있다.
+        """
+        candidates = matcher.same_titled(self._candidates({"track_name": title}))
+        if len(candidates) < _MIN_SAME_SONGS:
+            return None
+        first, *others = [_lines(c.data) for c in candidates]
+        if not all(same_lyrics(first, other) or is_japanese_version(first, other)
+                   or is_japanese_version(other, first) for other in others):
+            return None
+        chosen = next(iter(matcher.near_length(candidates)), None)
+        if chosen is None or not matcher.accepts_lyrics(chosen, _lines(chosen.data)):
+            return None
+        return self._to_answer(chosen, candidates, matcher)
+
     def _request(self, path: str, params: dict) -> Future:
         """요청 시작. 이미 보낸 요청이면 그 응답을 사용"""
         key = (path, *sorted(params.items()))
@@ -110,16 +128,20 @@ class LrclibSearch:
                     lambda: _SESSION.get(f"{_BASE}{path}", params=params, timeout=_TIMEOUT))
             return self._requests[key]
 
-    def _search(self, params: dict, matcher: Optional[TrackMatcher] = None) -> Optional[dict]:
-        """/api/search 결과 중 재생 중인 곡과 맞는 것을 반환"""
+    def _candidates(self, params: dict) -> list[Candidate]:
+        """/api/search의 결과 전부. 서버가 답하지 못하면 SourceUnavailable"""
         try:
             resp = self._request("/search", params).result()
             resp.raise_for_status()
-            candidates = _to_candidates(resp.json())
+            return _to_candidates(resp.json())
         except Exception as e:
             log.warning("lrclib 검색 실패: %s", describe(e))
             raise_if_temporary(e)
-            return None
+            return []
+
+    def _search(self, params: dict, matcher: Optional[TrackMatcher] = None) -> Optional[dict]:
+        """/api/search 결과 중 재생 중인 곡과 맞는 것을 반환"""
+        candidates = self._candidates(params)
         matcher = matcher or self._matcher
         chosen = matcher.choose(candidates)
         if chosen is None:

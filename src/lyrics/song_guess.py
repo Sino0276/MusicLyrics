@@ -79,6 +79,13 @@ def _singer_beside(name: str, text: str) -> str:
     return _clean(beside[1]) if beside and _COVERED.search(text) else ""
 
 
+def _without_singer(name: str, text: str) -> str:
+    """구분 기호 없이 "곡명 가수 cover"로 적었으면 마지막 낱말을 뺀 곡명, 아니면 빈 문자열"""
+    if not re.search(re.escape(name) + r"\s+(?:cover|커버)(?!\w)", text, re.I):
+        return ""
+    return name.rpartition(" ")[0]
+
+
 def guess_songs(title: str, own_names: Iterable[str]) -> list[SongGuess]:
     """제목에서 곡명으로 보이는 이름들 (가능성이 높은 순서). own_names는 재생 정보의 가수 이름(compare_key)"""
     own = set(own_names)
@@ -93,7 +100,8 @@ def guess_songs(title: str, own_names: Iterable[str]) -> list[SongGuess]:
     else:
         names = quoted_names or names
         if len(names) == 1:
-            guesses = [SongGuess(_singer_beside(names[0], text), names[0])]
+            guesses = [SongGuess(_singer_beside(names[0], text), names[0]),
+                       SongGuess("", _without_singer(names[0], text))]
         else:   # "곡명 - 가수", "가수 - 곡명", "커버한 사람 - 곡명 / 가수"
             guesses = [SongGuess(artist, name, False) for artist, name in
                        [*zip(names[1:2], names), *zip(names, names[1:2]), *zip(names[2:3], names[1:])]]

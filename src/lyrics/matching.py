@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 from typing import Iterable, Optional, Sequence
 
 from src.lyrics.language import is_chinese_lyrics, is_credit, is_cyrillic
-from src.lyrics.normalizer import compare_key as _key, extract_cover_source, is_cover, normalize_title
+from src.lyrics.normalizer import compare_key as _key, compose, extract_cover_source, is_cover, normalize_title
 from src.lyrics.song_guess import guess_songs
 from src.media.base import TrackInfo
 
@@ -139,30 +139,31 @@ class TrackMatcher:
     def __init__(self, track: TrackInfo):
         # 곡 길이는 검색을 시작한 뒤에 채워질 수 있어 필요할 때마다 track에서 읽음
         self._track = track
-        self._artist = _TOPIC_SUFFIX.sub("", track.artist)
+        title = compose(track.title)
+        self._artist = _TOPIC_SUFFIX.sub("", compose(track.artist))
         self._own = _own_names(self._artist)
         self._artist_words = {_name_words(p) for p in _SEPARATORS.split(self._artist) if p.strip()}
-        original_artist, original_title = extract_cover_source(track.title) or ("", "")
-        self._names = _name_pieces([self._artist, track.title, original_artist])
+        original_artist, original_title = extract_cover_source(title) or ("", "")
+        self._names = _name_pieces([self._artist, title, original_artist])
         # 자기 이름의 일부를 다른 가수로 착각하지 않도록 이름을 뺀 제목
-        self._title_without_own = _key(track.title)
+        self._title_without_own = _key(title)
         for name in sorted(self._own, key=len, reverse=True):
             self._title_without_own = self._title_without_own.replace(name, " ")
 
-        clean = _COVERED_BY.sub(" ", track.title)
-        self._titles = self._without_own(_pieces([clean, normalize_title(track.title), original_title]))
+        clean = _COVERED_BY.sub(" ", title)
+        self._titles = self._without_own(_pieces([clean, normalize_title(title), original_title]))
         # 곡명이 적힌 구간(가수 자신의 이름만 있는 구간을 뺀 첫 구간)과 나머지 구간
         segments = [_pieces([part]) for part in _SEGMENTS.split(clean)]
         segments = [part for part in map(self._drop_own, segments) if part]
         self._main_titles = segments[0] if segments else self._titles
         self._other_parts = set().union(*segments[1:]) - self._main_titles
         # 홍보 문구 등에 묻힌 곡명. 추정이므로 가수가 확인된 후보의 제목을 비교할 때만 사용
-        self.guesses = guess_songs(track.title, self._own)
+        self.guesses = guess_songs(title, self._own)
         self._guessed_titles = {_key(g.title) for g in self.guesses}
 
-        self._is_cover = is_cover(track.title) or bool(_COVER_WORDS.search(track.title))
-        self._is_translated = bool(_TRANSLATED.search(track.title))
-        text = track.artist + track.title
+        self._is_cover = is_cover(title) or bool(_COVER_WORDS.search(title))
+        self._is_translated = bool(_TRANSLATED.search(title))
+        text = self._artist + title
         self._may_be_chinese = (re.search(r"[一-鿿]", text) is not None
                                 and re.search(r"[぀-ヿ가-힣]", text) is None)
 
@@ -320,6 +321,22 @@ class GuessMatcher(TrackMatcher):
 
     짧고 흔한 곡명만으로 찾으면 다른 노래가 많이 나오므로, 가수를 확인하지 못한 후보는 더 엄격하게 거른다.
     """
+
+    def same_titled(self, candidates: Iterable[Candidate]) -> list[Candidate]:
+        """추정한 곡명과 제목이 같은 후보들. 이 제목의 노래가 하나뿐인지 확인하는 데 사용.
+
+        흔한 제목이거나, 재생 정보의 가수가 직접 부른 노래로 보이면 빈 목록
+        """
+        # 다른 문자로 적힌 이름은 같은 가수일 수 있음 (isegye idol, 이세계아이돌)
+        names_others = any(_scripts([g.artist]) & _scripts([self._artist]) for g in self.guesses)
+        if not (self._is_cover or names_others):
+            return []
+        return [c for c in candidates if any(_distinctiveness(t) >= 1 for t in self._shared_guesses(c))
+                and not any(map(_TRANSLATED.search, c.titles))]
+
+    def near_length(self, candidates: Iterable[Candidate]) -> list[Candidate]:
+        """같은 노래의 다른 녹음으로 볼 수 있는 길이의 후보를 잘 맞는 순서로 정렬. 길이를 모르면 모두 포함"""
+        return self.rank_order(c for c in candidates if (self._duration_gap(c) or 0) <= _LOOSE_SEC)
 
     def _accepts_unverified(self, candidate: Candidate) -> bool:
         """추정한 곡명과 같고, 특징적인 제목일수록 길이 차이를 더 허용"""

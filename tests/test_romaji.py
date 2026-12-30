@@ -1,12 +1,14 @@
 """로마자로 적은 일본어 가사보다 일본어 가사를 우선 (가사는 시험용으로 지은 문장)"""
 import time
+import unicodedata
 import unittest
 from unittest import mock
 
 from src.lyrics import cache, fetcher as fetcher_module
-from src.lyrics.matching import RULES_VERSION
+from src.lyrics.matching import GuessMatcher, RULES_VERSION
 from src.lyrics.race import SearchRace
 from src.lyrics.romaji import is_japanese_version, is_romaji, is_same_song
+from src.lyrics.sources.lrclib import LrclibSearch
 from src.media.base import TrackInfo
 from tests.test_sources import ServerCase, lrclib_item, netease_song
 
@@ -116,6 +118,34 @@ class SearchRomajiTest(ServerCase):
         cache.clear_all()
         self.servers.lrclib = []
         self.assertEqual(self._search("natori", "propose"), ("netease", lrc(ENGLISH)))   # 다른 결과가 없으면 사용
+
+    def test_only_song_with_the_title(self):
+        """원곡 가수를 알 수 없는 커버는 그 제목의 노래가 하나뿐일 때만 채택"""
+        def _songs(title, *lyrics):
+            self._lrclib(*((f"가수{i}", title, lrc(lines), 203) for i, lines in enumerate(lyrics)))
+        for artist, title, name, lyrics, duration, expected in (
+            ("비챤 VIichan", "유령도쿄／Cover ✦", "유령도쿄(Ayase) / 아오쿠모 린 Cover", [JAPANESE] * 3, 0, JAPANESE),
+            ("비챤 VIichan", "유령도쿄／Cover ✦", "유령도쿄(Ayase) / 아오쿠모 린 Cover", [JAPANESE] * 3, 215, JAPANESE),
+            ("비챤 VIichan", "유령도쿄／Cover ✦", "유령도쿄(Ayase) / 아오쿠모 린 Cover", [JAPANESE] * 3, 300, None),   # 길이가 다름
+            ("비챤 VIichan", "유령도쿄／Cover ✦", "유령도쿄", [JAPANESE, JAPANESE, KOREAN], 0, None),   # 동명이곡이 있음
+            ("비챤 VIichan", "유령도쿄／Cover ✦", "유령도쿄", [JAPANESE] * 2, 0, None),   # 등록이 적어 알 수 없음
+            ("비챤 VIichan", "appetite／Cover ✦", "appetite", [JAPANESE] * 3, 0, None),   # 흔한 제목
+            ("내가 듣고 싶은 노래", "괴수의 꽃노래 (Vaundy) - 아이리 칸나", "괴수의 꽃노래 (怪獣の花唄)", [JAPANESE] * 3, 0, JAPANESE),
+            ("isegye idol", "이세계아이돌 '유령도쿄' Special Clip", "유령도쿄", [KOREAN] * 3, 0, None),   # 자기 노래
+        ):
+            with self.subTest(title, duration=duration, lyrics=len(lyrics), expected=bool(expected)):
+                _songs(name, *lyrics)
+                matcher = GuessMatcher(TrackInfo(title, artist, duration=duration))
+                found = LrclibSearch(matcher).search_only_song(name, matcher)
+                self.assertEqual(found and (found["lrc_text"], found["verified"]), expected and (lrc(expected), False))
+        # 자음과 모음으로 풀린 제목도 합쳐서 검색
+        with mock.patch.object(LrclibSearch, "search_only_song", return_value=None) as search:
+            self._lrclib()
+            self._search("오덕게이머", unicodedata.normalize("NFD", "우르릉 쾅쾅쾅 아이네 cover | 가사/lyrics"))
+        self.assertIn("우르릉 쾅쾅쾅", [call.args[0] for call in search.call_args_list])
+        cache.clear_all()   # 앞의 검색이 모두 실패했을 때 사용되는지
+        _songs("괴수의 꽃노래 (怪獣の花唄)", *[JAPANESE] * 3)
+        self.assertEqual(self._search("내가 듣고 싶은 노래", "괴수의 꽃노래 (Vaundy) - 아이리 칸나"), ("lrclib", lrc(JAPANESE)))
 
     def _replay(self, saved, found, rules=RULES_VERSION, age_days=8, chosen=False) -> str:
         """저장된 가사가 있는 곡을 재생한 뒤 남은 가사"""

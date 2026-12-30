@@ -19,6 +19,7 @@ TITLES = [
     ("리쵸파", "Lilpa '푸름과 여름/青と夏' - Mrs.GREEN APPLE Cover Lyrics (릴파 푸름과 여름 커버 가사)",
      ("Mrs.GREEN APPLE", "青と夏")),
     ("이오몽", "[ 이오몽 x 앵보 - 만찬가 晩餐歌 Duet Cover ]", ("이오몽 x 앵보", "晩餐歌")),
+    ("오덕게이머", "우르릉 쾅쾅쾅 아이네 Cover | 가사/Lyrics", ("", "우르릉 쾅쾅쾅")),
     ("hanon", "プロポーズ - なとり／hanon (cover)", ("なとり", "プロポーズ")),
     ("다즈비", "死神 (米津玄師) Acoustic Arrange ver.／ダズビー COVER", ("米津玄師", "死神")),
     ("宵-yoi", "ラプンツェル(n-buna) ／ 宵-yoi cover", ("n-buna", "ラプンツェル")),

@@ -129,6 +129,11 @@ _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
 _TRAILING_PAREN_RE = re.compile(r"\s*\(([^)]+)\)\s*$")
 
 
+def compose(text: str) -> str:
+    """자음과 모음으로 풀린 한글, 따로 적힌 탁점을 한 글자로 합침 (맥에서 만든 제목). 서버는 풀린 글자로는 찾지 못함"""
+    return unicodedata.normalize("NFC", text)
+
+
 def compare_key(text: str) -> str:
     """비교용 문자열: 전각/반각·대소문자·기호 차이를 없앰"""
     return "".join(c for c in unicodedata.normalize("NFKC", text).lower() if c.isalnum())
@@ -140,6 +145,7 @@ def split_trailing_paren(text: str) -> tuple[str, str] | None:
     검색 폴백 전용 — 원문(정규화 전)에 적용해 병기된 로마자/한글 별칭을
     대안 검색어 후보로 뽑아낸다. 예: "진주 (jinju)" -> ("진주", "jinju")
     """
+    text = compose(text)
     m = _TRAILING_PAREN_RE.search(text)
     if not m:
         return None
@@ -153,7 +159,7 @@ def normalize_title(title: str) -> str:
     처리하도록 더 이상 지워질 게 없을 때까지 반복 적용한다 — 각 반복은 문자열을
     줄이기만 하므로 반드시 종료한다.
     """
-    t = title
+    t = compose(title)
     prev = None
     while prev != t:
         prev = t
@@ -164,7 +170,7 @@ def normalize_title(title: str) -> str:
 
 def normalize_artist(artist: str) -> str:
     """검색용 아티스트명 정규화 (피처링/다중 아티스트/로마자 표기 제거)"""
-    a = _FEAT_RE.sub("", artist)
+    a = _FEAT_RE.sub("", compose(artist))
     a = _MULTI_ARTIST_RE.sub("", a)
     a = _ROMAN_SUFFIX_RE.sub("", a)
     return a.strip()
@@ -205,7 +211,7 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
         "プロポーズ / なとり【covered by kotoha】" -> ("なとり", "プロポーズ")
     반환값: (artist, title) 또는 None
     """
-    raw = title.strip()
+    raw = compose(title).strip()
 
     # 패턴1: "곡명 (원곡아티스트) / ..." — 첫 괄호 안을 원곡 아티스트로 간주
     m = _COVER_PAREN_RE.match(raw)
@@ -258,7 +264,7 @@ _COVER_DETECT_RE = re.compile(r"\b(cover|covered|커버)\b", re.IGNORECASE)
 
 def is_cover(title: str) -> bool:
     """원본 제목(정규화 전)에서 커버곡 여부 감지"""
-    return bool(_COVER_DETECT_RE.search(title))
+    return bool(_COVER_DETECT_RE.search(compose(title)))
 
 
 def make_search_query(artist: str, title: str) -> str:

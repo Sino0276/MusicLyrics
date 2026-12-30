@@ -21,7 +21,7 @@ from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
 from src.lyrics.matching import GuessMatcher, TrackMatcher, romanize_hangul, same_lyrics
 from src.lyrics.normalizer import (
-    compare_key, is_cover, normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
+    compare_key, compose, is_cover, normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
     split_trailing_paren,
 )
 from src.lyrics.race import SearchRace, run_in_background
@@ -265,7 +265,7 @@ class LyricsFetcher(QObject):
 
         서버는 한글 이름으로 외국 가수를 찾지 못해 제목만 같은 노래를 돌려준다.
         """
-        if is_cover(track.title) or re.search(r"[가-힣]", track.title) or not re.fullmatch(r"[가-힣\s]+", artist):
+        if is_cover(track.title) or re.search(r"[가-힣]", compose(track.title)) or not re.fullmatch(r"[가-힣\s]+", artist):
             return ""
         return romanize_hangul(artist)
 
@@ -323,8 +323,9 @@ class LyricsFetcher(QObject):
             query = frozenset((compare_key(singer), compare_key(guess.title)))
             if not guess.artist and query in asked:
                 continue   # 제목에 덧붙은 말이 없어 첫 검색과 같음
-            searches.append(("lrclib", lambda g=guess, s=singer: search.search_guess(
-                s, g.title, g.is_title, matcher)))
+            searches.append(("lrclib", lambda g=guess, s=singer: first_found(
+                lambda: search.search_guess(s, g.title, g.is_title, matcher),
+                lambda: search.search_only_song(g.title, matcher))))
             # NetEase는 가수와 제목을 구분하지 않으므로 순서만 다른 검색은 생략
             if use_netease and query not in asked:
                 searches.append(("netease", lambda g=guess, s=singer: netease.fetch(s, g.title, matcher)))
