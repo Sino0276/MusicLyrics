@@ -4,11 +4,13 @@
 고를 수 있도록 모두 보여 주고 순서만 정한다.
 소스 추가: list_candidates(artist, title)와 load_lyrics(candidate)를 가진 모듈을 SOURCES에 등록.
 """
+import logging
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from PySide6.QtCore import QObject, Signal
 
+from src.log import describe
 from src.lyrics.matching import Candidate, TrackMatcher
 from src.lyrics.normalizer import (
     extract_artist_from_title, extract_cover_source, normalize_artist, normalize_title,
@@ -16,6 +18,8 @@ from src.lyrics.normalizer import (
 from src.lyrics.race import run_in_background
 from src.lyrics.sources import lrclib, musixmatch, netease
 from src.media.base import TrackInfo
+
+log = logging.getLogger(__name__)
 
 SOURCES = {"lrclib": lrclib, "netease": netease, "musixmatch": musixmatch}
 
@@ -95,7 +99,8 @@ class CandidateSearch(QObject):
         for artist, title in queries:
             try:
                 candidates = SOURCES[source].list_candidates(artist, title)
-            except Exception:
+            except Exception as e:
+                log.warning("%s 후보 검색 실패: %s", source, describe(e))
                 if not answered:
                     break   # 접속할 수 없는 소스에 되풀이해 요청하지 않음
                 continue
@@ -110,6 +115,6 @@ class CandidateSearch(QObject):
         result: Optional[dict] = None
         try:
             result = SOURCES[found.source].load_lyrics(found.candidate)
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("%s 가사 받기 실패: %s", found.source, describe(e))
         self.loaded.emit(found, result)

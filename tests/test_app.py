@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 from PySide6.QtCore import QBuffer
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QMessageBox
 
@@ -152,16 +152,13 @@ class AppTest(CacheCase):
         self.assertEqual(picker._edit_title.text(), "고치던 검색어")
         picker.close()
 
-    def test_shortcut_is_registered(self):
-        with mock.patch("src.ui.hotkeys.keyboard") as keyboard:
-            self.app._hotkeys.register_all(self.app)
-            keys = [call.args[0] for call in keyboard.add_hotkey.call_args_list]
-            self.assertIn("ctrl+alt+p", keys)
-            self.assertEqual(len(keys), len(set(keys)))
-            self._play("곡")
-            self.app._hotkeys._dispatch("ctrl+alt+p")
-            self.app._picker.close()
-            self.app._hotkeys.unregister_all()
+    def test_changed_shortcut_is_shown_everywhere(self):
+        with mock.patch("src.ui.hotkeys.keyboard"), mock.patch("src.app.save_config") as save:
+            self.app.set_hotkey("choose_lyrics", "ctrl+alt+g")
+            save.assert_called_once()
+        self.assertIn("Ctrl+Alt+G", self.app._tray._track_actions[0].text())
+        self.app._on_fetch_failed(self._play("곡").track_id())
+        self.assertTrue(any("Ctrl+Alt+G" in text for text in self._overlay_texts()))
 
     def test_not_found_shows_shortcut(self):
         track_id = self._play("곡").track_id()
@@ -189,7 +186,39 @@ class AppTest(CacheCase):
             if playing:
                 self._play("곡")
             tray._update_track_actions()
-            self.assertEqual([a.isEnabled() for a in tray._track_actions], [playing, playing])
+            self.assertEqual([a.isEnabled() for a in tray._track_actions], [playing] * 3)
+
+    def test_minimize_to_tray(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                self.config.minimize_to_tray = enabled
+                self.app.show_main_window()
+                self.window.showMinimized()
+                QTest.qWait(20)
+                self.assertEqual(self.window.isVisible(), not enabled)
+                self.app.show_main_window()   # 트레이에서 다시 열면 원래 크기로
+                self.assertTrue(self.window.isVisible())
+                self.assertFalse(self.window.isMinimized())
+        self.window.hide()
+
+    def test_monitor_list(self):
+        combo = self.window._cmb_monitor
+        self.assertEqual(combo.count(), len(QGuiApplication.screens()))
+        self.assertEqual(combo.currentIndex(), self.app.overlay_screen())
+
+    def test_retranslate_explains_when_nothing_to_do(self):
+        self.app._translator = translator = mock.Mock()
+        self.app.retranslate_current()   # 재생 중인 곡이 없으면 아무 일도 하지 않음
+        track_id = self._play("곡").track_id()
+        self.app.retranslate_current()
+        self.assertIn(tr("retranslate_no_lyrics"), self._overlay_texts())
+        translator.retranslate_async.assert_not_called()
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "空")], "lrclib")
+        for needed, message in [(True, "notice_retranslating"), (False, "retranslate_not_needed")]:
+            translator.retranslate_async.return_value = needed
+            self.window._btn_retranslate.click()
+            translator.retranslate_async.assert_called_with(track_id, ["空"], "ko")
+            self.assertIn(tr(message), self._overlay_texts())
 
     def test_tray_refetch_asks_for_chosen_lyrics(self):
         self.app.refetch_current()   # 재생 중인 곡이 없으면 아무 일도 하지 않음

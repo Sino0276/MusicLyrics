@@ -4,8 +4,11 @@
 각 UI 컴포넌트가 이를 수신해 텍스트를 재설정한다.
 """
 import json
+import logging
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal
+
+log = logging.getLogger(__name__)
 
 _LOCALES_DIR = Path(__file__).parent.parent / "locales"
 
@@ -50,6 +53,7 @@ class I18n(QObject):
         try:
             self._strings = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
+            log.exception("문구 파일을 읽을 수 없음")
             self._strings = {}
 
 

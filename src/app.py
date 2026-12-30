@@ -5,9 +5,12 @@
   LyricsFetcher → lyrics_ready / plain_ready → SyncEngine.load_*
   QTimer(100ms) → _tick → SyncEngine.get_state → Overlay.update_state
 """
+import os
+
 from PySide6.QtCore import QObject, QThread, QTimer
 from PySide6.QtWidgets import QApplication
 
+from src import log
 from src.i18n import tr
 
 from src.config import AppConfig, save_config
@@ -83,6 +86,7 @@ class AppController(QObject):
         self._translator.translation_ready.connect(self._on_translation_ready)
         self._translator.translation_fallback.connect(self._on_translation_fallback)
         self._translator.translation_failed.connect(self._on_translation_failed)
+        self._translator.retranslated.connect(self._on_retranslated)
 
     # ------------------------------------------------------------------
     # 생명주기
@@ -190,6 +194,8 @@ class AppController(QObject):
         plain_lines = [l.strip() for l in text.splitlines() if l.strip()]
         self._overlay.load_plain_lyrics(plain_lines)
         self._overlay.set_offset(0)   # 싱크가 없는 가사에는 오프셋이 적용되지 않음
+        if self._duration() > 0:
+            self._overlay.flash_message(tr("notice_plain"))
         self._request_translation(plain_lines)
         self._main_window.set_status(tr("status_plain", source=source))
 
@@ -214,9 +220,17 @@ class AppController(QObject):
     def _on_translation_failed(self, track_id: str, kind: str):
         """번역이 비어 있는 이유를 상태 줄에 표시"""
         if track_id == self._current_track_id:
-            message = tr(f"translation_error_{kind}")
-            self._main_window.set_status(message)
-            self._overlay.flash_message(message)
+            self._notice(tr(f"translation_error_{kind}"))
+
+    def _on_retranslated(self, track_id: str, provider: str):
+        """다시 번역 완료 안내"""
+        if track_id == self._current_track_id:
+            self._notice(tr("notice_retranslated", name=provider_name(provider)))
+
+    def _notice(self, message: str):
+        """재생 중인 곡에 대한 안내를 관리 창과 오버레이에 표시"""
+        self._main_window.set_status(message)
+        self._overlay.flash_message(message)
 
     def _on_fetch_failed(self, track_id: str):
         if track_id != self._current_track_id:
@@ -249,9 +263,13 @@ class AppController(QObject):
         self._prepare_next_track(pos)
         if not self._sync.has_lyrics():
             return
-        state = self._sync.get_state(pos)
+        state = self._sync.get_state(pos, self._duration())
         self._overlay.update_state(state)
         self._main_window.update_lyrics_view(state.current)
+
+    def _duration(self) -> float:
+        """재생 중인 곡의 길이 (초). 모르면 0"""
+        return self._current_track.duration if self._current_track else 0.0
 
     def _prepare_next_track(self, position: float):
         """곡이 끝날 무렵 다음 곡의 가사 검색을 미리 준비 (오버레이가 숨겨져 있으면 생략)"""
@@ -284,6 +302,23 @@ class AppController(QObject):
     def is_overlay_visible(self) -> bool:
         """설정 UI 토글 초기 상태용"""
         return self._overlay.isVisible()
+
+    def open_log(self):
+        """설정에서 호출 — 오류 기록을 메모장 등 연결된 앱으로 열기"""
+        try:
+            os.startfile(log.LOG_PATH)
+        except OSError:
+            self._main_window.set_status(tr("log_open_failed"))
+
+    def set_hotkey(self, action: str, hotkey: str):
+        """설정에서 호출 — 단축키를 바꿔 바로 적용하고 저장"""
+        self._hotkeys.change(action, hotkey)
+        self._tray.rebuild_menu()   # 메뉴에 표시된 단축키 갱신
+        save_config(self._cfg)
+
+    def pause_hotkeys(self, paused: bool):
+        """설정에서 새 단축키를 누르는 동안 전역 단축키를 멈춤"""
+        self._hotkeys.set_paused(paused)
 
     def set_allowed_services(self, services: list[str]):
         """설정 체크박스에서 호출 — 가사를 표시할 서비스 변경"""
@@ -342,6 +377,15 @@ class AppController(QObject):
         """설정 스핀박스에서 호출 — 오버레이 크기 직접 지정"""
         self._overlay.set_size(width, height)
 
+    def overlay_screen(self) -> int:
+        """설정 화면용 — 오버레이가 있는 모니터 번호"""
+        return self._overlay.screen_index()
+
+    def move_overlay_to_screen(self, index: int):
+        """설정에서 호출 — 오버레이를 고른 모니터로 이동"""
+        self._overlay.move_to_screen(index)
+        self._main_window.sync_state()
+
     def set_font_size(self, size: int):
         """설정 스핀박스 / 단축키 공용 — 폰트 크기 지정"""
         size = max(10, min(48, size))
@@ -380,6 +424,18 @@ class AppController(QObject):
         if saved and saved["chosen"] and not confirm_refetch_chosen():
             return
         self.force_refetch_track(track_id)
+
+    def retranslate_current(self):
+        """관리 창/트레이에서 호출 — 재생 중인 곡의 번역을 선택한 서비스로 새로 받음"""
+        if not self._current_track_id:
+            return
+        if not self._current_lines:
+            self._notice(tr("retranslate_no_lyrics"))
+        elif self._translator.retranslate_async(
+                self._current_track_id, self._current_lines, self._cfg.language):
+            self._notice(tr("notice_retranslating"))
+        else:
+            self._notice(tr("retranslate_not_needed"))
 
     def choose_current_lyrics(self):
         """단축키/트레이에서 호출 — 관리 창 없이 재생 중인 곡의 가사 고르기 창 열기"""
@@ -432,6 +488,6 @@ class AppController(QObject):
             save_config(self._cfg)
 
     def show_main_window(self):
-        self._main_window.show()
+        self._main_window.show_restored()
         self._main_window.raise_()
         self._main_window.activateWindow()

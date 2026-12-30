@@ -1,9 +1,13 @@
 """Genius API 소스 — API 키 필요, plain 가사만 제공"""
+import logging
 import re
 import requests
 from typing import Optional
 
+from src.log import describe
 from src.lyrics.matching import Candidate, TrackMatcher
+
+log = logging.getLogger(__name__)
 
 _API_BASE = "https://api.genius.com"
 _TIMEOUT = 8
@@ -42,7 +46,8 @@ def fetch(artist: str, title: str, api_key: str, matcher: TrackMatcher) -> Optio
         )
         resp.raise_for_status()
         hits = resp.json().get("response", {}).get("hits", [])
-    except Exception:
+    except Exception as e:
+        log.warning("genius 검색 실패: %s", describe(e))
         return None
 
     chosen = matcher.choose(
@@ -79,5 +84,6 @@ def _scrape_lyrics(session: requests.Session, url: str) -> Optional[str]:
                 br.replace_with("\n")
             parts.append(div.get_text())
         return "\n".join(parts).strip()
-    except Exception:
+    except Exception as e:
+        log.warning("genius 가사 읽기 실패: %s", describe(e))
         return None

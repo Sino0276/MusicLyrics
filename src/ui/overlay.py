@@ -35,6 +35,7 @@ class LyricsOverlay(QWidget):
         self._cfg = cfg
         self._click_through = cfg.click_through
         self._current_idx: int = -1
+        self._progress: float | None = None   # 싱크 없는 가사의 어림 위치 (0~1)
         self._tracking: bool = True
         self._idle: bool = False   # True면 창은 유지하되 아무것도 그리지 않음
         self._track_name = ""
@@ -256,6 +257,7 @@ class LyricsOverlay(QWidget):
         """라인별 컨테이너(원본 + 발음 + 번역 라벨) 생성"""
         self._clear_labels()
         self._current_idx = -1
+        self._progress = None
         self._tracking = True
         self._btn_back.hide()
 
@@ -344,6 +346,9 @@ class LyricsOverlay(QWidget):
 
     def update_state(self, state: LyricState):
         """가사 라인 인덱스 갱신 — 같으면 건너뜀"""
+        if state.progress != self._progress:
+            self._progress = state.progress
+            self._follow_current()
         if state.line_index == self._current_idx:
             return
 
@@ -378,8 +383,12 @@ class LyricsOverlay(QWidget):
         self._follow_current()
 
     def _follow_current(self, *_):
-        """추적 중이면 현재 줄로 스크롤 (첫 줄 이전이면 맨 위)"""
+        """추적 중이면 현재 줄로 스크롤 (첫 줄 이전이면 맨 위). 싱크 없는 가사는 진행률만큼 내림"""
         if not self._tracking:
+            return
+        if self._progress is not None:
+            bar = self._scroll.verticalScrollBar()
+            bar.setValue(round(self._progress * bar.maximum()))
             return
         if 0 <= self._current_idx < len(self._containers):
             self._scroll_to_widget(self._containers[self._current_idx])
@@ -468,6 +477,32 @@ class LyricsOverlay(QWidget):
         self._cfg.width = max(MIN_W, width)
         self._cfg.height = max(MIN_H, height)
         self.resize(self._cfg.width, self._cfg.height)
+
+    def screen_index(self) -> int:
+        """오버레이의 가운데가 있는 모니터 번호 (QGuiApplication.screens() 순서)"""
+        screens = QGuiApplication.screens()
+        screen = QGuiApplication.screenAt(self.geometry().center()) or self.screen()
+        return screens.index(screen) if screen in screens else 0
+
+    def move_to_screen(self, index: int):
+        """다른 모니터의 같은 자리(남는 공간에 대한 비율)로 이동"""
+        screens = QGuiApplication.screens()
+        if not 0 <= index < len(screens) or index == self.screen_index():
+            return
+        source = screens[self.screen_index()].availableGeometry()
+        target = screens[index].availableGeometry()
+
+        def _place(offset: int, source_room: int, target_room: int) -> int:
+            """왼쪽(위) 끝에서의 거리를 새 모니터에 맞춤. 창이 화면보다 크면 끝에 맞춤"""
+            ratio = max(0.0, min(1.0, offset / source_room)) if source_room > 0 else 0.0
+            return round(ratio * max(0, target_room))
+
+        self.move(
+            target.x() + _place(self.x() - source.x(), source.width() - self.width(),
+                                target.width() - self.width()),
+            target.y() + _place(self.y() - source.y(), source.height() - self.height(),
+                                target.height() - self.height()))
+        self.save_geometry_to_config()
 
     def set_opacity(self, opacity: float):
         self._cfg.opacity = max(0.1, min(1.0, opacity))

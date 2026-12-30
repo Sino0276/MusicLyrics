@@ -3,8 +3,8 @@
 언어 변경 시 I18n.language_changed 시그널을 수신해 _retranslate()를 호출한다.
 설정 페이지처럼 위젯이 많은 경우 재빌드 방식, 단순 레이블은 ref 추적 방식으로 처리.
 """
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QIcon, QPixmap, QColor
+from PySide6.QtCore import QEvent, Qt, QSize, QTimer
+from PySide6.QtGui import QGuiApplication, QIcon, QPixmap, QColor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
     QPushButton, QLabel, QStackedWidget, QScrollArea,
@@ -22,6 +22,7 @@ from src.ui.theme import (
     ACCENT, ACCENT_BLUE, TEXT_PRIMARY, TEXT_SECONDARY, BORDER,
 )
 from src.ui.widgets import ToggleSwitch, SectionCard, AlbumArtLabel
+from src.ui.hotkey_card import HotkeyCard
 from src.ui.library import LibraryPage
 from src.ui.overlay import MIN_W, MIN_H
 
@@ -74,6 +75,7 @@ class MainWindow(QMainWindow):
         self._spn_overlay_w: QSpinBox | None = None
         self._spn_overlay_h: QSpinBox | None = None
         self._spn_opacity: QSpinBox | None = None
+        self._cmb_monitor: QComboBox | None = None
 
         self.setWindowTitle(tr("app_title"))
         self.setMinimumSize(760, 520)
@@ -85,6 +87,10 @@ class MainWindow(QMainWindow):
 
         # 언어 변경 시그널 연결
         I18n.instance().language_changed.connect(self._retranslate)
+        # 모니터를 연결하거나 뺐을 때 목록 갱신
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(self._refresh_monitors)
+        app.screenRemoved.connect(self._refresh_monitors)
 
     # ------------------------------------------------------------------
     # UI 구성
@@ -168,6 +174,12 @@ class MainWindow(QMainWindow):
         vl.addWidget(self._lbl_status)
         hl.addWidget(info, 1)
 
+        # 재생 중인 곡의 번역을 새로 받는 버튼 (곡이 있을 때만 표시)
+        self._btn_retranslate = QPushButton(tr("retranslate"))
+        self._btn_retranslate.clicked.connect(self._on_retranslate_clicked)
+        self._btn_retranslate.hide()
+        hl.addWidget(self._btn_retranslate)
+
         # 재생 중인 곡의 가사가 틀렸을 때 직접 고르는 버튼 (곡이 있을 때만 표시)
         self._btn_pick = QPushButton(tr("picker_open"))
         self._btn_pick.clicked.connect(self._on_pick_clicked)
@@ -249,6 +261,11 @@ class MainWindow(QMainWindow):
         self._chk_tray.toggled.connect(lambda v: setattr(self._cfg, "minimize_to_tray", v))
         card_gen.add_widget(self._chk_tray)
 
+        btn_log = QPushButton(tr("open_log"))
+        if self._ctrl:
+            btn_log.clicked.connect(self._ctrl.open_log)
+        card_gen.add_widget(btn_log)
+
         lang_row = QWidget()
         lang_hl = QHBoxLayout(lang_row)
         lang_hl.setContentsMargins(0, 0, 0, 0)
@@ -299,9 +316,11 @@ class MainWindow(QMainWindow):
         mon_hl.setContentsMargins(0, 0, 0, 0)
         mon_hl.addWidget(QLabel(tr("target_monitor")))
         mon_hl.addStretch()
-        cmb_mon = QComboBox()
-        cmb_mon.addItem(tr("monitor_primary"))
-        mon_hl.addWidget(cmb_mon)
+        self._cmb_monitor = QComboBox()
+        self._cmb_monitor.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self._cmb_monitor.activated.connect(self._on_monitor_selected)
+        mon_hl.addWidget(self._cmb_monitor)
+        self._refresh_monitors()
         card_overlay.add_widget(monitor_row)
 
         # 너비
@@ -395,29 +414,10 @@ class MainWindow(QMainWindow):
         grid.addWidget(card_lyrics, 0, 1, 2, 1)
 
         # Global Hotkeys
-        card_hk = SectionCard(tr("section_hotkeys"))
-        hk_data = [
-            ("hk_toggle_overlay", self._cfg.hotkeys.toggle_overlay),
-            ("hk_lock_position",  self._cfg.hotkeys.lock_position),
-            ("hk_increase_size",  self._cfg.hotkeys.increase_size),
-            ("hk_decrease_size",  self._cfg.hotkeys.decrease_size),
-            ("hk_offset_plus",    self._cfg.hotkeys.offset_plus),
-            ("hk_offset_minus",   self._cfg.hotkeys.offset_minus),
-            ("hk_choose_lyrics",  self._cfg.hotkeys.choose_lyrics),
-        ]
-        for name_key, key_str in hk_data:
-            row = QWidget()
-            hl = QHBoxLayout(row)
-            hl.setContentsMargins(0, 0, 0, 0)
-            hl.addWidget(QLabel(tr(name_key)))
-            hl.addStretch()
-            lbl_key = QLabel(key_str.upper())
-            lbl_key.setStyleSheet(
-                f"color: {ACCENT_BLUE}; background: {BG_CARD}; "
-                f"border: 1px solid {BORDER}; border-radius: 4px; padding: 3px 8px;"
-            )
-            hl.addWidget(lbl_key)
-            card_hk.add_widget(row)
+        card_hk = HotkeyCard(self._cfg.hotkeys)
+        if self._ctrl:
+            card_hk.changed.connect(self._ctrl.set_hotkey)
+            card_hk.capturing_changed.connect(self._ctrl.pause_hotkeys)
         grid.addWidget(card_hk, 2, 1)
 
         scroll.setWidget(container)
@@ -520,6 +520,7 @@ class MainWindow(QMainWindow):
         for page_id, btn in self._nav_btns.items():
             btn.setToolTip(tr(f"nav_{page_id}"))
         self._btn_pick.setText(tr("picker_open"))
+        self._btn_retranslate.setText(tr("retranslate"))
 
         # Now Playing 패널 (트랙 없을 때만 no_track 표시)
         if not self._has_track:
@@ -563,6 +564,11 @@ class MainWindow(QMainWindow):
         if self._ctrl:
             self._ctrl.open_lyrics_picker()
 
+    def _on_retranslate_clicked(self):
+        """재생 중인 곡을 다시 번역"""
+        if self._ctrl:
+            self._ctrl.retranslate_current()
+
     def _on_startup_toggled(self, enabled: bool):
         self._cfg.launch_on_startup = enabled
         from src.config import set_startup_registry
@@ -600,6 +606,24 @@ class MainWindow(QMainWindow):
             self._ctrl.set_default_offset(offset_ms)
         else:
             self._cfg.lyrics.default_offset_ms = offset_ms
+
+    def _refresh_monitors(self, *_):
+        """모니터 목록을 다시 채우고 오버레이가 있는 모니터를 선택"""
+        combo = self._cmb_monitor
+        combo.clear()
+        for number, screen in enumerate(QGuiApplication.screens(), 1):
+            size = screen.size() * screen.devicePixelRatio()
+            name = tr("monitor_item", n=number, w=size.width(), h=size.height())
+            if screen is QGuiApplication.primaryScreen():
+                name += f" · {tr('monitor_primary')}"
+            combo.addItem(name)
+        if self._ctrl:
+            combo.setCurrentIndex(self._ctrl.overlay_screen())
+
+    def _on_monitor_selected(self, index: int):
+        """오버레이를 고른 모니터로 이동"""
+        if self._ctrl:
+            self._ctrl.move_overlay_to_screen(index)
 
     def _on_overlay_size_changed(self):
         w = self._spn_overlay_w.value()
@@ -663,10 +687,25 @@ class MainWindow(QMainWindow):
         _sync(self._spn_overlay_w, self._cfg.overlay.width)
         _sync(self._spn_overlay_h, self._cfg.overlay.height)
         _sync(self._spn_opacity, int(self._cfg.overlay.opacity * 100))
+        if self._ctrl:
+            self._cmb_monitor.setCurrentIndex(self._ctrl.overlay_screen())
+
+    def changeEvent(self, event):
+        """"트레이로 최소화"를 켰으면 최소화할 때 작업 표시줄에도 남기지 않음"""
+        super().changeEvent(event)
+        if (event.type() == QEvent.WindowStateChange and self.isMinimized()
+                and self._cfg.minimize_to_tray):
+            QTimer.singleShot(0, self.hide)   # 상태가 바뀌는 도중에 숨기지 않음
+
+    def show_restored(self):
+        """최소화된 상태였으면 원래 크기로 되돌려 표시"""
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
 
     def update_now_playing(self, track: TrackInfo):
         self._has_track = True
         self._btn_pick.show()
+        self._btn_retranslate.show()
         self._lbl_title.setText(track.title)
         self._lbl_artist.setText(track.artist)
         self._lbl_status.setText(tr("status_fetching"))
@@ -679,6 +718,7 @@ class MainWindow(QMainWindow):
         """표시할 곡이 없을 때 상단 패널을 비우고 사유 표시"""
         self._has_track = False
         self._btn_pick.hide()
+        self._btn_retranslate.hide()
         self._lbl_title.setText(tr("no_track"))
         self._lbl_artist.setText("")
         self._lbl_status.setText(status)

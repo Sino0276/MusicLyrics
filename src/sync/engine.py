@@ -5,6 +5,11 @@ from typing import Optional
 
 from src.lyrics.lrc_parser import LrcLine
 
+# 싱크 없는 가사가 흐르는 구간 (곡 길이에 대한 비율). 싱크 가사가 있는 798곡의 첫 줄·마지막 줄
+# 위치의 중간값이며, 이 구간에 고르게 나눴을 때 줄 위치의 오차는 보통 6~7초
+_PLAIN_START = 0.05
+_PLAIN_END = 0.92
+
 
 @dataclass
 class LyricState:
@@ -13,6 +18,7 @@ class LyricState:
     next: str = ""
     line_index: int = -1
     is_synced: bool = True   # False이면 plain 가사 표시 중
+    progress: Optional[float] = None   # plain 가사의 어림 위치 (0~1). 곡 길이를 모르면 None
 
 
 class SyncEngine:
@@ -59,10 +65,10 @@ class SyncEngine:
     def get_offset(self) -> int:
         return self._offset_ms
 
-    def get_state(self, position_sec: float) -> LyricState:
-        """현재 재생 위치에 해당하는 가사 상태 반환"""
+    def get_state(self, position_sec: float, duration_sec: float = 0.0) -> LyricState:
+        """현재 재생 위치에 해당하는 가사 상태 반환. 곡 길이는 싱크 없는 가사에만 사용"""
         if self._is_plain:
-            return self._plain_state()
+            return self._plain_state(position_sec, duration_sec)
         if not self._lines:
             return LyricState()
 
@@ -84,11 +90,16 @@ class SyncEngine:
             is_synced=True,
         )
 
-    def _plain_state(self) -> LyricState:
-        """plain 가사는 첫 번째 줄을 current로 표시 (사용자가 스크롤)"""
+    def _plain_state(self, position_sec: float, duration_sec: float) -> LyricState:
+        """싱크 없는 가사의 위치를 곡 길이로 어림함. 길이를 모르면 첫 줄에 머묾"""
         if not self._plain_lines:
             return LyricState(is_synced=False)
+        if duration_sec <= 0:
+            return LyricState(current=self._plain_lines[0], is_synced=False)
+        played = (position_sec / duration_sec - _PLAIN_START) / (_PLAIN_END - _PLAIN_START)
+        progress = max(0.0, min(1.0, played))
         return LyricState(
-            current=self._plain_lines[0] if self._plain_lines else "",
+            current=self._plain_lines[round(progress * (len(self._plain_lines) - 1))],
             is_synced=False,
+            progress=progress,
         )

@@ -4,13 +4,17 @@ syncedlyrics의 곡 선택은 단어 일부만 겹쳐도 합격시켜 가수가 
 검색과 가사 받기에만 쓰고 후보 선택은 TrackMatcher에 맡긴다.
 """
 import copy
+import logging
 import threading
 from typing import Callable, Optional
 
 from requests.adapters import HTTPAdapter
 
+from src.log import describe
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
+
+log = logging.getLogger(__name__)
 
 _MAX_TRIES = 3   # 고른 곡에 싱크 가사가 없을 때 다음 후보까지 확인할 횟수
 
@@ -54,6 +58,6 @@ def fetch_synced(
             lines = [line.text for line in parse_lrc(lrc)] if lrc else []
             if any(text.strip() for text in lines) and matcher.accepts_lyrics(candidate, lines):
                 return {"lrc_text": lrc, "plain_text": None, "source": source_name}
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("%s 검색 실패: %s", source_name, describe(e))
     return None

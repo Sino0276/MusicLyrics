@@ -4,6 +4,7 @@
 Qt Signal로 메인 스레드에 전달한다.
 """
 import asyncio
+import logging
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
@@ -12,6 +13,8 @@ from PySide6.QtCore import QObject, Signal, QThread
 from .base import TrackInfo
 from .position import PositionTracker
 from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
+
+log = logging.getLogger(__name__)
 
 try:
     from winsdk.windows.media.control import (
@@ -103,6 +106,7 @@ class GsmtcWorker(QObject):
     def run(self):
         """asyncio 루프를 시작해 GSMTC를 구독"""
         if not _AVAILABLE:
+            log.error("winsdk를 불러올 수 없어 재생 중인 곡을 감지하지 못함")
             return
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
@@ -110,7 +114,8 @@ class GsmtcWorker(QObject):
         try:
             self._loop.run_until_complete(self._async_main())
         except Exception:
-            pass
+            if self._running:   # 종료할 때 루프를 멈춰 생기는 오류는 정상
+                log.exception("재생 감지가 중단됨")
         finally:
             self._loop.close()
 
@@ -135,6 +140,7 @@ class GsmtcWorker(QObject):
             try:
                 pending = await self._refresh(manager)
             except Exception:
+                log.exception("재생 정보를 읽지 못함")
                 self._sessions_dirty = True
             await self._wait_for_change(_PENDING_POLL_SEC if pending else _POLL_SEC)
 

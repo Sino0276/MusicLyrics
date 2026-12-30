@@ -99,6 +99,66 @@ class FallbackTest(TranslatorCase):
         self.assertEqual(self._translate(self._make()), (["google"], [None, ("failed", NO_KEY)]))
 
 
+class RetranslateTest(TranslatorCase):
+    """사용자가 요청한 다시 번역"""
+
+    def _saved(self) -> str | None:
+        saved = cache.get_translation(TRACK, "ko")
+        return saved[0][1] if saved else None
+
+    def _retranslate(self, translator) -> list:
+        """끝날 때까지 기다린 뒤의 알림 (완료 또는 실패)"""
+        done = []
+        record(done, "done", translator.retranslated)
+        record(done, "failed", translator.translation_failed)
+        self.assertTrue(translator.retranslate_async(TRACK, ["空"], "ko"))
+        self.assertTrue(wait_until(lambda: done and not translator._retranslating, 20))
+        return [entry[0::2] for entry in done]
+
+    def test_replaces_old_translation(self):
+        cache.put_translation(TRACK, "ko", [["", "옛 번역"]])
+        translator = self._make(deepl="d")
+        # 최근 오류로 쉬는 중이어도 직접 요청하면 다시 시도
+        translator._recent_errors[("deepl", "d")] = (BUSY, float("inf"))
+        self.assertEqual(self._retranslate(translator), [("done", "deepl")])
+        self.assertEqual((self.calls, self._saved()), (["deepl"], "deepl"))
+
+    def test_failure_keeps_old_translation(self):
+        """선택한 서비스가 실패해도 기존 번역을 잃거나 다른 서비스의 번역으로 바꾸지 않음"""
+        cache.put_translation(TRACK, "ko", [["", "옛 번역"]])
+        self.failures["deepl"] = QUOTA
+        self.assertEqual(self._retranslate(self._make(deepl="d", claude="c")), [("failed", QUOTA)])
+        self.assertEqual((self.calls, self._saved()), (["deepl"], "옛 번역"))
+
+    def test_uses_other_services_without_translation(self):
+        self.failures["deepl"] = QUOTA
+        self.assertEqual(self._retranslate(self._make(deepl="d")), [("done", "google")])
+        self.assertEqual(self._saved(), "google")
+
+    def test_not_needed(self):
+        self.assertFalse(self._make(deepl="d").retranslate_async(TRACK, ["한국어 가사"], "ko"))
+        self.assertEqual(self.calls, [])
+
+    def test_repeated_clicks_request_once(self):
+        """여러 번 눌러도 비용이 한 번만 들게 함"""
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def slow(request, _key):
+            self.calls.append("deepl")
+            started.set()
+            release.wait(10)
+            return ["새 번역"] * len(request.lines)
+        translator_module.PROVIDERS["deepl"] = slow
+        translator = self._make(deepl="d")
+        translator.retranslate_async(TRACK, ["空"], "ko")
+        self.assertTrue(started.wait(20))
+        translator.retranslate_async(TRACK, ["空"], "ko")
+        release.set()
+        self.assertTrue(wait_until(lambda: not translator._retranslating))
+        self.assertEqual((self.calls, self._saved()), (["deepl"], "새 번역"))
+
+
 class SkippingTest(TranslatorCase):
     """곡을 빨리 넘길 때"""
 
@@ -135,7 +195,7 @@ class SkippingTest(TranslatorCase):
         new = ["さしすせそ", "たちつてと"]
         self.translator._latest_lyrics = ("a::곡", new)
         self.translator._translate_online(
-            "a::곡", ["あいうえお", "かきくけこ"], [None, None], "ja", "ko", TranslationConfig())
+            "a::곡", ["あいうえお", "かきくけこ"], [None, None], "ja", "ko", TranslationConfig(), ["deepl"])
         self.assertEqual(self._shown("곡"), [])
         self.assertIsNone(cache.get_translation("a::곡", "ko"))
 

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -14,6 +15,7 @@ from dataclasses import replace
 from PySide6.QtCore import QObject, Signal
 
 from src.config import TranslationConfig
+from src.log import describe
 from src.lyrics import cache as lyric_cache
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.pronounce import pronounce
@@ -22,6 +24,8 @@ from src.lyrics.translators import PROVIDERS, fallback_order
 from src.lyrics.translators.base import (
     AUTH, BUSY, NO_KEY, QUOTA, TranslationError, TranslationRequest,
 )
+
+log = logging.getLogger(__name__)
 
 # 오류 뒤 같은 설정으로 다시 요청하기까지 기다리는 시간 (초)
 _COOLDOWN_SEC = {AUTH: 3600.0, QUOTA: 3600.0, BUSY: 300.0}
@@ -34,11 +38,13 @@ class LyricsTranslator(QObject):
     번역까지 끝났을 때 각각 발생한다.
     translation_fallback(track_id, 서비스)는 선택한 서비스 대신 다른 서비스로 번역했을 때,
     translation_failed(track_id, 오류 종류)는 모든 서비스가 실패했을 때 발생한다.
+    retranslated(track_id, 서비스)는 사용자가 요청한 다시 번역이 끝났을 때 발생한다.
     """
 
     translation_ready = Signal(str, list)
     translation_fallback = Signal(str, str)
     translation_failed = Signal(str, str)
+    retranslated = Signal(str, str)
 
     def __init__(self, config: TranslationConfig):
         super().__init__()
@@ -46,6 +52,7 @@ class LyricsTranslator(QObject):
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lyr-xlat")
         self._latest = 0   # 마지막 요청의 번호. 이보다 앞선 요청은 이미 지나간 곡
         self._latest_lyrics: tuple[str, list[str]] = ("", [])   # 마지막 요청의 (곡, 가사)
+        self._retranslating: set[str] = set()   # 다시 번역 중인 곡. 여러 번 눌러 비용이 들지 않게 함
         # 최근 오류: (서비스, 키) → (오류 종류, 재시도 가능 시각)
         self._recent_errors: dict[tuple[str, str], tuple[str, float]] = {}
 
@@ -58,6 +65,34 @@ class LyricsTranslator(QObject):
         self._latest_lyrics = (track_id, list(lines))
         self._pool.submit(
             self._run, self._latest, track_id, list(lines), ui_lang, replace(self._cfg))
+
+    def retranslate_async(self, track_id: str, lines: list[str], ui_lang: str) -> bool:
+        """저장된 번역이 있어도 선택한 서비스로 새로 번역. 번역할 필요가 없는 가사면 False"""
+        src_lang = detect_lyrics_lang(lines)
+        if not self.should_translate(src_lang, ui_lang):
+            return False
+        if track_id not in self._retranslating:
+            self._retranslating.add(track_id)
+            self._latest_lyrics = (track_id, list(lines))
+            run_in_background(lambda: self._retranslate(
+                track_id, list(lines), src_lang, ui_lang, replace(self._cfg)))
+        return True
+
+    def _retranslate(self, track_id: str, lines: list[str], src_lang: str, ui_lang: str,
+                     cfg: TranslationConfig):
+        """다시 번역. 이미 번역이 있으면 다른 서비스로 바꾸지 않고, 실패하면 기존 번역을 유지"""
+        try:
+            # 사용자가 직접 요청했으므로 최근 오류 때문에 건너뛰지 않음
+            self._recent_errors.pop((cfg.provider, cfg.api_key(cfg.provider)), None)
+            has_saved = self._load_saved(track_id, lines, ui_lang) is not None
+            providers = [cfg.provider] if has_saved else fallback_order(cfg.provider)
+            prons = [pronounce(l.strip(), src_lang, ui_lang) for l in lines]
+            provider = self._translate_online(
+                track_id, lines, prons, src_lang, ui_lang, cfg, providers)
+            if provider:
+                self.retranslated.emit(track_id, provider)
+        finally:
+            self._retranslating.discard(track_id)
 
     def _run(self, number: int, track_id: str, lines: list[str], ui_lang: str,
              cfg: TranslationConfig):
@@ -74,24 +109,30 @@ class LyricsTranslator(QObject):
         self.translation_ready.emit(track_id, list(zip(prons, saved or [None] * len(prons))))
         if saved is None and number == self._latest:
             run_in_background(lambda: self._translate_online(
-                track_id, lines, prons, src_lang, ui_lang, cfg))
+                track_id, lines, prons, src_lang, ui_lang, cfg, fallback_order(cfg.provider)))
 
     def _translate_online(self, track_id: str, lines: list[str], prons: list[str | None],
-                          src_lang: str, ui_lang: str, cfg: TranslationConfig):
-        """온라인 번역을 요청해 저장하고 알림. 곡이 넘어가도 이미 받은 번역은 저장해 둠"""
+                          src_lang: str, ui_lang: str, cfg: TranslationConfig,
+                          providers: list[str]) -> str | None:
+        """온라인 번역을 요청해 저장하고 알림. 곡이 넘어가도 이미 받은 번역은 저장해 둠.
+
+        사용한 서비스를 반환하고, 번역을 쓰지 못했으면 None.
+        """
         try:
-            translations, provider = self._translate(track_id, lines, src_lang, ui_lang, cfg)
+            translations, provider = self._translate(
+                track_id, lines, src_lang, ui_lang, cfg, providers)
         except TranslationError as e:
             self.translation_failed.emit(track_id, e.kind)
-            return
+            return None
         latest_track, latest_lines = self._latest_lyrics
         if track_id == latest_track and lines != latest_lines:
-            return   # 기다리는 사이 같은 곡의 가사가 바뀌어 줄이 맞지 않음
+            return None   # 기다리는 사이 같은 곡의 가사가 바뀌어 줄이 맞지 않음
         result = list(zip(prons, translations))
         lyric_cache.put_translation(track_id, ui_lang, result)
         if provider != cfg.provider:
             self.translation_fallback.emit(track_id, provider)
         self.translation_ready.emit(track_id, result)
+        return provider
 
     @staticmethod
     def _load_saved(track_id: str, lines: list[str], ui_lang: str) -> list | None:
@@ -103,13 +144,13 @@ class LyricsTranslator(QObject):
         return translations if any(translations) else None
 
     def _translate(self, track_id: str, lines: list[str], src_lang: str, ui_lang: str,
-                   cfg: TranslationConfig) -> tuple[list[str | None], str]:
+                   cfg: TranslationConfig, providers: list[str]) -> tuple[list[str | None], str]:
         """빈 줄을 제외하고 번역해 원래 줄 위치에 맞춤. (번역, 사용한 서비스) 반환"""
         indices = [i for i, l in enumerate(lines) if l.strip()]
         artist, _, title = track_id.partition("::")
         request = TranslationRequest(
             [lines[i].strip() for i in indices], src_lang, ui_lang, title, artist)
-        translated, provider = self._request_in_order(request, cfg)
+        translated, provider = self._request_in_order(request, cfg, providers)
 
         results: list[str | None] = [None] * len(lines)
         for i, orig, trans in zip(indices, request.lines, translated):
@@ -118,11 +159,11 @@ class LyricsTranslator(QObject):
                 results[i] = trans.strip()
         return results, provider
 
-    def _request_in_order(self, request: TranslationRequest,
-                          cfg: TranslationConfig) -> tuple[list[str | None], str]:
-        """선택한 서비스부터 차례로 시도. 모두 실패하면 사용자가 고칠 수 있는 오류를 전달"""
+    def _request_in_order(self, request: TranslationRequest, cfg: TranslationConfig,
+                          providers: list[str]) -> tuple[list[str | None], str]:
+        """주어진 서비스를 차례로 시도. 모두 실패하면 사용자가 고칠 수 있는 오류를 전달"""
         errors: list[TranslationError] = []
-        for provider in fallback_order(cfg.provider):
+        for provider in providers:
             try:
                 return self._request(provider, cfg.api_key(provider), request), provider
             except TranslationError as e:
@@ -139,7 +180,9 @@ class LyricsTranslator(QObject):
         try:
             return PROVIDERS[provider](request, api_key)
         except Exception as e:
-            error = e if isinstance(e, TranslationError) else TranslationError(BUSY, str(e))
+            error = e if isinstance(e, TranslationError) else TranslationError(BUSY, describe(e))
+            if error.kind != NO_KEY:
+                log.warning("%s 번역 실패: %s, %s", provider, error.kind, describe(error.__cause__ or e))
             if error.kind in _COOLDOWN_SEC:
                 self._recent_errors[(provider, api_key)] = (
                     error.kind, time.monotonic() + _COOLDOWN_SEC[error.kind])

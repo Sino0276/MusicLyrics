@@ -6,12 +6,16 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from functools import lru_cache
 
+from src.log import describe
 from src.lyrics.chinese_hangul import chinese_to_hangul
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
+
+log = logging.getLogger(__name__)
 
 _JAPANESE = re.compile(r"[ぁ-ゖァ-ヺー一-鿿々]")
 _HALF_WIDTH_KANA = re.compile(r"[ｦ-ﾟ]+")
@@ -111,7 +115,8 @@ def _sudachi():
     try:
         from sudachipy import Dictionary  # type: ignore
         dictionary = Dictionary()
-    except Exception:
+    except Exception as e:
+        log.warning("일본어 사전을 불러올 수 없음: %s", describe(e))
         return None
     # 0.7부터 create()가 tokenizer()로 바뀜
     make = getattr(dictionary, "tokenizer", None) or dictionary.create
@@ -124,7 +129,8 @@ def _kakasi():
     try:
         import pykakasi  # type: ignore
         return pykakasi.kakasi()
-    except Exception:
+    except Exception as e:
+        log.warning("pykakasi를 불러올 수 없음: %s", describe(e))
         return None
 
 
@@ -231,5 +237,6 @@ def pronounce(text: str, src_lang: str, ui_lang: str) -> str | None:
             convert = chinese_to_hangul if ui_lang == "ko" else _chinese_to_pinyin
             return convert(text)
     except Exception:
+        log.exception("발음 변환 오류")
         return None
     return None

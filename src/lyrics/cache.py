@@ -20,9 +20,13 @@ CREATE TABLE IF NOT EXISTS lyrics (
     lrc_text    TEXT,
     plain_text  TEXT,
     fetched_at  INTEGER NOT NULL,
-    chosen      INTEGER NOT NULL DEFAULT 0   -- 1이면 사용자가 직접 고른 가사
+    chosen      INTEGER NOT NULL DEFAULT 0,  -- 1이면 사용자가 직접 고른 가사
+    checked_at  INTEGER NOT NULL DEFAULT 0   -- 더 좋은 가사가 있는지 마지막으로 확인한 시각
 )
 """
+
+# 이전 버전이 만든 파일에 없는 열
+_ADDED_COLUMNS = ("chosen", "checked_at")
 
 # 번역/발음 영속 캐시 — UI 언어별로 분리 저장 (data 는 JSON 직렬화한 [[pron, trans], …])
 _DDL_TRANS = """
@@ -48,9 +52,10 @@ def _get_con() -> sqlite3.Connection:
         _con = sqlite3.connect(str(CACHE_PATH), check_same_thread=False)
         _con.execute(_DDL)
         _con.execute(_DDL_TRANS)
-        # 이전 버전이 만든 파일에는 chosen 열이 없음
-        if "chosen" not in [row[1] for row in _con.execute("PRAGMA table_info(lyrics)")]:
-            _con.execute("ALTER TABLE lyrics ADD COLUMN chosen INTEGER NOT NULL DEFAULT 0")
+        existing = [row[1] for row in _con.execute("PRAGMA table_info(lyrics)")]
+        for column in _ADDED_COLUMNS:
+            if column not in existing:
+                _con.execute(f"ALTER TABLE lyrics ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
         _con.commit()
     return _con
 
@@ -70,6 +75,22 @@ def get(track_id: str) -> Optional[dict]:
         return None
     return {"source": source, "lrc_text": lrc_text, "plain_text": plain_text,
             "chosen": bool(chosen)}
+
+
+def is_recheck_due(track_id: str, interval_sec: float) -> bool:
+    """저장하거나 마지막으로 확인한 지 오래됐는지"""
+    with _lock:
+        row = _get_con().execute(
+            "SELECT MAX(fetched_at, checked_at) FROM lyrics WHERE track_id = ?", (track_id,)).fetchone()
+    return row is not None and time.time() - row[0] > interval_sec
+
+
+def mark_checked(track_id: str) -> None:
+    """더 좋은 가사가 있는지 확인했음을 기록 (목록의 저장 날짜는 그대로 둠)"""
+    with _lock:
+        con = _get_con()
+        con.execute("UPDATE lyrics SET checked_at = ? WHERE track_id = ?", (int(time.time()), track_id))
+        con.commit()
 
 
 def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str]) -> None:

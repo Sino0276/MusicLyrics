@@ -1,11 +1,15 @@
 """AZLyrics 스크래퍼 — 마지막 수단, plain 가사만 제공"""
+import logging
 import re
 import time
 import threading
 import requests
 from typing import Optional
 
+from src.log import describe
 from ..normalizer import to_slug
+
+log = logging.getLogger(__name__)
 
 _TIMEOUT = 10
 _MIN_INTERVAL = 1.5  # AZLyrics 요청 간 최소 간격 (초)
@@ -47,8 +51,11 @@ def fetch(artist: str, title: str) -> Optional[dict]:
         _rate_limit()
         resp = _SESSION.get(url, timeout=_TIMEOUT)
         if resp.status_code != 200:
+            if resp.status_code != 404:   # 404는 이 곡의 가사가 없다는 뜻
+                log.warning("azlyrics 요청 거절: HTTP %s", resp.status_code)
             return None
-    except Exception:
+    except Exception as e:
+        log.warning("azlyrics 접속 실패: %s", describe(e))
         return None
 
     plain = _parse_lyrics(resp.text)

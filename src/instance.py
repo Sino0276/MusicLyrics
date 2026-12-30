@@ -3,6 +3,8 @@
 강제 종료하면 저장되지 않은 설정이 사라지므로, 재시작할 때는 기존 앱이
 스스로 설정을 저장하고 끝나도록 요청한 뒤 기다린다.
 """
+import ctypes
+from ctypes import wintypes
 from typing import Callable
 
 from PySide6.QtCore import QObject
@@ -34,6 +36,18 @@ class InstanceServer(QObject):
     def _read(self, socket: QLocalSocket):
         if socket.readAll().data() == _QUIT:
             self._on_quit()
+
+
+def exit_process(code: int) -> None:
+    """프로세스를 바로 끝냄. 설정을 저장한 뒤 마지막에 호출.
+
+    os._exit는 실행 중인 스레드를 멈춘 채 Qt와 winsdk를 정리하다가 자주 충돌해
+    Windows에 오류 기록을 남기므로, 정리 과정 없이 끝낸다.
+    """
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code)
 
 
 def quit_running_instance(name: str = _SERVER_NAME) -> bool:

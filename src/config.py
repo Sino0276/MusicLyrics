@@ -2,10 +2,13 @@
 from dataclasses import dataclass, field, fields, asdict
 from pathlib import Path
 import json
+import logging
 import os
 import sys
 
 from src.media.service_filter import DEFAULT_ALLOWED
+
+log = logging.getLogger(__name__)
 
 CONFIG_PATH = Path.home() / ".lyrics_overlay" / "config.json"
 
@@ -31,8 +34,8 @@ class OverlayConfig:
     opacity: float = 0.88
     click_through: bool = True
     locked: bool = False
+    # (레거시) 더 이상 사용하지 않음 — 기존 config.json 호환을 위해 필드만 유지. 모니터는 x, y로 정해짐
     monitor: int = 0
-    # (레거시) 더 이상 사용하지 않음 — 기존 config.json 호환을 위해 필드만 유지
     show_prev_next: bool = True
 
 
@@ -123,6 +126,7 @@ def load_config() -> AppConfig:
         if not isinstance(data, dict):
             raise ValueError("설정 파일의 형식이 다름")
     except ValueError:
+        log.warning("설정 파일을 읽을 수 없어 기본값으로 시작 (이전 파일은 config.broken.json)")
         # 읽을 수 없는 파일은 기본값으로 덮어쓰지 않도록 따로 보관
         os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
         return cfg
@@ -162,4 +166,4 @@ def set_startup_registry(enabled: bool) -> None:
                 pass
         winreg.CloseKey(key)
     except Exception:
-        pass
+        log.exception("시작 시 자동 실행 설정 실패")

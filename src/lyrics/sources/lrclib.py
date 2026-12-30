@@ -1,13 +1,17 @@
 """LRCLIB API 소스 (https://lrclib.net) — 무료, 인증 불필요, LRC 제공"""
+import logging
 import threading
 from concurrent.futures import Future
 from typing import Optional
 
 import requests
 
+from src.log import describe
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
 from src.lyrics.race import run_in_background
+
+log = logging.getLogger(__name__)
 
 _BASE = "https://lrclib.net/api"
 _SESSION = requests.Session()
@@ -74,7 +78,8 @@ class LrclibSearch:
                         or self.search_by_title(title))
             resp.raise_for_status()
             return _to_result(resp.json())
-        except Exception:
+        except Exception as e:
+            log.warning("lrclib 조회 실패: %s", describe(e))
             return None
 
     def search_by_title(self, title: str) -> Optional[dict]:
@@ -96,7 +101,8 @@ class LrclibSearch:
             resp = self._request("/search", params).result()
             resp.raise_for_status()
             candidates = _to_candidates(resp.json())
-        except Exception:
+        except Exception as e:
+            log.warning("lrclib 검색 실패: %s", describe(e))
             return None
         chosen = self._matcher.choose(candidates)
         if chosen is None:

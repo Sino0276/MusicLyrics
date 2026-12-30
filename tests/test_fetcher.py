@@ -184,6 +184,38 @@ class NotificationTest(FetcherCase):
             self.assertEqual(self.fetcher._refetch_blocking(TrackInfo("곡", ARTIST)), ("same", None))
         self.assertTrue(cache.get("a::곡")["chosen"])
 
+    def _recheck(self, age_days: float, **saved) -> str:
+        """저장한 지 오래된 곡을 재확인한 뒤의 가사"""
+        entry = {"source": "lrclib", "lrc_text": None, "plain_text": "가사", "chosen": False, **saved}
+        cache.delete("a::곡")
+        with mock.patch.object(cache.time, "time", return_value=time.time() - age_days * 86400):
+            cache.replace("a::곡", *entry.values())
+        self.fetcher._recheck(TrackInfo("곡", ARTIST))
+        now = cache.get("a::곡")
+        return now["lrc_text"] or now["plain_text"]
+
+    def test_plain_lyrics_are_rechecked_weekly(self):
+        """싱크 없는 가사를 저장한 곡은 일주일마다 싱크 가사가 올라왔는지 확인"""
+        self.assertEqual(self._recheck(8), "가사")   # 아직 싱크 가사가 없음
+        self.assertFalse(cache.is_recheck_due("a::곡", 7 * 86400))   # 곧바로 되풀이하지 않음
+        self.sources.plans["곡"] = {"netease": (0, plain("다른 가사"))}
+        self.assertEqual(self._recheck(8), "가사")   # 싱크 가사가 아니면 바꾸지 않음
+        self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]새"))}
+        for age, saved, expected in [
+            (6, {}, "가사"), (8, {"chosen": True}, "가사"), (8, {"source": "local"}, "가사"),
+            (8, {"lrc_text": "[00:01.00]이전"}, "[00:01.00]이전"), (8, {}, "[00:01.00]새"),
+        ]:
+            with self.subTest(age=age, **saved):
+                self.assertEqual(self._recheck(age, **saved), expected)
+
+    def test_recheck_after_showing_saved_lyrics(self):
+        with mock.patch.object(cache.time, "time", return_value=time.time() - 8 * 86400):
+            cache.put("a::곡", "lrclib", None, "가사")
+        self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]새"))}
+        self.fetcher.fetch_async(TrackInfo("곡", ARTIST))
+        self.assertTrue(wait_until(lambda: len(self.log) == 2))
+        self.assertEqual([entry[0] for entry in self.log], ["plain_ready", "lyrics_ready"])
+
     def test_unreadable_synced_lyrics(self):
         """시각을 하나도 읽지 못하면 싱크 없는 가사나 실패로 처리"""
         cache.put("a::곡", "lrclib", "[ti:x]", "가사")

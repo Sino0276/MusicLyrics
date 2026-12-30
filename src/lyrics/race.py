@@ -2,12 +2,15 @@
 
 싱크 가사를 우선하되, 순위가 더 높은 검색이 늦어지면 정해진 시간까지만 기다린다.
 """
+import logging
 import queue
 import threading
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Callable, Hashable, Optional
+
+log = logging.getLogger(__name__)
 
 SYNCED_WAIT = 1.5   # 싱크 가사를 찾은 뒤, 순위가 더 높은 검색에 허용하는 시간 (초)
 PLAIN_WAIT = 3.0    # 싱크 없는 가사만 찾았을 때 나머지 검색에 허용하는 시간
@@ -23,6 +26,8 @@ def run_in_background(work: Callable[[], object]) -> Future:
         try:
             future.set_result(work())
         except Exception as e:
+            if not isinstance(e, OSError):   # 연결 오류는 요청한 쪽에서 기록
+                log.exception("백그라운드 작업 오류")
             future.set_exception(e)
 
     threading.Thread(target=_run, daemon=True).start()

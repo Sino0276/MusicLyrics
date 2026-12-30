@@ -36,7 +36,8 @@ python -c "from src.config import load_config; from src.app import AppController
 main.py                      # 진입점 — QApplication + AppController.start()
 src/
 ├── app.py                   # AppController: 모든 컴포넌트를 연결하는 중앙 조율자
-├── instance.py              # --restart용 종료 요청 통로 (QLocalServer)
+├── instance.py              # --restart용 종료 요청 통로 (QLocalServer), exit_process(충돌 없이 바로 종료)
+├── log.py                   # 오류 기록 파일 설정 (app.log), describe(오류)
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
@@ -74,7 +75,8 @@ src/
     ├── lyrics_picker.py     # LyricsPicker: 가사 직접 고르기 창 (검색어 수정, 미리 보기)
     ├── main_window.py       # MainWindow: 사이드바 네비 + 설정 2단 카드 레이아웃
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
-    └── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키
+    ├── hotkeys.py           # HotkeyManager: keyboard 라이브러리로 전역 단축키 등록·변경
+    └── hotkey_card.py       # HotkeyCard: 설정에서 키를 눌러 단축키 바꾸기
 tests/                       # 자동 테스트 (표준 unittest). __init__.py가 설정·캐시 경로를 임시 폴더로 바꾸고 접속을 차단
 ```
 
@@ -102,6 +104,10 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
 - **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리
 - **가사 직접 고르기**: 고른 가사는 캐시에 `chosen=1`로 저장되어 자동 검색이 덮어쓰지 않음(`cache.put`은 건너뛰고 `cache.replace`만 바꿈). 가사 내용이 바뀌면 번역과 트랙 오프셋을 초기화. 재검색은 새 가사를 찾았을 때만 기존 가사를 바꿈
+- **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외
+- **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
+- **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
+- **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
@@ -110,6 +116,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 
 - `~/.lyrics_overlay/config.json` — 앱 설정
 - `~/.lyrics_overlay/cache.db` — 가사 SQLite 캐시
+- `~/.lyrics_overlay/app.log` — 오류 기록 (300KB를 넘으면 `app.log.1`로 옮김)
 
 ## 코딩 스타일
 

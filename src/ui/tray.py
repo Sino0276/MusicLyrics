@@ -26,14 +26,14 @@ class SystemTray(QSystemTrayIcon):
         self._ctrl = controller
         self._hotkeys = hotkeys
         self.setToolTip(tr("app_name"))
-        self._build_menu()
+        self.rebuild_menu()
         self.activated.connect(self._on_activated)
 
         # 언어 변경 시 메뉴 재빌드
-        I18n.instance().language_changed.connect(self._build_menu)
+        I18n.instance().language_changed.connect(self.rebuild_menu)
 
-    def _build_menu(self):
-        """트레이 컨텍스트 메뉴 생성 (언어 변경 시 재호출)"""
+    def rebuild_menu(self):
+        """트레이 컨텍스트 메뉴 생성 (언어나 단축키 변경 시 재호출)"""
         menu = QMenu()
 
         act_show = menu.addAction(tr("tray_toggle_overlay"))
@@ -50,7 +50,9 @@ class SystemTray(QSystemTrayIcon):
         act_choose.triggered.connect(lambda: self._ctrl.choose_current_lyrics())
         act_refetch = menu.addAction(tr("tray_refetch"))
         act_refetch.triggered.connect(lambda: self._ctrl.refetch_current())
-        self._track_actions = [act_choose, act_refetch]
+        act_retranslate = menu.addAction(tr("retranslate"))
+        act_retranslate.triggered.connect(lambda: self._ctrl.retranslate_current())
+        self._track_actions = [act_choose, act_refetch, act_retranslate]
         menu.aboutToShow.connect(self._update_track_actions)
 
         menu.addSeparator()
