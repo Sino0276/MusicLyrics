@@ -106,6 +106,17 @@ class SearchRomajiTest(ServerCase):
                 self.servers.netease = {"result": {"songs": [netease_song(1, title, "Sati Akura", duration=177)]}}
                 self.assertEqual(self._search("natori", "propose", 178), ("lrclib", lrc(JAPANESE)))
 
+    def test_same_singer_wins_over_source_order(self):
+        """곡 길이를 모를 때 NetEase의 이름만 같은 노래가 lrclib의 같은 가수 노래를 이기던 문제"""
+        self.fetcher._cfg.source_priority = ["netease", "lrclib"]
+        self.servers.netease = {"result": {"songs": [netease_song(1, "Propose", "安七炫", duration=264)]}}
+        self.servers.netease_lyrics = {1: lrc(ENGLISH)}
+        self._lrclib(("natori", "Propose", lrc(ROMAJI), 178), ("なとり", "プロポーズ", lrc(JAPANESE), 178))
+        self.assertEqual(self._search("natori", "propose"), ("lrclib", lrc(JAPANESE)))
+        cache.clear_all()
+        self.servers.lrclib = []
+        self.assertEqual(self._search("natori", "propose"), ("netease", lrc(ENGLISH)))   # 다른 결과가 없으면 사용
+
     def _replay(self, saved, found, rules=RULES_VERSION, age_days=8, chosen=False) -> str:
         """저장된 가사가 있는 곡을 재생한 뒤 남은 가사"""
         with mock.patch.object(cache.time, "time", return_value=time.time() - age_days * 86400):

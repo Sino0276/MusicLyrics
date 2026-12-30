@@ -67,7 +67,7 @@ def fetch(artist: str, title: str, api_key: str, matcher: TrackMatcher) -> Optio
     if not plain:
         return None
 
-    return {"lrc_text": None, "plain_text": plain, "source": "genius"}
+    return {"lrc_text": None, "plain_text": plain, "source": "genius", "verified": matcher.is_verified(chosen)}
 
 
 def _scrape_lyrics(session: requests.Session, url: str) -> Optional[str]:

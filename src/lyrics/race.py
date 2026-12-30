@@ -1,7 +1,7 @@
 """여러 검색을 동시에 실행하고, 도착한 결과 중 무엇을 언제 보여 줄지 정한다.
 
 싱크 가사를 우선하되, 순위가 더 높은 검색이 늦어지면 정해진 시간까지만 기다린다.
-로마자로 적은 일본어 가사는 같은 노래의 일본어 가사가 없을 때만 고른다.
+가수까지 확인한 가사를 제목만 같은 가사보다 먼저 고르고, 로마자로 적은 일본어 가사는 같은 노래의 일본어 가사가 없을 때만 고른다.
 """
 import logging
 import queue
@@ -51,6 +51,11 @@ class _Entry:
     def age(self) -> float:
         return time.monotonic() - self.started
 
+    @property
+    def is_verified(self) -> bool:
+        """가수까지 확인한 결과인지. 소스가 알려 주지 않으면 확인한 것으로 봄"""
+        return self.result.get("verified", True)
+
     @cached_property
     def lines(self) -> list[str]:
         """찾은 싱크 가사의 줄"""
@@ -73,7 +78,7 @@ class SearchRace:
 
     def start(self, key: Hashable, source: str, rank: int,
               search: Callable[[], Optional[dict]]) -> None:
-        """검색 시작. 결과는 {"lrc_text", "plain_text"} 또는 None"""
+        """검색 시작. 결과는 {"lrc_text", "plain_text", "verified"} 또는 None"""
         self._pending[key] = _Entry(source, rank, time.monotonic())
         run_in_background(search).add_done_callback(
             lambda f: self._arrived.put((key, f.exception(), None if f.exception() else f.result())))
@@ -110,13 +115,13 @@ class SearchRace:
             found = [e for e in self._done.values() if e.result and e.result.get(field)]
             if not found:
                 continue
-            best = min(found, key=lambda e: e.rank)
-            wait_for_all = field == "plain_text"
+            best = min(found, key=lambda e: (not e.is_verified, e.rank))
+            wait_for_all = field == "plain_text" or not best.is_verified
             if field == "lrc_text" and best.is_romaji:
                 japanese = [e for e in found if is_japanese_version(e.lines, best.lines)]
                 best = min(japanese, key=lambda e: e.rank, default=best)
-                wait_for_all = not japanese
-            # 싱크 가사는 순위가 더 높은 검색만, 싱크 없는 가사와 로마자 가사는 나머지 전부를 기다림
+                wait_for_all |= not japanese
+            # 싱크 가사는 순위가 더 높은 검색만, 덜 확실하거나 아쉬운 가사는 나머지 전부를 기다림
             rivals = [e for e in self._pending.values() if wait_for_all or e.rank < best.rank]
             if any(e.age() < wait for e in rivals):
                 return None

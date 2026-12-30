@@ -17,7 +17,7 @@ from src.media.base import TrackInfo
 
 # 곡 판정 규칙의 버전. 엉뚱한 가사를 받아들이던 규칙을 고치면 올림
 # → 이전 규칙으로 저장한 가사를 재생할 때 다시 확인 (LyricsFetcher._recheck)
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 _SEPARATORS = re.compile(r"[()\[\]{}（）［］【】「」『』〈〉《》<>/／|｜ㅣ┃,、;&×#]|\s[-–—xl]\s|\bfeat\.?|\bft\.?", re.I)
 _COVER_WORDS = re.compile(r"歌ってみた|불러\s*보았다|불러봤|弾いてみた")
@@ -68,7 +68,7 @@ def _pieces(texts: Iterable[str]) -> set[str]:
     return {k for k in keys if k and not _NOISE.fullmatch(k)}
 
 
-def _romanize_hangul(text: str) -> str:
+def romanize_hangul(text: str) -> str:
     """한글 이름을 로마자 표기와 비교하기 위한 변환 (아이리 칸나 → airi kanna)"""
     out = []
     for c in text:
@@ -83,7 +83,7 @@ def _romanize_hangul(text: str) -> str:
 def _name_pieces(texts: Iterable[str]) -> set[str]:
     """가수 이름 조각 + 한글 이름의 로마자 표기"""
     pieces = _pieces(texts)
-    return pieces | {_romanize_hangul(p) for p in pieces}
+    return pieces | {romanize_hangul(p) for p in pieces}
 
 
 def _distinctiveness(title: str) -> float:
@@ -201,13 +201,21 @@ class TrackMatcher:
         """후보가 재생 중인 곡인지. 가수와 제목이 뒤바뀐 등록본도 가수가 확인되면 허용"""
         if self.artist_matches(candidate):
             return self._title_fits(candidate)
-        swapped = self._swapped(candidate)
-        if self.artist_matches(swapped) and self._title_similarity(swapped) >= _TITLE_ALONE:
+        if self._is_swapped(candidate):
             return True
         # 다른 가수가 번역해 부른 버전은 제목과 길이가 같아도 가사가 다름
         if not self._is_translated and any(map(_TRANSLATED.search, candidate.titles)):
             return False
         return self._accepts_unverified(candidate)
+
+    def is_verified(self, candidate: Candidate) -> bool:
+        """받아들인 후보의 가수까지 확인했는지. 아니면 제목만 같은 다른 노래일 수 있음"""
+        return self.artist_matches(candidate) or self._is_swapped(candidate)
+
+    def _is_swapped(self, candidate: Candidate) -> bool:
+        """가수와 제목이 뒤바뀌어 등록된 이 곡인지"""
+        swapped = self._swapped(candidate)
+        return self.artist_matches(swapped) and self._title_similarity(swapped) >= _TITLE_ALONE
 
     def _title_fits(self, candidate: Candidate) -> bool:
         """가수가 일치하는 후보의 제목 확인"""

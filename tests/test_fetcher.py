@@ -7,7 +7,7 @@ from src.config import LyricsConfig
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.availability import SourceUnavailable
 from src.lyrics.fetcher import LyricsFetcher
-from src.lyrics.matching import RULES_VERSION
+from src.lyrics.matching import RULES_VERSION, romanize_hangul
 from src.lyrics.normalizer import extract_cover_source
 from src.media.base import TrackInfo
 from tests import TEMP
@@ -18,6 +18,11 @@ ARTIST = "A"
 
 def synced(name):
     return {"lrc_text": name, "plain_text": None}
+
+
+def unverified(name):
+    """가수를 확인하지 못한 싱크 가사"""
+    return {**synced(name), "verified": False}
 
 
 def plain(name):
@@ -37,6 +42,12 @@ RACES = [
      ("netease", "n"), .8, 1.3, ("title",)),
     ("싱크 없는 가사는 3초까지만 기다림", {"lrclib": (.1, plain("p")), "musixmatch": (9, None)},
      ("lrclib", "p"), 2.9, 3.6, ("title", "azlyrics")),
+    ("가수까지 같은 가사를 순위보다 우선", {"netease": (0, unverified("n")), "lrclib": (.4, synced("l"))},
+     ("lrclib", "l"), .4, .9, ()),
+    ("제목만 같은 가사는 1.5초까지 다른 소스를 기다림", {"netease": (0, unverified("n")), "lrclib": (9, synced("l"))},
+     ("netease", "n"), 1.4, 2.0, ()),
+    ("제목만 같은 가사뿐이면 순위대로", {"netease": (.2, unverified("n")), "lrclib": (0, unverified("l"))},
+     ("netease", "n"), .2, .7, ()),
     ("재검색은 lrclib 실패 직후 시작", {"netease": (.7, None), "lrclib": (.2, None), "title": (.3, synced("t")),
                               "musixmatch": (.9, None)}, ("lrclib", "t"), .9, 1.4, ("azlyrics",)),
     ("재검색보다 정식 소스 우선", {"netease": (.9, synced("n")), "title": (.1, synced("t"))},
@@ -146,6 +157,19 @@ class SearchOnlineTest(FetcherCase):
         self.sources.plans[track.title] = {"lrclib": (0, synced("first"))}
         self.assertEqual(self.fetcher.search_online(ARTIST, track.title, track)[1], synced("first"))
         self.assertNotIn("nameless", self.sources.called)
+
+    def test_foreign_singer_written_in_hangul(self):
+        """한글로 적힌 외국 가수는 로마자로도 검색. 한국 노래와 커버는 하지 않음"""
+        def _calls(artist, title):
+            self.sources.called.clear()
+            with mock.patch.object(fetcher_module.netease, "fetch", side_effect=lambda a, *_: asked.append(a)):
+                asked = []
+                self.fetcher.search_online(artist, title, TrackInfo(title, artist))
+            return asked
+        self.assertCountEqual(_calls("아도", "overdose"), ["아도", "ado"])
+        for artist, title in (("ado", "overdose"), ("아도", "비밀"), ("아이리 칸나", "overdose (ado) cover")):
+            with self.subTest(artist=artist, title=title):
+                self.assertNotIn(romanize_hangul(artist) if artist != "ado" else "", _calls(artist, title))
 
     def test_plain_title_is_not_searched_again(self):
         """덧붙은 말이 없는 제목은 추정할 것이 없어 요청을 더 보내지 않음"""
@@ -276,6 +300,21 @@ class NotificationTest(FetcherCase):
         self.assertEqual(self._review(synced(self.OTHER)), (self.OTHER, False))
         self.assertIsNone(cache.get_translation("a::곡", "ko"))
         self.assertTrue(wait_until(lambda: [entry[0] for entry in self.log] == ["lyrics_ready"]))
+
+    def test_unverified_song_does_not_replace_saved_lyrics(self):
+        """가수를 확인하지 못한 다른 노래로는 저장된 가사를 바꾸지 않음. 싱크 없는 가사도 같은 노래일 때만 바꿈"""
+        self.assertEqual(self._review(unverified(self.OTHER)), (self.OLD, True))
+        self.assertFalse(cache.is_review_due("a::곡", 7 * 86400))
+        # 답하지 못한 서버가 있었으면 7일을 기다리지 않음
+        with mock.patch.object(self.fetcher, "search_online", return_value=(
+                "netease", {**unverified(self.OTHER), "interrupted": True})):
+            self.assertEqual(self._review(None), (self.OLD, True))
+        self.assertTrue(cache.is_review_due("a::곡", 7 * 86400))
+        text = "처음 저장된 노래의 가사\n두 번째 줄도 있음"
+        self.sources.plans["곡"] = {"netease": (0, unverified(self.OTHER))}
+        self.assertEqual(self._recheck(8, plain_text=text), text)
+        self.sources.plans["곡"] = {"netease": (0, unverified(self.OLD))}
+        self.assertEqual(self._recheck(8, plain_text=text), self.OLD)
 
     def test_right_song_saved_by_old_rules_is_kept(self):
         """같은 노래면 저장된 가사와 번역을 그대로 두고 다시 확인하지 않음"""

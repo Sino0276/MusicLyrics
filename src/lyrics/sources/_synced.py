@@ -58,7 +58,8 @@ def fetch_synced(
             # 싱크 태그가 없는 일반 가사는 사용하지 않음
             lines = [line.text for line in parse_lrc(lrc)] if lrc else []
             if any(text.strip() for text in lines) and matcher.accepts_lyrics(candidate, lines):
-                return {"lrc_text": lrc, "plain_text": None, "source": source_name}
+                return {"lrc_text": lrc, "plain_text": None, "source": source_name,
+                        "verified": matcher.is_verified(candidate)}
     except Exception as e:
         log.warning("%s 검색 실패: %s", source_name, describe(e))
         raise_if_temporary(e)

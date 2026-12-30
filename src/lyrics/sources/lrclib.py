@@ -65,7 +65,7 @@ class LrclibSearch:
     def fetch(self, artist: str, title: str, album: str = "", duration: float = 0) -> Optional[dict]:
         """
         싱크 가사(LRC) 우선 반환. 없으면 plain_text.
-        반환값: {"lrc_text": str|None, "plain_text": str|None, "source": "lrclib"}
+        반환값: {"lrc_text": str|None, "plain_text": str|None, "source": "lrclib", "verified": 가수까지 확인했는지}
         서버가 답하지 못하면 SourceUnavailable (아래 검색들도 같음)
         """
         params = {"artist_name": artist, "track_name": title}
@@ -83,7 +83,7 @@ class LrclibSearch:
                                    lambda: self.search_by_title(title))
             resp.raise_for_status()
             found = _to_candidates([resp.json()])
-            return self._in_japanese(found[0], found, self._matcher).data if found else None
+            return self._to_answer(found[0], found, self._matcher) if found else None
         except Exception as e:
             if not isinstance(e, SourceUnavailable):   # 위 검색의 실패는 이미 기록됨
                 log.warning("lrclib 조회 실패: %s", describe(e))
@@ -126,7 +126,11 @@ class LrclibSearch:
             return None
         if not matcher.accepts_lyrics(chosen, _lines(chosen.data)):
             return None
-        return self._in_japanese(chosen, candidates, matcher).data
+        return self._to_answer(chosen, candidates, matcher)
+
+    def _to_answer(self, chosen: Candidate, candidates: list[Candidate], matcher: TrackMatcher) -> dict:
+        """고른 후보 → 검색 결과. 일본어 가사로 바꿔도 같은 노래이므로 가수는 처음 고른 후보로 확인"""
+        return {**self._in_japanese(chosen, candidates, matcher).data, "verified": matcher.is_verified(chosen)}
 
     def _in_japanese(self, chosen: Candidate, candidates: list[Candidate], matcher: TrackMatcher) -> Candidate:
         """고른 가사가 로마자면 같은 노래를 일본어로 적은 등록본을 찾아 대신 반환. 없으면 그대로 반환"""

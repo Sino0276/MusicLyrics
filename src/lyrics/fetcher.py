@@ -5,6 +5,7 @@
 가사가 없는 곡도 캐시에 저장해 재시도를 줄인다. 서버가 답하지 못한 검색은 저장하지 않는다.
 """
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,9 +19,9 @@ from src.lyrics import cache as lyric_cache
 from src.lyrics.availability import SourceUnavailable, first_found
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
-from src.lyrics.matching import GuessMatcher, TrackMatcher, same_lyrics
+from src.lyrics.matching import GuessMatcher, TrackMatcher, romanize_hangul, same_lyrics
 from src.lyrics.normalizer import (
-    compare_key, normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
+    compare_key, is_cover, normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
     split_trailing_paren,
 )
 from src.lyrics.race import SearchRace, run_in_background
@@ -103,7 +104,9 @@ class LyricsFetcher(QObject):
             found = self.search_online(normalize_artist(track.artist), normalize_title(track.title), track)
         except SourceUnavailable:
             return   # 확인하지 못했으므로 다음에 재생할 때 다시 시도
-        lyric_cache.mark_checked(track_id)
+        is_verified = not found or found[1].get("verified", True)
+        if is_verified or not found[1].get("interrupted"):   # 아니면 다음에 재생할 때 다시 시도
+            lyric_cache.mark_checked(track_id)
         lrc_text = found[1].get("lrc_text") if found else None
         if not lrc_text or not sync_quality(lrc_text) or lyric_cache.get(track_id) != before:
             return   # 찾지 못했거나, 검색하는 사이 가사가 바뀜
@@ -116,6 +119,9 @@ class LyricsFetcher(QObject):
                 return   # 이미 이 곡의 가사로 확인했으므로 다른 가사로 바꾸지 않음
             if detect_lyrics_lang(new) == "en" and (detect_lyrics_lang(old) != "en" or is_romaji(old) != is_romaji(new)):
                 return   # 같은 가사를 로마자로 적거나 번역한 것일 수 있어 비교할 수 없음
+        saved = old or (before["plain_text"] or "").splitlines()
+        if not (is_verified or same_lyrics(saved, new) or is_japanese_version(new, saved)):
+            return   # 제목만 같은 다른 노래일 수 있어, 맞을지도 모르는 저장된 가사를 지킴
         source = found[0]
         lyric_cache.replace(track_id, source, lrc_text, found[1].get("plain_text"))
         self.refetched.emit(track_id, CHANGED)
@@ -216,6 +222,13 @@ class LyricsFetcher(QObject):
         race = SearchRace()
         for rank, source in enumerate(sources):
             race.start(source, source, rank, searches[source])
+        singer = self._roman_singer(track, artist)
+        if singer and fallbacks:
+            by_singer = {"lrclib": lambda: lrclib_search.search_guess(singer, title, False, matcher),
+                         "netease": lambda: netease.fetch(singer, title, matcher)}
+            for rank, source in enumerate(sources):
+                if source in by_singer:
+                    race.start(("singer", source), source, len(sources) + rank, by_singer[source])
 
         retry_after = ["lrclib"] if "lrclib" in sources else sources
         is_cover = extract_cover_source(track.title) is not None
@@ -238,11 +251,23 @@ class LyricsFetcher(QObject):
 
             choice = race.choice()
             if choice:
-                return choice
+                source, result = choice
+                # 답하지 못한 서버가 있었으면 더 나은 가사를 놓쳤을 수 있음을 함께 알림
+                return source, {**result, "interrupted": True} if race.interrupted else result
             if not race.wait():
                 if race.interrupted:
                     raise SourceUnavailable()
                 return None
+
+    @staticmethod
+    def _roman_singer(track: TrackInfo, artist: str) -> str:
+        """한글로 적힌 외국 가수로 보이면 로마자 표기 (아도 → ado), 아니면 빈 문자열.
+
+        서버는 한글 이름으로 외국 가수를 찾지 못해 제목만 같은 노래를 돌려준다.
+        """
+        if is_cover(track.title) or re.search(r"[가-힣]", track.title) or not re.fullmatch(r"[가-힣\s]+", artist):
+            return ""
+        return romanize_hangul(artist)
 
     @staticmethod
     def _fallback_searches(track: TrackInfo, artist: str, title: str,
