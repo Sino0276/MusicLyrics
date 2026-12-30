@@ -143,7 +143,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **거절 중에 찾은 가사**: 답하지 못한 서버가 있으면 가수까지 확인한 싱크 가사만 확정하고, 나머지는 `settled=False`로 저장해 10분이 지난 뒤 재생할 때 다시 확인(`cache._PROVISIONAL`). 재검색에서는 저장된 가사가 있으면 바꾸지 않음
 - **Google 번역 바꾸기**: 번역은 만든 서비스(`translations.provider`)와 함께 저장. `google`로 저장된 곡은 재생할 때 저장된 번역을 먼저 보여 주고, 선택한 서비스로만 다시 번역해 바꿈(`LyricsTranslator._upgrade`). 실패해도 알리지 않음. `provider`가 NULL이면 어디서 번역했는지 모르므로 그대로 둠
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
-- **단축키 방식**: 키보드 훅은 PC가 바쁘면 Windows가 조용히 끊으므로 사용하지 말 것. `RegisterHotKey`는 등록한 스레드에만 알리므로 `hotkeys._Listener` 스레드가 등록·해제·대기를 모두 맡음. 다른 프로그램이 먼저 쓰는 키는 등록되지 않으며, 시작할 때 트레이와 설정 화면에서 알림(`unavailable`)
+- **단축키 방식**: 키보드 훅으로 눌린 키를 직접 기억하는 방식(keyboard 라이브러리)은 사용하지 말 것. 뗐다는 신호를 놓친 키가 하나만 있어도 모든 단축키가 멈추고(키 코드가 0인 키가 눌린 채로 남는 PC가 있었음), PC가 바쁘면 Windows가 훅을 조용히 끊음. `RegisterHotKey`는 등록한 스레드에만 알리므로 `hotkeys._Listener` 스레드가 등록·해제·대기를 모두 맡음. 다른 프로그램이 먼저 쓰는 키는 등록되지 않으며, 시작할 때 트레이와 설정 화면에서 알림(`unavailable`)
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
 - **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것
 - **오버레이 색**: `OverlayColors`에서만 만들고 색을 직접 적지 않음. 오버레이에 새 라벨을 추가하면 `apply_style`에서도 다시 칠할 것. 테마 추가는 `PRESETS` 한 줄과 locales의 `theme_<이름>`

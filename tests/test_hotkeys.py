@@ -41,7 +41,9 @@ class FakeListener:
     """Windows 대신 등록을 기록. taken에 있는 키는 다른 프로그램이 쓰는 것으로 봄"""
 
     def __init__(self, _on_pressed=None):
+        self.on_pressed = _on_pressed
         self.keys: dict[int, tuple[int, int]] = {}
+        self.once: set[int] = set()   # 누르고 있어도 한 번만 알리는 번호
         self.taken: set[tuple[int, int]] = set()
 
     def register(self, number, modifiers, key):
@@ -49,6 +51,8 @@ class FakeListener:
         if combination in self.taken or combination in self.keys.values():
             return False
         self.keys[number] = combination
+        if modifiers & hotkeys._NO_REPEAT:
+            self.once.add(number)
         return True
 
     def unregister(self, number):
@@ -59,14 +63,25 @@ class ManagerTest(unittest.TestCase):
     def setUp(self):
         qt_app()
         self.listener = FakeListener()
-        patcher = mock.patch.object(hotkeys, "_Listener", lambda _on_pressed: self.listener)
+        patcher = mock.patch.object(hotkeys, "_Listener", self._listen)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.config, self.controller = HotkeyConfig(), mock.Mock()
         self.manager = HotkeyManager(self.config)
 
+    def _listen(self, on_pressed):
+        self.listener.on_pressed = on_pressed
+        return self.listener
+
     def _start(self):
         self.manager.register_all(self.controller)
+
+    def _press(self, hotkey):
+        """Windows가 단축키를 알린 것처럼 실행. 등록되지 않은 키면 아무 일도 없음"""
+        for number, combination in self.listener.keys.items():
+            if combination == hotkeys._parse(hotkey):
+                self.listener.on_pressed(number)
+        QApplication.processEvents()
 
     def _keys(self) -> set:
         return set(self.listener.keys.values())
@@ -79,6 +94,33 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(self.manager.unavailable(), [])
         self.manager.unregister_all()
         self.assertEqual(self._keys(), set())
+
+    def test_press_runs_its_action(self):
+        """누른 단축키에 맞는 동작이 실행되고, 맞바꾼 뒤에는 바뀐 동작이 실행됨"""
+        self._start()
+        self._press("ctrl+alt+p")
+        self.controller.choose_current_lyrics.assert_called_once_with()
+        self._press("ctrl+alt+[")
+        self.controller.adjust_offset.assert_called_once_with(-100)
+        self.manager.change("choose_lyrics", "ctrl+alt+l")
+        self.manager.change("toggle_overlay", "ctrl+alt+p")
+        self._press("ctrl+alt+l")
+        self.assertEqual(self.controller.choose_current_lyrics.call_count, 2)
+        self.controller.toggle_overlay.assert_not_called()
+
+    def test_only_adjustments_repeat_while_held(self):
+        """누르고 있을 때 크기와 싱크 조절만 반복되고, 켜고 끄기는 한 번만 실행됨"""
+        self._start()
+        actions = list(self.manager._callbacks)
+        self.assertEqual({actions[number] for number in self.listener.keys if number not in self.listener.once},
+                         {"increase_size", "decrease_size", "offset_plus", "offset_minus"})
+
+    def test_unknown_key_does_not_stop_others(self):
+        self.config.lock_position = "ctrl+alt+없는키"
+        self._start()
+        self.assertEqual(self.manager.unavailable(), ["lock_position"])
+        self._press("ctrl+alt+p")
+        self.controller.choose_current_lyrics.assert_called_once_with()
 
     def test_change(self):
         self._start()
