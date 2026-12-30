@@ -14,7 +14,7 @@ from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import ServiceFilter
 from tests.support import qt_app, record, wait_until
-from tests.test_service_filter import FIREFOX, IDLE, youtube, youtube_music
+from tests.test_service_filter import FIREFOX, IDLE, browser_windows, youtube, youtube_music
 
 PLAYING, PAUSED = 4, 5
 
@@ -84,7 +84,7 @@ class SessionChoiceTest(GsmtcCase):
         video = FakeSession("Vid", PLAYING, 50, app_id=FIREFOX)
         music = FakeSession("Song A", PAUSED, 20, app_id=FIREFOX)
         worker, log = GsmtcWorker(), []
-        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda: list(windows))
+        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda: browser_windows(windows))
         worker.track_changed.connect(lambda t: log.append(t.title))
         worker.media_blocked.connect(lambda: log.append("차단"))
         worker.service_changed.connect(log.append)
@@ -106,12 +106,11 @@ class SessionChoiceTest(GsmtcCase):
         refresh()
         self.assertEqual(log[-1], sf.YOUTUBE_MUSIC)
 
-        music.title = "Song B"   # 창 제목이 아직 바뀌지 않음
+        music.title = "Song B"   # 창 제목이 아직 바뀌지 않았어도 이미 확인한 세션이라 바로 알림
         refresh()
-        self.assertEqual(log[-1], sf.YOUTUBE_MUSIC)
         windows[0] = youtube_music("Song B")
         refresh()
-        self.assertEqual(log[-1], "Song B")
+        self.assertEqual(log[-2:], [sf.YOUTUBE_MUSIC, "Song B"])
 
         worker.set_allowed_services([sf.SPOTIFY])
         refresh()
@@ -331,7 +330,7 @@ class DetectionSpeedTest(GsmtcCase):
             return manager(session)
 
         worker, log = GsmtcWorker(), []
-        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda: list(windows))
+        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda: browser_windows(windows))
         record(log, "track", worker.track_changed)
         found = lambda title: any(t.title == title for _, t in log)
 

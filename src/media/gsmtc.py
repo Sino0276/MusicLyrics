@@ -258,7 +258,7 @@ class GsmtcWorker(QObject):
             if not props:
                 continue
             title, artist = props.title or "", props.artist or ""
-            decision, service = self._filter.decide(app_id, title, artist, playing)
+            decision, service = self._filter.decide(app_id, title, artist, playing, watched)
             is_attached = session is self._session
             if decision is Decision.ALLOW:
                 allowed.append(_Candidate(
