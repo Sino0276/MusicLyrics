@@ -9,7 +9,7 @@ from src.i18n import tr
 from src.ui.hotkeys import display_name
 from src.ui.widgets import SectionCard, scroll_column
 
-_TOPICS = ("start", "move", "missing", "sync", "translation", "service", "problem")
+_TOPICS = ("start", "move", "look", "missing", "sync", "translation", "service", "problem")
 
 
 class HelpPage(QWidget):

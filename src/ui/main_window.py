@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QComboBox, QListWidget, QListWidgetItem, QFileDialog,
 )
 
-from src.config import AppConfig, save_config
+from src.config import AppConfig, ThemeConfig, save_config
 from src.i18n import tr, I18n
 from src.media.base import TrackInfo
 from src.media.service_filter import SERVICES
@@ -24,11 +24,14 @@ from src.ui.widgets import ToggleSwitch, SectionCard, AlbumArtLabel
 from src.ui.hotkey_card import HotkeyCard
 from src.ui.help_page import HelpPage
 from src.ui.library import LibraryPage
+from src.ui.lyrics_view import LyricsStyle, LyricsView, motion_of
 from src.ui.overlay import MIN_W, MIN_H
 from src.ui.theme_page import ThemePage
 
 # 오버레이 크기 입력칸의 상한. 드래그로 키운 크기가 잘리지 않도록 모니터보다 넉넉하게 둠
 _MAX_OVERLAY_SIZE = 9999
+
+_LYRICS_FONT_SIZE = 16   # Now Playing 화면의 가사 크기 (pt)
 
 _LANG_CODES = ["ko", "en", "ja"]
 _LANG_NAMES = ["한국어", "English", "日本語"]
@@ -59,8 +62,11 @@ class MainWindow(QMainWindow):
         self._lbl_title: QLabel | None = None
         self._lbl_artist: QLabel | None = None
         self._lbl_status: QLabel | None = None
-        self._lbl_lyrics_view: QLabel | None = None
-        self._lyrics_view: QLabel | None = None
+
+        # 언어를 바꿔 페이지를 다시 만들어도 표시 중인 가사가 남도록 한 번만 만듦
+        self.lyrics_view = LyricsView()
+        self.lyrics_view.show_message("♫")
+        self.apply_overlay_style()
 
         self._page_library: LibraryPage | None = None
 
@@ -145,8 +151,10 @@ class MainWindow(QMainWindow):
     def _build_now_playing_panel(self) -> QWidget:
         """상단 Now Playing 패널 — 트랙 정보 항상 표시"""
         panel = QWidget()
+        # 이름으로 한정하지 않으면 안쪽 글자마다 밑줄이 그어짐
+        panel.setObjectName("nowPlayingPanel")
         panel.setStyleSheet(
-            f"background-color: {BG_CARD}; border-bottom: 1px solid {BORDER};"
+            f"#nowPlayingPanel {{ background-color: {BG_CARD}; border-bottom: 1px solid {BORDER}; }}"
         )
         panel.setFixedHeight(90)
         hl = QHBoxLayout(panel)
@@ -218,19 +226,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _build_page_now_playing(self) -> QWidget:
+        """재생 중인 곡의 전체 가사 (발음·번역 포함)"""
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 20)
-        self._lbl_lyrics_view = QLabel(tr("lyrics_view_label"))
-        self._lbl_lyrics_view.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px;")
-        layout.addWidget(self._lbl_lyrics_view)
-        self._lyrics_view = QLabel("♫")
-        self._lyrics_view.setAlignment(Qt.AlignCenter)
-        self._lyrics_view.setStyleSheet(
-            f"color: {ACCENT}; font-size: 18px; font-weight: bold;"
-        )
-        self._lyrics_view.setWordWrap(True)
-        layout.addWidget(self._lyrics_view, 1)
+        layout.setContentsMargins(24, 12, 24, 12)
+        layout.addWidget(self.lyrics_view)
         return page
 
     def _build_page_settings(self) -> QWidget:
@@ -511,10 +511,10 @@ class MainWindow(QMainWindow):
             self._ctrl.refresh_translation()
 
     def _build_page_themes(self) -> ThemePage:
-        """테마 페이지 — 색을 바꾸면 오버레이에 바로 적용"""
-        page = ThemePage(self._cfg.overlay.theme)
+        """테마 페이지 — 모양을 바꾸면 오버레이에 바로 적용"""
+        page = ThemePage(self._cfg.overlay)
         if self._ctrl:
-            page.changed.connect(self._ctrl.apply_theme)
+            page.changed.connect(self._ctrl.apply_overlay_style)
         return page
 
     def _build_page_help(self) -> HelpPage:
@@ -729,6 +729,7 @@ class MainWindow(QMainWindow):
         self._lbl_status.setText(tr("status_fetching"))
         # 그림은 나중에 따로 도착하며, 없는 곡도 있으므로 이전 곡의 그림을 지움
         self._album_art.clear_image()
+        self.lyrics_view.show_message("♫")
         if self._page_library:
             self._page_library.set_current_track_id(track.track_id())
 
@@ -741,7 +742,7 @@ class MainWindow(QMainWindow):
         self._lbl_artist.setText("")
         self._lbl_status.setText(status)
         self._album_art.clear_image()
-        self.update_lyrics_view("")
+        self.lyrics_view.show_message("♫")
         if self._page_library:
             self._page_library.set_current_track_id(None)
 
@@ -763,9 +764,10 @@ class MainWindow(QMainWindow):
     def set_thumbnail(self, data: bytes):
         self._album_art.set_image(data)
 
-    def update_lyrics_view(self, current: str):
-        if self._lyrics_view:
-            self._lyrics_view.setText(current or "♫")
+    def apply_overlay_style(self):
+        """오버레이의 줄 전환 애니메이션 설정을 Now Playing 화면에도 적용 (색과 글꼴은 이 창의 것)"""
+        self.lyrics_view.set_style(LyricsStyle(
+            theme=ThemeConfig(), font_size=_LYRICS_FONT_SIZE, motion=motion_of(self._cfg.overlay)))
 
     def set_controller(self, controller):
         self._ctrl = controller

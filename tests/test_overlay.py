@@ -19,29 +19,6 @@ class OverlayTest(unittest.TestCase):
         self.overlay = LyricsOverlay(OverlayConfig(width=625, height=295, click_through=False))
         self.addCleanup(self.overlay.deleteLater)
 
-    def _assert_current_line_visible(self):
-        QTest.qWait(150)
-        overlay = self.overlay
-        line = overlay._containers[overlay._current_idx]
-        top = line.y() - overlay._scroll.verticalScrollBar().value()
-        self.assertGreaterEqual(top, 0)
-        self.assertLessEqual(top + line.height(), overlay._scroll.viewport().height() + 2)
-
-    def test_follows_current_line(self):
-        overlay = self.overlay
-        overlay.show()
-        overlay.load_lyrics([LrcLine(i * 1000, f"가사 {i}") for i in range(50)])
-        for name, change in {
-            "곡 중간에 가사 로드": lambda: overlay.update_state(LyricState(line_index=30)),
-            "다음 줄": lambda: overlay.update_state(LyricState(line_index=31)),
-            "번역 도착": lambda: overlay.set_translations([("발음", "번역")] * 50),
-            "번역 후 다음 줄": lambda: overlay.update_state(LyricState(line_index=32)),
-            "글자 크기 변경": lambda: overlay.set_font_size(26),
-        }.items():
-            with self.subTest(name):
-                change()
-                self._assert_current_line_visible()
-
     def test_click_through_keeps_visibility(self):
         """숨긴 창은 클릭 투과를 바꿔도 나타나지 않고, 보이던 창은 계속 보임"""
         for visible in (False, True):
@@ -79,29 +56,6 @@ class OverlayTest(unittest.TestCase):
         self.overlay.flash_message("안내")
         self.overlay.set_track("다음 곡", "가수")   # 이전 곡의 안내는 남기지 않음
         self.assertTrue(label.isHidden())
-
-    def test_plain_lyrics_scroll_with_song(self):
-        """싱크 없는 가사는 처음에서 끝까지 진행률만큼 내려가고, 직접 스크롤하면 멈춤"""
-        overlay, bar = self.overlay, self.overlay._scroll.verticalScrollBar()
-        overlay.show()
-        overlay.load_plain_lyrics([f"가사 {i}" for i in range(50)])
-        QTest.qWait(100)
-        for progress in (0.0, 0.5, 1.0):
-            overlay.update_state(LyricState(is_synced=False, progress=progress))
-            self.assertEqual(bar.value(), round(progress * bar.maximum()))
-        overlay.update_state(LyricState(is_synced=False, progress=0.5))
-        overlay.set_translations([("발음", "번역")] * 50)   # 높이가 바뀌어도 위치 유지
-        QTest.qWait(150)
-        self.assertEqual(bar.value(), round(0.5 * bar.maximum()))
-        overlay._enter_scroll_mode()
-        bar.setValue(3)
-        overlay.update_state(LyricState(is_synced=False, progress=0.6))
-        self.assertEqual(bar.value(), 3)
-        overlay._restore_tracking()
-        self.assertEqual(bar.value(), round(0.6 * bar.maximum()))
-        overlay.load_lyrics([LrcLine(i * 1000, f"가사 {i}") for i in range(50)])   # 이전 진행률을 쓰지 않음
-        QTest.qWait(100)
-        self.assertEqual(bar.value(), 0)
 
     def test_move_to_other_screen(self):
         """다른 모니터로 옮기면 모서리에 둔 창은 같은 모서리에, 저장된 위치도 함께 바뀜"""

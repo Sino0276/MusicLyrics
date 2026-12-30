@@ -48,6 +48,10 @@ class OverlayConfig:
     monitor: int = 0
     show_prev_next: bool = True
     theme: ThemeConfig = field(default_factory=ThemeConfig)
+    font_family: str = ""           # 비어 있으면 기본 글꼴
+    font_weight: str = "current"    # regular: 모두 보통, current: 현재 줄만 굵게, bold: 모두 굵게
+    line_animation: bool = True     # 줄이 바뀔 때 부드럽게 움직임
+    animation_strength: int = 50    # 움직임의 강도 (1~100)
 
 
 @dataclass

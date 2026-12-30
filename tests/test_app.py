@@ -2,7 +2,7 @@
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QBuffer
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QMessageBox
@@ -147,9 +147,39 @@ class AppTest(CacheCase):
 
     def _overlay_texts(self) -> list[str]:
         """오버레이에 보이는 문구"""
-        QTest.qWait(10)   # 새로 만든 라벨이 나타나고 지운 라벨이 사라질 때까지
         labels = self.overlay.findChildren(QLabel)
-        return [label.text() for label in labels if label.isVisibleTo(self.overlay)]
+        return [label.text() for label in labels if label.isVisibleTo(self.overlay)] + [
+            self.overlay.lyrics_view.message()]
+
+    def test_now_playing_page(self):
+        """Now Playing 화면도 오버레이와 같은 가사·번역·안내를 보여 주고, 언어를 바꿔도 유지"""
+        view = self.window.lyrics_view
+        track_id = self._play("곡").track_id()
+        self.assertEqual(view.message(), tr("status_fetching"))
+        self.app._on_lyrics_ready(track_id, [LrcLine(i * 1000, f"줄 {i}") for i in range(9)], "lrclib")
+        self.app._on_translation_ready(track_id, [("발음", "번역")] * 9)
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=4.5))
+        self.app._tick()
+        self.window._retranslate()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertTrue(self.window._pages["now_playing"].isAncestorOf(view))
+        self.assertEqual((view._current, view._lines[4].text, view._lines[4].trans), (4, "줄 4", "번역"))
+        self.app._on_fetch_failed(track_id)
+        self.assertIn(tr("lyrics_not_found"), view.message())
+        self.app._on_media_blocked()
+        self.assertEqual(view.message(), "♫")
+
+    def test_style_changes_are_saved_once(self):
+        """강도 막대를 끄는 동안 오버레이와 Now Playing에는 바로 적용하고 저장은 한 번만"""
+        slider = self.window._pages["themes"]._sld_strength
+        with mock.patch("src.app.save_config") as save:
+            for value in (60, 70, 80):
+                slider.setValue(value)
+                self.assertEqual(self.overlay.lyrics_view._style.motion, value)
+                self.assertEqual(self.window.lyrics_view._style.motion, value)
+            save.assert_not_called()
+            QTest.qWait(700)
+            save.assert_called_once()
 
     def test_shortcut_opens_picker_without_main_window(self):
         self.app.choose_current_lyrics()   # 재생 중인 곡이 없으면 이유를 알림

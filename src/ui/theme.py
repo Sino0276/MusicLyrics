@@ -1,4 +1,8 @@
 """앱 전체 다크 테마 스타일시트 및 색상 상수"""
+from pathlib import Path
+
+# 스타일시트에서 쓰는 그림 (화살표, 체크 표시)
+_ICONS = (Path(__file__).parent / "icons").as_posix()
 
 # 색상 팔레트
 BG_DARK = "#0d1117"
@@ -81,7 +85,44 @@ QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{
 }}
 QComboBox::drop-down {{
     border: none;
-    padding-right: 8px;
+    width: 26px;
+}}
+QSpinBox {{
+    padding-right: 26px;
+}}
+QSpinBox::up-button, QSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: 22px;
+    border: none;
+    border-left: 1px solid {BORDER};
+    background-color: transparent;
+}}
+QSpinBox::up-button {{
+    subcontrol-position: top right;
+    border-top-right-radius: 6px;
+}}
+QSpinBox::down-button {{
+    subcontrol-position: bottom right;
+    border-bottom-right-radius: 6px;
+}}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
+    background-color: {BORDER};
+}}
+QSpinBox::up-arrow, QSpinBox::down-arrow, QComboBox::down-arrow {{
+    width: 10px;
+    height: 10px;
+}}
+QSpinBox::up-arrow {{
+    image: url("{_ICONS}/arrow_up.svg");
+}}
+QSpinBox::down-arrow, QComboBox::down-arrow {{
+    image: url("{_ICONS}/arrow_down.svg");
+}}
+QSpinBox::up-arrow:off, QSpinBox::up-arrow:disabled {{
+    image: url("{_ICONS}/arrow_up_dim.svg");
+}}
+QSpinBox::down-arrow:off, QSpinBox::down-arrow:disabled, QComboBox::down-arrow:disabled {{
+    image: url("{_ICONS}/arrow_down_dim.svg");
 }}
 QComboBox QAbstractItemView {{
     background-color: {BG_CARD};
@@ -104,6 +145,7 @@ QCheckBox::indicator {{
 QCheckBox::indicator:checked {{
     background-color: {ACCENT_BLUE};
     border-color: {ACCENT_BLUE};
+    image: url("{_ICONS}/check.svg");
 }}
 
 /* 버튼 */
@@ -185,5 +227,9 @@ QSlider::handle:horizontal {{
 QSlider::sub-page:horizontal {{
     background: {ACCENT_BLUE};
     border-radius: 2px;
+}}
+/* 끈 항목은 흐리게 */
+QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled {{
+    background: {TEXT_DIM};
 }}
 """

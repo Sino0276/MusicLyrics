@@ -1,0 +1,188 @@
+"""가사 표시 위젯 — 현재 줄 따라가기, 줄 전환 애니메이션, 넘겨 보기"""
+import unittest
+
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from src.config import OverlayConfig, ThemeConfig
+from src.sync.engine import LyricState
+from src.ui.lyrics_view import LyricsStyle, LyricsView, motion_curve, motion_duration, motion_of
+from tests.support import qt_app
+
+
+class LyricsViewTest(unittest.TestCase):
+    def setUp(self):
+        qt_app()
+        self.view = LyricsView()
+        self.addCleanup(self.view.deleteLater)
+        self.view.resize(590, 230)
+        self.view.show()
+        self.view.load([f"가사 {i}" for i in range(50)])
+
+    def _go(self, index):
+        self.view.update_state(LyricState(line_index=index))
+
+    def _wheel(self, delta=-120):
+        point = QPointF(10, 10)
+        QApplication.sendEvent(self.view, QWheelEvent(
+            point, point, QPoint(), QPoint(0, delta), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+
+    def _assert_settled(self, index):
+        """현재 줄만 강조되고 화면 안에 모두 보임"""
+        view, line = self.view, self.view._lines[index]
+        self.assertEqual(view._levels, {index - 1: 1.0, index: 2.0, index + 1: 1.0})
+        self.assertGreaterEqual(line.top, view._scroll)
+        self.assertLessEqual(line.top + line.height, view._scroll + view.height())
+
+    def _set_motion(self, motion):
+        self.view.set_style(LyricsStyle(motion=motion))
+
+    def test_follows_current_line(self):
+        for name, change, index in [
+            ("곡 중간에 가사 로드", lambda: self._go(30), 30),
+            ("다음 줄", lambda: self._go(31), 31),
+            ("번역 도착", lambda: self.view.set_translations([("발음", "번역")] * 50), 31),
+            ("번역 후 다음 줄", lambda: self._go(32), 32),
+            ("글자 크기 변경", lambda: self.view.set_style(LyricsStyle(font_size=26)), 32),
+            ("창 크기 변경", lambda: self.view.resize(300, 200), 32),
+        ]:
+            with self.subTest(name):
+                change()
+                self._assert_settled(index)
+
+    def test_animation(self):
+        """애니메이션을 켜면 중간 과정을 거치고, 정해진 시간 뒤에 정확한 위치에서 끝남"""
+        self._go(10)
+        before = self.view._scroll
+        self._set_motion(50)
+        self._go(11)
+        self.assertEqual(self.view._scroll, before)
+        QTest.qWait(motion_duration(50) // 4)
+        self.assertGreater(self.view._scroll, before)
+        self.assertTrue(1 < self.view._levels[11] < 2)
+        QTest.qWait(motion_duration(50) + 100)
+        self._assert_settled(11)
+        self.assertEqual(self.view._scroll, self.view._target_scroll())
+
+    def test_fast_lines_do_not_lag(self):
+        """움직이는 도중에 다음 줄로 넘어가도 마지막 줄에 도착"""
+        self._go(10)
+        self._set_motion(100)
+        for index in range(11, 16):
+            self._go(index)
+            QTest.qWait(30)
+        QTest.qWait(motion_duration(100) + 100)
+        self._assert_settled(15)
+
+    def test_no_animation_when_pointless(self):
+        """멀리 건너뛰거나 창이 보이지 않으면 바로 이동"""
+        self._go(3)
+        self._set_motion(100)
+        self._go(40)
+        self._assert_settled(40)
+        self.view.hide()
+        self._go(41)
+        self._assert_settled(41)
+
+    def test_layout_change_during_animation(self):
+        """움직이는 도중에 번역이 와도 새 배치의 현재 줄에 맞춤"""
+        self._go(10)
+        self._set_motion(100)
+        self._go(11)
+        self.view.set_translations([("발음", "번역")] * 50)
+        self._assert_settled(11)
+        QTest.qWait(50)
+        self._assert_settled(11)
+
+    def test_new_song_during_animation(self):
+        self._go(10)
+        self._set_motion(100)
+        self._go(11)
+        self.view.load([f"새 가사 {i}" for i in range(50)])
+        QTest.qWait(50)
+        self.assertEqual((self.view._scroll, self.view._levels), (0, {}))
+
+    def test_strength(self):
+        """강할수록 오래 움직이고, 절반을 넘으면 목표를 지나쳤다가 돌아옴"""
+        self.assertLess(motion_duration(10), motion_duration(50))
+        self.assertLess(motion_duration(50), motion_duration(100))
+        peaks = [max(motion_curve(m).valueForProgress(t / 100) for t in range(101)) for m in (10, 50, 75, 100)]
+        self.assertAlmostEqual(peaks[0], 1)
+        self.assertAlmostEqual(peaks[1], 1)
+        self.assertTrue(1 < peaks[2] < peaks[3] < 1.15)
+        cfg = OverlayConfig()
+        for enabled, strength, expected in [(True, 70, 70), (False, 70, 0), (True, 0, 1), (True, 900, 100)]:
+            cfg.line_animation, cfg.animation_strength = enabled, strength
+            self.assertEqual(motion_of(cfg), expected)
+
+    def test_scroll_by_wheel(self):
+        """휠로 넘겨 보면 따라가지 않고, "현재로"를 누르면 돌아옴"""
+        self._set_motion(100)
+        self._go(3)
+        self._wheel()   # 움직이는 도중에 돌려도 넘긴 위치 유지
+        moved = self.view._scroll
+        self.assertFalse(self.view._btn_back.isHidden())
+        self._go(4)
+        QTest.qWait(motion_duration(100) + 100)
+        self.assertEqual(self.view._scroll, moved)
+        self.assertEqual(self.view._levels[4], 2)
+        self._set_motion(0)
+        self.view._btn_back.click()
+        self._assert_settled(4)
+        self.assertTrue(self.view._btn_back.isHidden())
+        self._wheel()
+        self.view.load(["다음 곡"])   # 새 가사는 처음부터 따라감
+        self.assertTrue(self.view._btn_back.isHidden())
+
+    def test_plain_lyrics_scroll_with_song(self):
+        """싱크 없는 가사는 처음에서 끝까지 진행률만큼 내려가고, 직접 스크롤하면 멈춤"""
+        view = self.view
+
+        def _at(progress):
+            view.update_state(LyricState(is_synced=False, progress=progress))
+            return view._scroll
+
+        def _expected(progress):
+            return round(progress * (view._content_height - view.height()))
+
+        for progress in (0.0, 0.5, 1.0, 0.5):
+            self.assertEqual(_at(progress), _expected(progress))
+        view.set_translations([("발음", "번역")] * 50)   # 높이가 바뀌어도 위치 유지
+        self.assertEqual(view._scroll, _expected(0.5))
+        self._wheel()
+        moved = view._scroll
+        self.assertEqual(_at(0.6), moved)
+        view.resume_tracking()
+        self.assertEqual(view._scroll, _expected(0.6))
+        view.load([f"가사 {i}" for i in range(50)])   # 이전 진행률을 쓰지 않음
+        self.assertEqual(view._scroll, 0)
+
+    def test_message_replaces_lyrics(self):
+        self.view.show_message("없음", "error", "안내")
+        self.assertEqual(self.view.message(), "없음\n안내")
+        self._wheel()
+        self.assertTrue(self.view._btn_back.isHidden())
+        self.view.load(["가사"])
+        self.assertEqual(self.view.message(), "")
+        self.view.load([])
+        self.assertEqual(self.view.message(), "♫")
+
+    def test_extreme_sizes_can_be_painted(self):
+        """아주 작은 창, 긴 줄, 빈 줄도 문제없이 그림"""
+        self.view.load(["", "아주 긴 가사 " * 30, "<b>x</b>"])
+        self.view.set_translations([(None, None), ("", "번역 " * 40), ("발음", None)])
+        for theme in (ThemeConfig(), ThemeConfig(background_opacity=0)):
+            for size in ((1, 1), (168, 20), (2000, 900)):
+                for font_size in (10, 48):
+                    with self.subTest(size=size, font_size=font_size):
+                        self.view.set_style(LyricsStyle(theme=theme, font_size=font_size, motion=100))
+                        self.view.resize(*size)
+                        self._go(1)
+                        self.view.grab()
+                        self._go(-1)
+
+
+if __name__ == "__main__":
+    unittest.main()

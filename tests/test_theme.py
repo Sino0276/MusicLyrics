@@ -6,9 +6,10 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QColorDialog, QLabel, QMessageBox, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFontDatabase, QPixmap
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QColorDialog, QMessageBox, QWidget
 
 from src.config import AppConfig, HotkeyConfig, OverlayConfig, ThemeConfig
 from src.i18n import I18n
@@ -16,9 +17,9 @@ from src.lyrics.lrc_parser import LrcLine
 from src.sync.engine import LyricState
 from src.ui.help_page import HelpPage
 from src.ui.overlay import LyricsOverlay
-from src.ui.overlay_colors import PRESETS, OverlayColors, css
+from src.ui.overlay_colors import PRESETS, OverlayColors
 from src.ui.theme import APP_STYLESHEET, BG_DARK
-from src.ui.theme_page import ThemePage
+from src.ui.theme_page import ThemePage, font_groups
 from tests.support import qt_app
 
 LANGUAGES = ("ko", "en", "ja")
@@ -33,7 +34,7 @@ class OverlayThemeTest(unittest.TestCase):
 
     def _use(self, theme):
         self.cfg.theme = theme
-        self.overlay.apply_theme()
+        self.overlay.apply_style()
 
     def _background_alpha(self):
         """왼쪽 가장자리 가운데(글자가 없는 곳)의 배경 불투명도"""
@@ -41,8 +42,6 @@ class OverlayThemeTest(unittest.TestCase):
 
     def test_every_text_follows_theme(self):
         """재생 중에 바꿔도 이전 테마의 색이 남지 않음"""
-        old = OverlayColors(self.cfg.theme)
-        old_colors = [css(c).split(",0.")[0].split(",1.")[0] for c in (old.highlight(), old.text(0.5))]
         for name, prepare in {
             "가사": lambda: (self.overlay.load_lyrics([LrcLine(i, f"{i}") for i in range(5)]),
                            self.overlay.set_translations([("발음", "번역")] * 5),
@@ -52,36 +51,64 @@ class OverlayThemeTest(unittest.TestCase):
             "강조 문구": lambda: self.overlay.flash_message("안내"),
         }.items():
             with self.subTest(name):
-                self._use(ThemeConfig())
+                self._use(ThemeConfig("#00ff00", "#00ff00", "#000000", 100))
                 self.overlay.set_track("곡", "가수")
                 prepare()
-                self._use(PRESETS["pink"])
-                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)   # 지우기로 한 라벨은 제외
-                styles = " ".join(w.styleSheet() for w in self.overlay.findChildren(QLabel))
-                for color in old_colors:
-                    self.assertNotIn(color, styles)
+                self.assertTrue(self._has_color(lambda c: c.green() > 40))
+                self._use(ThemeConfig("#0000ff", "#0000ff", "#000000", 100))
+                self.assertFalse(self._has_color(lambda c: c.green() > 40))
+                self.assertTrue(self._has_color(lambda c: c.blue() > 40))
+
+    def _has_color(self, matches):
+        """가사 없음 문구의 빨강을 뺀 그림에 조건에 맞는 색이 있는지"""
+        image = self.overlay.grab().toImage()
+        colors = (image.pixelColor(x, y) for x in range(150, 450, 2) for y in range(0, image.height(), 2))
+        return any(matches(c) for c in colors if c.red() < 20)
 
     def test_keeps_current_line_and_message(self):
-        """색만 바꾸고 표시 중인 내용은 유지"""
+        """모양만 바꾸고 표시 중인 내용은 유지"""
+        view = self.overlay.lyrics_view
         self.overlay.set_track("곡", "가수")
         self.overlay.load_lyrics([LrcLine(i, f"{i}") for i in range(5)])
         self.overlay.update_state(LyricState(line_index=2))
         self.overlay.flash_message("안내")
         self._use(PRESETS["blue"])
-        self.assertIn("88,166,255", self.overlay._line_labels[2].styleSheet())
-        self.assertNotIn("88,166,255", self.overlay._line_labels[3].styleSheet())
+        self.assertEqual(view._levels, {1: 1.0, 2: 2.0, 3: 1.0})
         self.assertEqual(self.overlay._lbl_offset.text(), "안내")
         self.assertIn("bold", self.overlay._lbl_offset.styleSheet())
+        self.overlay.set_no_lyrics("도움")
+        self._use(PRESETS["pink"])
+        self.assertIn("도움", view.message())
+
+    def test_font(self):
+        """글꼴은 모든 글자에, 굵기는 고른 줄에만 적용"""
+        family = QFontDatabase.families()[-1]
+        self.cfg.font_family = family
+        for weight, bold in {"regular": [0, 0, 0, 0], "current": [1, 0, 0, 0], "bold": [1, 1, 1, 1],
+                             "잘못된 값": [1, 0, 0, 0]}.items():
+            with self.subTest(weight):
+                self.cfg.font_weight = weight
+                self.overlay.apply_style()
+                fonts = self.overlay.lyrics_view._fonts()
+                self.assertEqual([f.bold() for f in fonts], [bool(b) for b in bold])
+                self.assertEqual({f.families()[0] for f in fonts}, {family})
+        self.overlay.show()
+        self.addCleanup(self.overlay.hide)
+        for label in (self.overlay._lbl_track, self.overlay._lbl_offset):
+            self.assertEqual(label.font().families()[0], family)
+        self.cfg.font_family = ""
+        self.overlay.apply_style()
+        self.assertNotIn(family, self.overlay._lbl_track.font().families())
 
     def test_clear_background_can_still_be_dragged(self):
         """배경이 없으면 글자에 외곽선을 넣고, 잠금을 풀면 끌 수 있게 옅게 칠함"""
         self._use(PRESETS["clear"])
-        self.assertIsNotNone(self.overlay._scroll.graphicsEffect())
+        self.assertIsNotNone(self.overlay.lyrics_view.graphicsEffect())
         self.assertEqual(self._background_alpha(), 0)
         self.overlay.set_click_through(False)
         self.assertGreater(self._background_alpha(), 20)
         self._use(PRESETS["green"])
-        self.assertIsNone(self.overlay._scroll.graphicsEffect())
+        self.assertIsNone(self.overlay.lyrics_view.graphicsEffect())
 
     def test_invalid_color_uses_default(self):
         colors = OverlayColors(ThemeConfig("없는 색", "", "#12", 300))
@@ -94,8 +121,9 @@ class OverlayThemeTest(unittest.TestCase):
 class ThemePageTest(unittest.TestCase):
     def setUp(self):
         qt_app()
-        self.theme = AppConfig().overlay.theme
-        self.page = ThemePage(self.theme)
+        self.cfg = AppConfig().overlay
+        self.theme = self.cfg.theme
+        self.page = ThemePage(self.cfg)
         self.addCleanup(self.page.deleteLater)
         self.changed = mock.Mock()
         self.page.changed.connect(self.changed)
@@ -128,6 +156,46 @@ class ThemePageTest(unittest.TestCase):
         self.changed.assert_not_called()
 
 
+    def test_font_list(self):
+        """기본 글꼴이 맨 위에 있고, 화면 언어의 글자가 있는 글꼴이 앞에 나옴"""
+        combo = self.page._cmb_font
+        self.assertEqual((combo.currentData(), combo.count()), ("", 1))   # 열기 전에는 채우지 않음
+        combo.fill()
+        self.assertEqual(combo.currentData(), "")
+        korean, others = font_groups("ko")
+        self.assertFalse(set(korean) & set(others))
+        family = combo.itemData(combo.count() - 1)
+        combo.setCurrentIndex(combo.count() - 1)
+        self.page._cmb_weight.setCurrentIndex(self.page._cmb_weight.findData("bold"))
+        self.assertEqual((self.cfg.font_family, self.cfg.font_weight), (family, "bold"))
+        self.assertEqual(self.changed.call_count, 2)
+        again = ThemePage(self.cfg)   # 언어를 바꿔 다시 만들어도 고른 값 유지
+        self.addCleanup(again.deleteLater)
+        self.assertEqual((again._cmb_font.currentData(), again._cmb_weight.currentData()), (family, "bold"))
+        again._cmb_font.fill()   # 목록을 채워도 고른 글꼴 유지
+        self.assertEqual(again._cmb_font.currentData(), family)
+        self.cfg.font_family = "지운 글꼴"
+        removed = ThemePage(self.cfg)
+        self.addCleanup(removed.deleteLater)
+        self.assertEqual(removed._cmb_font.currentIndex(), 0)
+
+    def test_animation_controls(self):
+        """토글과 강도가 설정에 반영되고, 바꿀 때마다 미리 보기가 한 줄 움직임"""
+        page, line = self.page, self.page._preview._line
+        page._sld_strength.setValue(80)
+        self.assertEqual((self.cfg.animation_strength, page._lbl_strength.text()), (80, "80 %"))
+        self.assertEqual(page._preview._line, line + 1)
+        QTest.mouseClick(page._toggle_animation, Qt.LeftButton)
+        self.assertFalse(self.cfg.line_animation)
+        self.assertFalse(page._sld_strength.isEnabled())
+        self.assertEqual(page._preview._view._style.motion, 0)
+        QTest.mouseClick(page._toggle_animation, Qt.LeftButton)
+        self.assertTrue(page._sld_strength.isEnabled())
+        self.assertEqual(page._preview._view._style.motion, 80)
+        for _ in range(200):   # 미리 보기의 끝에 닿으면 처음으로
+            page._preview.next_line()
+            self.assertTrue(0 < page._preview._line < 99)
+
     def test_dialogs_have_dark_background(self):
         """이 창에서 여는 색 고르기·확인 창의 배경이 밝으면 흰 글자가 보이지 않음"""
         parent = QWidget()
@@ -137,6 +205,15 @@ class ThemePageTest(unittest.TestCase):
             with self.subTest(type(dialog).__name__):
                 dialog.resize(400, 300)
                 self.assertEqual(dialog.grab().toImage().pixelColor(2, 2).name(), BG_DARK)
+
+
+    def test_stylesheet_icons_exist(self):
+        """스타일시트가 가리키는 그림이 모두 있고 읽을 수 있음"""
+        icons = set(re.findall(r'url\("(.+?)"\)', APP_STYLESHEET))
+        self.assertGreaterEqual(len(icons), 5)
+        for icon in icons:
+            with self.subTest(icon):
+                self.assertFalse(QPixmap(icon).isNull())
 
 
 class HelpPageTest(unittest.TestCase):
