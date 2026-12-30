@@ -1,5 +1,6 @@
 """발음 표기 — 일본어 읽기, 한글 표기, 중국어 외래어 표기법"""
 import re
+import sys
 import unittest
 from importlib.util import find_spec
 
@@ -125,6 +126,17 @@ class DictionaryMemoryTest(unittest.TestCase):
         self.assertTrue(self._loaded())
         pronounce_lines(self.LINES, "ja", "ko")
         self.assertFalse(self._loaded())
+
+    @unittest.skipUnless(find_spec("pypinyin"), "pypinyin 미설치")
+    def test_chinese_released_after_each_song(self):
+        for ui_lang in ("ko", "en"):
+            for _ in range(2):   # 내린 뒤에도 다시 읽어 같은 결과를 냄
+                with self.subTest(ui_lang):
+                    expected = pronounce("银行行长", "zh-CN", ui_lang)
+                    self.assertTrue(expected)
+                    self.assertIn("pypinyin", sys.modules)
+                    self.assertEqual(pronounce_lines(["银行行长"], "zh-CN", ui_lang), [expected])
+                    self.assertFalse([name for name in sys.modules if name.startswith("pypinyin")])
 
     def test_works_again_after_release(self):
         first = pronounce_module._kakasi_words("諂")

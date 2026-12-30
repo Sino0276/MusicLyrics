@@ -82,6 +82,7 @@ src/
     ├── library.py           # LibraryPage: 저장된 가사 목록, 재검색·가사 고르기 버튼
     ├── lyrics_picker.py     # LyricsPicker: 가사 직접 고르기 창 (검색어 수정, 미리 보기)
     ├── main_window.py       # MainWindow: 사이드바 네비 + 상단 곡 정보 + 페이지 전환
+    ├── main_window_host.py  # MainWindowHost: 관리 창을 처음 열 때 만들고, 그동안 온 정보를 기억했다가 넘김
     ├── category_view.py     # CategoryView: 왼쪽 분류 메뉴 + 카드 (설정·테마 화면의 바탕)
     ├── undo_bar.py          # UndoBar: 자동 저장 안내와 되돌리기 버튼, 설정 항목이 있는 화면 표(_PLACES)
     ├── settings_page.py     # SettingsPage: 분류(일반·오버레이·재생 서비스·가사 검색·번역·단축키)별 설정
@@ -96,7 +97,7 @@ tests/                       # 자동 테스트 (표준 unittest). __init__.py�
 ```
 GsmtcWorker(QThread)
   track_changed  →  AppController._on_track_changed  →  LyricsFetcher.fetch_async
-  thumbnail_ready →  MainWindow.set_thumbnail
+  thumbnail_ready →  MainWindowHost.set_thumbnail → MainWindow
 
 LyricsFetcher(ThreadPool)
   lyrics_ready   →  SyncEngine.load_lrc   (싱크 가사)
@@ -123,7 +124,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달
 - **그리기 비용**: 줄마다 그려 둔 그림(`LyricsView._sprites`)을 옮기기만 하고 강조가 바뀌는 줄만 새로 그림. 움직이는 동안에는 글자가 있는 세로 띠(`_band`)만 다시 칠함. 줄의 모습을 바꾸는 항목을 추가하면 `_relayout`을 거치게 해 그림을 버릴 것. 창 전체 크기의 그림을 매 장면 만들면 1600×900에서 CPU를 5배 씀
 - **재생 감지 비용**: 곡 정보 읽기가 가장 비싸므로 `gsmtc._Watched`가 변경 알림이 온 뒤 2초 동안과, 알림을 놓쳤을 때를 대비한 5초 간격으로만 읽음. 0.5초 주기에서는 재생 상태와 창 제목만 확인
-- **발음 사전 메모리**: pykakasi 사전은 메모리를 약 100MB 쓰므로 곡마다 `pronounce_lines`가 끝나면 내리고, 찾은 단어는 기억해 둠. 가사 전체의 발음은 `pronounce`를 직접 반복하지 말고 `pronounce_lines` 사용
+- **발음 사전 메모리**: pykakasi는 약 100MB, pypinyin은 약 50MB를 쓰므로 곡마다 `pronounce_lines`가 끝나면 내림. pykakasi로 찾은 단어는 기억해 둠. pypinyin의 단어 사전을 빼면(`PYPINYIN_NO_PHRASES`) 银行을 잘못 읽으므로 사용하지 말 것. 가사 전체의 발음은 `pronounce`를 직접 반복하지 말고 `pronounce_lines` 사용
 - **줄 전환 애니메이션**: `motion_duration`·`motion_curve`가 강도를 시간과 탄력으로 바꿈. 화면 높이보다 멀리 이동하거나 창이 숨겨져 있으면 움직이지 않음. 멈춰 있을 때는 타이머가 돌지 않음
 - **스타일시트 그림**: 화살표와 체크 표시는 `src/ui/icons/*.svg` (Qt 스타일시트는 테두리로 삼각형을 그리지 못함)
 - **내 테마**: `overlay.saved_themes`에 이름별로 저장(색·글꼴·굵기, 애니메이션 제외). 읽을 때는 `read_saved_theme` 사용. 저장할 항목을 늘리면 `SavedTheme`과 `looks.current_look`·`looks.use`를 함께 고칠 것
@@ -139,6 +140,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **긴 목록**: 줄마다 위젯이 있는 목록은 `LazyRowList` 사용. 모두 만들면 435곡에서 글자를 칠 때마다 1.7초 멈췄음
 - **도움말**: 사용법이 바뀌면 `help_*` 문구(3개 언어)도 함께 고칠 것
 - **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음
+- **관리 창은 처음 열 때 만듦**: 앱 코드는 `MainWindow`를 직접 부르지 않고 `MainWindowHost`를 거침. 창에 새 정보를 전달할 때는 창이 없어도 기억해야 하면 `_keep`(필요 없어지는 이전 것은 `replaces`), 아니면 `_tell`로 메서드를 추가하고 `WindowNotOpenedTest`에 상황을 추가. 다른 화면에도 필요한 일(테마 색 정하기 등)은 관리 창이 아니라 `AppController`에 둘 것
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것

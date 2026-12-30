@@ -16,7 +16,7 @@ from src.i18n import tr
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
 from src.media.base import TrackInfo
-from src.ui import theme
+from src.ui import looks, theme
 from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
 from tests.support import CacheCase
@@ -34,6 +34,7 @@ def png() -> bytes:
 
 class AppCase(CacheCase):
     """감지와 검색 없이 화면만 연결한 앱"""
+    OPEN_WINDOW = True   # 관리 창을 만든 상태에서 시작할지
 
     def setUp(self):
         super().setUp()
@@ -49,16 +50,19 @@ class AppCase(CacheCase):
         self.app._fetcher = self.fetcher
         self.app._candidates = mock.Mock(start=mock.Mock(return_value=1))
         self.app._tray.notify = self.notify = mock.Mock()
-        self.overlay, self.window = self.app._overlay, self.app._main_window
+        self.overlay = self.app._overlay
+        self.window = self.app._main_window.window() if self.OPEN_WINDOW else None
         self.overlay.show()
-        self.addCleanup(self._close)
+        self.addCleanup(self._close, self.app)
 
-    def _close(self):
-        self.app._save_timer.stop()   # 끝난 검사의 설정이 나중에 저장되지 않게 함
-        self.app._translator.shutdown()
-        self.overlay.hide()
-        self.window.deleteLater()
-        self.overlay.deleteLater()
+    @staticmethod
+    def _close(app: AppController):
+        app._save_timer.stop()   # 끝난 검사의 설정이 나중에 저장되지 않게 함
+        app._translator.shutdown()
+        app._overlay.hide()
+        if app._main_window.is_made():
+            app._main_window.window().deleteLater()
+        app._overlay.deleteLater()
 
     def _play(self, title, duration=200.0) -> TrackInfo:
         track = TrackInfo(title, "가수", duration=duration)
@@ -431,6 +435,87 @@ class AppTest(AppCase):
         self.app._on_media_blocked()
         self.app._prepare_next_track(190)
         self.assertEqual(self.fetcher.prepare_next.call_count, 1)
+
+
+class WindowNotOpenedTest(AppCase):
+    """관리 창은 처음 열 때 만들고, 그 전에 온 정보도 빠짐없이 보여 줌"""
+    OPEN_WINDOW = False
+
+    def _lyrics(self, title, translated=False):
+        """곡을 재생해 가사까지 표시"""
+        track_id = self._play(title).track_id()
+        self.app._on_lyrics_ready(track_id, [LrcLine(i * 1000, f"{title} {i}") for i in range(30)], "lrclib")
+        if translated:
+            self.app._on_translation_ready(track_id, [("발음", "번역")] * 30)
+
+    def _scenes(self):
+        """재생 중에 생길 수 있는 상황들"""
+        return {
+            "아무 일도 없음": lambda: None,
+            "번역까지 표시": lambda: (self.app._on_thumbnail(png()), self._lyrics("가", True)),
+            "번역 없는 다음 곡": lambda: (self._lyrics("가", True), self.app._on_thumbnail(png()), self._lyrics("나")),
+            "싱크 없는 가사": lambda: self.app._on_plain_ready(self._play("다").track_id(), "첫 줄\n둘째 줄", "genius"),
+            "가사 없음": lambda: (self._lyrics("가"), self.app._on_fetch_failed(self._play("라").track_id())),
+            "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
+            "구분 실패": lambda: (self.app._on_service_changed("unknown"), self._lyrics("가")),
+            "트레이에서 테마 변경": lambda: (
+                setattr(self.config.overlay, "theme", PRESETS["light"]), self.app.apply_overlay_style()),
+        }
+
+    def _look(self) -> dict:
+        """창에 보이는 것"""
+        window, view = self.app._main_window.window(), self.app._main_window.window().lyrics_view
+        art = window._album_art.grab().toImage()
+        return dict(
+            labels=[label.text() for label in (window._lbl_title, window._lbl_artist, window._lbl_status)],
+            buttons=(window._btn_pick.isHidden(), window._undo_bar._button.isEnabled()),
+            lyrics=[(line.text, line.pron, line.trans) for line in view._lines], message=view.message(),
+            current=view._current, levels=view._levels, warning=window._service_warning,
+            library=window._page_library._current_track_id, style=window.styleSheet(),
+            art=[art.pixelColor(x, 32).getRgb() for x in range(0, 64, 9)])
+
+    def test_same_as_window_opened_from_the_start(self):
+        for name in self._scenes():
+            seen = []
+            for opened in (True, False):
+                self.OPEN_WINDOW = opened
+                self.setUp()
+                self.app._gsmtc.get_position = lambda: 12.5
+                self._scenes()[name]()
+                self.app._tick()
+                seen.append(self._look())
+            with self.subTest(name):
+                self.assertEqual(*seen)
+
+    def test_not_made_during_normal_use(self):
+        """재생, 단축키, 트레이, 가사 고르기만으로는 만들지 않음"""
+        self._lyrics("가", True)
+        self.app._tick()
+        self.app.increase_font_size()
+        self.app.toggle_click_through()
+        self.app.adjust_offset(100)
+        self.app.toggle_overlay()
+        self.app.toggle_overlay()
+        self.app.use_look(looks.choices(self.config.overlay)[1])
+        self.app.choose_current_lyrics()
+        self.app._picker.close()
+        self.app.refetch_current()
+        self.app._on_refetched(self.app._current_track_id, "same")
+        with mock.patch("src.app.save_config", side_effect=OSError):
+            self.app._save()
+        self.assertFalse(self.app._main_window.is_made())
+        self.app.show_main_window()
+        self.assertTrue(self.app._main_window.is_visible())
+        self.app._main_window.window().hide()
+
+    def test_picker_follows_theme(self):
+        """관리 창을 연 적이 없어도 가사 고르기 창이 테마 색을 따름"""
+        self.config.overlay.theme = PRESETS["light"]
+        self.app.apply_overlay_style()
+        self._play("가")
+        self.app.choose_current_lyrics()
+        self.addCleanup(self.app._picker.close)
+        self.assertIn(theme.window_colors(PRESETS["light"]).background, self.app._picker.styleSheet())
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import gc
 import logging
 import re
 import sys
@@ -241,12 +242,22 @@ def _chinese_to_pinyin(text: str) -> str | None:
     return " ".join(lazy_pinyin(text))
 
 
+def _release_pypinyin():
+    """중국어 사전을 메모리에서 내림 (약 40MB). 다음 중국어 곡에서 0.2초 걸려 새로 읽음"""
+    names = [name for name in sys.modules if name.partition(".")[0] == "pypinyin"]
+    for name in names:
+        del sys.modules[name]
+    if names:
+        gc.collect()   # 모듈끼리 서로 참조해 저절로 바로 사라지지 않음
+
+
 def pronounce_lines(lines: list[str], src_lang: str, ui_lang: str) -> list[str | None]:
     """가사 전체의 줄별 발음 표기"""
     with _lock:
         prons = [pronounce(line.strip(), src_lang, ui_lang) for line in lines]
         if ui_lang == "ko":   # 로마자는 모든 단어에 사전 객체를 쓰므로 계속 둠
             _release_kakasi()
+        _release_pypinyin()
         return prons
 
 

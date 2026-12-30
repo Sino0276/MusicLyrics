@@ -25,10 +25,11 @@ from src.lyrics.fetcher import CHANGED, NOT_FOUND, LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
-from src.ui import looks
+from src.ui import looks, theme
 from src.ui.overlay import LyricsOverlay
 from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow
+from src.ui.main_window_host import MainWindowHost
 from src.ui.settings_page import provider_name
 from src.ui.tray import SystemTray
 from src.ui.undo_bar import place_of
@@ -59,8 +60,9 @@ class AppController(QObject):
         self._translator = LyricsTranslator(config.translation)
 
         # UI
+        theme.use_theme(config.overlay.theme)   # 관리 창을 열지 않아도 가사 고르기 창이 테마 색을 따르게 함
         self._overlay = LyricsOverlay(config.overlay)
-        self._main_window = MainWindow(config, controller=self)
+        self._main_window = MainWindowHost(lambda: MainWindow(config, controller=self))
         self._tray = SystemTray(self, config.hotkeys, config.overlay)
         self._hotkeys = HotkeyManager(config.hotkeys)
 
@@ -160,7 +162,7 @@ class AppController(QObject):
     def _start_fetch(self, track: TrackInfo):
         """가사 검색 시작 — 오버레이 표시 상태에서만 호출"""
         self._overlay.set_searching()
-        self._main_window.lyrics_view.show_message(tr("status_fetching"), "muted")
+        self._main_window.show_lyrics_message(tr("status_fetching"), "muted")
         self._fetcher.fetch_async(track)
         self._main_window.set_status(tr("status_fetching"))
 
@@ -200,7 +202,7 @@ class AppController(QObject):
         self._overlay.set_offset(offset)
         # UI 언어와 다른 언어의 가사면 발음+번역 비동기 요청
         texts = [getattr(l, "text", str(l)) for l in lines]
-        self._main_window.lyrics_view.load(texts)
+        self._main_window.load_lyrics(texts)
         self._request_translation(texts)
         self._main_window.set_status(tr("status_synced", source=source))
 
@@ -210,7 +212,7 @@ class AppController(QObject):
         self._sync.load_plain(text)
         plain_lines = [l.strip() for l in text.splitlines() if l.strip()]
         self._overlay.load_plain_lyrics(plain_lines)
-        self._main_window.lyrics_view.load(plain_lines)
+        self._main_window.load_lyrics(plain_lines)
         self._overlay.set_offset(0)   # 싱크가 없는 가사에는 오프셋이 적용되지 않음
         if self._duration() > 0:
             self._overlay.flash_message(tr("notice_plain"))
@@ -228,7 +230,7 @@ class AppController(QObject):
         if track_id != self._current_track_id:
             return
         self._overlay.set_translations(translations)
-        self._main_window.lyrics_view.set_translations(translations)
+        self._main_window.set_translations(translations)
 
     def _on_translation_fallback(self, track_id: str, provider: str):
         """선택한 서비스 대신 다른 서비스로 번역했음을 상태 줄에 표시"""
@@ -258,7 +260,7 @@ class AppController(QObject):
         hotkey = self._cfg.hotkeys.choose_lyrics
         hint = tr("picker_hint", hotkey=display_name(hotkey)) if hotkey else ""
         self._overlay.set_no_lyrics(hint)
-        self._main_window.lyrics_view.show_message(tr("lyrics_not_found"), "error", hint)
+        self._main_window.show_lyrics_message(tr("lyrics_not_found"), "error", hint)
 
     def _on_refetched(self, track_id: str, outcome: str):
         """재검색 완료 — 가사가 바뀌었으면 이전 가사에 맞춘 오프셋을 지움"""
@@ -274,7 +276,7 @@ class AppController(QObject):
         self._main_window.refresh_library(message)
         if track_id == self._current_track_id and self._overlay.isVisible():
             self._overlay.flash_message(tr(notice_key))   # 곡 이름은 오버레이에 이미 있음
-        elif not self._main_window.isVisible():
+        elif not self._main_window.is_visible():
             self._tray.notify(message)
 
     def _tick(self):
@@ -285,7 +287,7 @@ class AppController(QObject):
             return
         state = self._sync.get_state(pos, self._duration())
         self._overlay.update_state(state)
-        self._main_window.lyrics_view.update_state(state)
+        self._main_window.update_lyrics(state)
 
     def _duration(self) -> float:
         """재생 중인 곡의 길이 (초). 모르면 0"""
@@ -484,6 +486,7 @@ class AppController(QObject):
 
     def _show_style(self):
         """설정의 모양을 오버레이와 열린 창에 표시"""
+        theme.use_theme(self._cfg.overlay.theme)
         self._overlay.apply_style()
         self._main_window.apply_overlay_style()
         if self._picker:
@@ -507,7 +510,7 @@ class AppController(QObject):
         track = self._track_for(track_id)
         if track_id == self._current_track_id and not self._sync.has_lyrics():
             self._overlay.set_searching()
-            self._main_window.lyrics_view.show_message(tr("status_fetching"), "muted")
+            self._main_window.show_lyrics_message(tr("status_fetching"), "muted")
         self._fetcher.refetch_async(track)
         self._main_window.refresh_library(tr("lib_refetching", title=track.title))
         if track_id == self._current_track_id:
@@ -590,6 +593,4 @@ class AppController(QObject):
             self._save()
 
     def show_main_window(self):
-        self._main_window.show_restored()
-        self._main_window.raise_()
-        self._main_window.activateWindow()
+        self._main_window.open()
