@@ -23,6 +23,9 @@ pip install -e .
 # 자동 테스트 (약 20초, 사용자 설정·캐시와 인터넷은 사용하지 않음). 일부만: python -m unittest tests.test_fetcher
 python -m unittest
 
+# 배포용 실행 파일(zip) 만들기 (약 2분, 필요: pip install pyinstaller)
+python packaging/build_exe.py
+
 # 코어 모듈 빠른 검증 (UI 없이)
 python -c "from src.config import AppConfig; from src.sync.engine import SyncEngine; print('OK')"
 
@@ -164,6 +167,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **관리 창은 처음 열 때 만듦**: 앱 코드는 `MainWindow`를 직접 부르지 않고 `MainWindowHost`를 거침. 창에 새 정보를 전달할 때는 창이 없어도 기억해야 하면 `_keep`(필요 없어지는 이전 것은 `replaces`), 아니면 `_tell`로 메서드를 추가하고 `WindowNotOpenedTest`에 상황을 추가. 다른 화면에도 필요한 일(테마 색 정하기 등)은 관리 창이 아니라 `AppController`에 둘 것
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
+- **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. pykakasi는 GPL이라 제외(없어도 동작해야 함). 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `main.py` 두 곳
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
 
 ### 설정 파일 위치

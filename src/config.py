@@ -215,6 +215,14 @@ def save_config(cfg: AppConfig) -> None:
     os.replace(temp, CONFIG_PATH)
 
 
+def _startup_command() -> str:
+    """Windows가 켜질 때 앱을 실행할 명령. 배포한 실행 파일이면 그 파일을, 아니면 main.py를 실행"""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    exe = Path(sys.executable).parent / "pythonw.exe"
+    return f'"{exe}" "{Path(__file__).parent.parent / "main.py"}"'
+
+
 def set_startup_registry(enabled: bool) -> None:
     """Windows 시작 프로그램 레지스트리 등록/해제"""
     if sys.platform != "win32":
@@ -225,9 +233,7 @@ def set_startup_registry(enabled: bool) -> None:
     try:
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE)
         if enabled:
-            exe = str(Path(sys.executable).parent / "pythonw.exe")
-            script = str(Path(__file__).parent.parent / "main.py")
-            winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, f'"{exe}" "{script}"')
+            winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, _startup_command())
         else:
             try:
                 winreg.DeleteValue(key, app_name)

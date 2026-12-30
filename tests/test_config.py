@@ -8,6 +8,17 @@ from src import config
 from src.config import AppConfig, load_config, save_config
 
 
+class StartupTest(unittest.TestCase):
+    def test_command(self):
+        """배포한 실행 파일이면 그 파일을, 아니면 pythonw로 main.py를 실행"""
+        with mock.patch.object(config.sys, "executable", r"C:\My App\LyricsOverlay.exe"):
+            with mock.patch.object(config.sys, "frozen", True, create=True):
+                self.assertEqual(config._startup_command(), r'"C:\My App\LyricsOverlay.exe"')
+            command = config._startup_command()
+        self.assertTrue(command.startswith(r'"C:\My App\pythonw.exe" "'))
+        self.assertTrue(command.endswith(r'\main.py"'))
+
+
 class ConfigTest(unittest.TestCase):
     def setUp(self):
         for path in config.CONFIG_PATH.parent.glob("config*"):

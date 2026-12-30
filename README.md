@@ -25,19 +25,24 @@ Spotify, YouTube Music, 브라우저 등 Windows 미디어 세션(GSMTC)을 지�
 
 ## 설치
 
-### 요구 사항
-- Windows 10/11
-- Python 3.13 또는 3.14 (설치할 때 **Add python.exe to PATH** 선택)
+Windows 10/11에서 사용할 수 있습니다.
 
-### 설치
+### 실행 파일로 사용하기 (Python 필요 없음)
 
-이 저장소를 내려받은 폴더에서 한 번만 실행하면 필요한 라이브러리가 모두 설치됩니다. 일본어 사전이 포함되어 몇 분 걸릴 수 있습니다.
+1. [Releases](https://github.com/Sino0276/MusicLyrics/releases/latest)에서 `LyricsOverlay-…-windows.zip`을 내려받아 압축을 풉니다.
+2. 폴더 안의 `LyricsOverlay.exe`를 실행합니다. `_internal` 폴더는 함께 두어야 합니다.
+
+서명하지 않은 프로그램이라 처음 실행할 때 Windows의 SmartScreen 경고가 나올 수 있습니다. 실행 파일에는 pykakasi(GPL)가 없어 일본어 **로마자** 표기와 드문 한자의 읽기가 빠집니다. 한글 발음은 그대로 표시됩니다.
+
+### 소스로 사용하기
+
+Python 3.13 또는 3.14가 필요합니다 (설치할 때 **Add python.exe to PATH** 선택). 이 저장소를 내려받은 폴더에서 한 번만 실행하면 필요한 라이브러리가 모두 설치됩니다. 일본어 사전이 포함되어 몇 분 걸릴 수 있습니다.
 
 ```bash
 pip install -e .
 ```
 
-### 실행
+실행:
 
 ```bash
 python main.py
@@ -121,6 +126,7 @@ src/
 │   └── sources/             # lrclib · musixmatch · netease · genius · azlyrics
 ├── sync/                    # 재생 위치 → 가사 라인 매핑 엔진
 └── ui/                      # 오버레이 · 메인 윈도우 · 트레이 · 단축키
+packaging/build_exe.py       # 배포용 실행 파일 만들기 (PyInstaller)
 ```
 
 자세한 아키텍처와 신호 흐름은 [`CLAUDE.md`](CLAUDE.md)를 참고하세요.
