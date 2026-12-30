@@ -1,6 +1,6 @@
 """가사 발음 표기.
 
-일본어: 문맥에 맞는 읽기(가타카나, japanese_reading.py)를 구한 뒤 한글/로마자로 변환
+일본어: 문맥에 맞는 읽기(가타카나, japanese_reading.py)를 구한 뒤 한글 또는 로마자(kana_romaji.py)로 변환
 중국어: 한글(chinese_hangul.py) 또는 병음
 ※ sudachipy가 없으면 pykakasi로 대체하고, 둘 다 없으면 발음을 표시하지 않는다.
 """
@@ -20,6 +20,7 @@ from src.log import describe
 from src.lyrics import cache as lyric_cache
 from src.lyrics.chinese_hangul import chinese_to_hangul
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
+from src.lyrics.kana_romaji import kana_to_romaji
 from src.lyrics.language import is_credit
 
 log = logging.getLogger(__name__)
@@ -258,10 +259,8 @@ def _japanese_to_korean(text: str) -> str | None:
 
 
 def _japanese_to_romaji(text: str) -> str | None:
-    words, kks = japanese_words(text), _kakasi()
-    if not words or kks is None:
-        return None
-    return " ".join("".join(x["hepburn"] or x["orig"] for x in kks.convert(w)) for w in words)
+    words = japanese_words(text)
+    return " ".join(kana_to_romaji(w) for w in words) if words else None
 
 
 def _chinese_to_pinyin(text: str) -> str | None:
@@ -285,8 +284,7 @@ def pronounce_lines(lines: list[str], src_lang: str, ui_lang: str) -> list[str |
     """가사 전체의 줄별 발음 표기"""
     with _lock:
         prons = [pronounce(line.strip(), src_lang, ui_lang) for line in lines]
-        if ui_lang == "ko":   # 로마자는 모든 단어에 사전 객체를 쓰므로 계속 둠
-            _release_kakasi()
+        _release_kakasi()
         _release_pypinyin()
         return prons
 

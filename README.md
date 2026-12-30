@@ -32,7 +32,7 @@ Windows 10/11에서 사용할 수 있습니다.
 1. [Releases](https://github.com/Sino0276/MusicLyrics/releases/latest)에서 `LyricsOverlay-…-windows.zip`을 내려받아 압축을 풉니다.
 2. 폴더 안의 `LyricsOverlay.exe`를 실행합니다. `_internal` 폴더는 함께 두어야 합니다.
 
-서명하지 않은 프로그램이라 처음 실행할 때 Windows의 SmartScreen 경고가 나올 수 있습니다. 실행 파일에는 pykakasi(GPL)가 없어 일본어 **로마자** 표기와 드문 한자의 읽기가 빠집니다. 한글 발음은 그대로 표시됩니다.
+서명하지 않은 프로그램이라 처음 실행할 때 Windows의 SmartScreen 경고가 나올 수 있습니다. 실행 파일에는 pykakasi(GPL)가 없어 일본어 가사에서 드문 한자의 읽기가 빠집니다.
 
 ### 소스로 사용하기
 
@@ -126,7 +126,7 @@ src/
 │   └── sources/             # lrclib · musixmatch · netease · genius · azlyrics
 ├── sync/                    # 재생 위치 → 가사 라인 매핑 엔진
 └── ui/                      # 오버레이 · 메인 윈도우 · 트레이 · 단축키
-packaging/build_exe.py       # 배포용 실행 파일 만들기 (PyInstaller)
+packaging/                   # 배포용 실행 파일(build_exe.py)과 앱 아이콘(make_icon.py) 만들기
 ```
 
 자세한 아키텍처와 신호 흐름은 [`CLAUDE.md`](CLAUDE.md)를 참고하세요.

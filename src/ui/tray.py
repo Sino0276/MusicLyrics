@@ -10,22 +10,10 @@ from src.i18n import tr, I18n
 from src.ui import looks
 from src.ui.hotkeys import display_name
 from src.ui.overlay_colors import OverlayColors
+from src.ui.theme import app_icon
 
 _THEME_ICON_SIZE = 24
 _ICON_SCALE = 3   # 화면 배율이 높아도 선명하도록 크게 그려 둠
-
-
-def _make_icon(color: str = "#00e676") -> QIcon:
-    """단색 원형 트레이 아이콘 생성"""
-    px = QPixmap(32, 32)
-    px.fill(QColor(0, 0, 0, 0))
-    p = QPainter(px)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(color))
-    p.setPen(QColor(0, 0, 0, 0))
-    p.drawEllipse(4, 4, 24, 24)
-    p.end()
-    return QIcon(px)
 
 
 def _theme_icon(theme: ThemeConfig) -> QIcon:
@@ -65,7 +53,7 @@ class _ThemeMenuStyle(QProxyStyle):
 
 class SystemTray(QSystemTrayIcon):
     def __init__(self, controller, hotkeys: HotkeyConfig, overlay: OverlayConfig, parent=None):
-        super().__init__(_make_icon(), parent)
+        super().__init__(app_icon(), parent)
         self._overlay_cfg = overlay
         self._ctrl = controller
         self._hotkeys = hotkeys

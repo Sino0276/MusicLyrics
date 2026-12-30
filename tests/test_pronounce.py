@@ -9,6 +9,7 @@ from importlib.util import find_spec
 from unittest import mock
 
 from src.lyrics import cache, pronounce as pronounce_module
+from src.lyrics.kana_romaji import kana_to_romaji
 from src.lyrics.language import is_credit
 from src.lyrics.pronounce import japanese_words, pronounce, pronounce_lines
 
@@ -111,6 +112,31 @@ class ChineseTest(unittest.TestCase):
         self.assertEqual([s for s in syllables if s[1] and not re.fullmatch("[가-힣]+", _syllable(*s))], [])
 
 
+class RomajiTest(unittest.TestCase):
+    """로마자 표기 — pykakasi 없이도 나와야 함 (배포한 실행 파일에는 없음)"""
+
+    def test_kana_to_romaji(self):
+        for kana, expected in {
+            "キミノコエ": "kiminokoe", "トーキョー": "tookyoo", "ガッコウ": "gakkou", "マッチャ": "matcha", "ザッシ": "zasshi",
+            "シンアイ": "shin'ai", "コンヤ": "kon'ya", "シンブン": "shinbun", "コンニチワ": "konnichiwa", "ヅ": "zu",
+            "パーティー": "paatii", "トゥルー": "turuu", "ウォッチ": "wotchi", "ヴァイオリン": "vaiorin", "ツァラ": "tsara",
+            "エッ？": "e?", "ッテ": "tte", "「キミ」、": '"kimi",', "２コ": "2ko", "アイ원츄": "ai원츄", "ー": "-", "": "",
+        }.items():
+            with self.subTest(kana):
+                self.assertEqual(kana_to_romaji(kana), expected)
+
+    def test_every_kana_has_romaji(self):
+        for code in (*range(0x30A1, 0x30F5), 0x30F5, 0x30F6):
+            with self.subTest(chr(code)):
+                self.assertNotRegex(kana_to_romaji(chr(code)), "[ァ-ヺ]")
+
+    @unittest.skipUnless(find_spec("sudachipy"), "일본어 사전이 없음")
+    def test_works_without_pykakasi(self):
+        with mock.patch.object(pronounce_module, "_kakasi", return_value=None) as load:
+            load.cache_info = lambda: mock.Mock(currsize=0)
+            self.assertEqual(pronounce_lines(["君の声", "hello"], "ja", "en"), ["kimino koe", None])
+
+
 class CreditTest(unittest.TestCase):
     """작사·작곡 등 제작 정보 줄에는 발음을 붙이지 않음"""
 
@@ -160,8 +186,10 @@ class DictionaryMemoryTest(unittest.TestCase):
     def test_released_after_each_song(self):
         pronounce_module._kakasi_words("諂")
         self.assertTrue(self._loaded())
-        pronounce_lines(self.LINES, "ja", "ko")
-        self.assertFalse(self._loaded())
+        for ui_lang in ("ko", "en"):
+            pronounce_module._kakasi_words("諂")
+            pronounce_lines(self.LINES, "ja", ui_lang)
+            self.assertFalse(self._loaded())
 
     @unittest.skipUnless(find_spec("pypinyin"), "pypinyin 미설치")
     def test_chinese_released_after_each_song(self):

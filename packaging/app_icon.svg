@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2836"/><stop offset="1" stop-color="#0d1117"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#back)" stroke="#3a4656" stroke-width="4"/>
+  <!-- 이어지는 가사 -->
+  <rect x="126" y="112" width="84" height="18" rx="9" fill="#8b949e"/>
+  <rect x="126" y="150" width="60" height="18" rx="9" fill="#8b949e"/>
+  <!-- 음표. 꼬리가 지금 부르는 줄 -->
+  <g fill="#00e676">
+    <ellipse cx="73" cy="186" rx="32" ry="25" transform="rotate(-20 73 186)"/>
+    <rect x="84" y="56" width="20" height="130" rx="10"/>
+    <rect x="84" y="56" width="140" height="34" rx="14"/>
+  </g>
+</svg>

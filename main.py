@@ -1,4 +1,5 @@
 """Lyrics Overlay — 진입점"""
+import ctypes
 import logging
 import sys
 from PySide6.QtWidgets import QApplication
@@ -11,9 +12,16 @@ from src.app import AppController
 from src.instance import (
     InstanceServer, acquire_instance_lock, exit_process, quit_running_instance, show_running_instance,
 )
+from src.ui.theme import app_icon
 
 # 재시작할 때 기존 앱이 완전히 끝나기를 기다리는 시간 (ms)
 _RESTART_WAIT_MS = 3000
+
+
+def _use_own_taskbar_icon():
+    """작업 표시줄에서 Python 아이콘 대신 앱 아이콘을 쓰게 함. 실행 파일은 이미 자기 아이콘을 사용"""
+    if not getattr(sys, "frozen", False):
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LyricsOverlay")
 
 
 def main():
@@ -23,7 +31,9 @@ def main():
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
+    _use_own_taskbar_icon()
     app = QApplication(sys.argv)
+    app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Lyrics Overlay")
     app.setApplicationVersion("0.1.0")

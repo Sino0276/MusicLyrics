@@ -20,7 +20,7 @@ dependencies = [
     "deep-translator>=1.11.4",  # Google 번역 (키 없이 쓰는 마지막 대안)
     "sudachipy>=0.6.8",         # 일본어 문맥별 읽기 분석
     "sudachidict_core",         # sudachipy 사전 (약 190MB)
-    "pykakasi>=2.2.1",          # 로마자 변환, sudachipy 미설치 시 대체
+    "pykakasi>=2.2.1",          # 드문 한자의 읽기, sudachipy 미설치 시 대체
     "pypinyin>=0.50.0",         # 중국어 발음
 ]
 
@@ -35,4 +35,4 @@ include = ["src*", "locales"]
 
 [tool.setuptools.package-data]
 locales = ["*.json"]
-"src.ui" = ["icons/*.svg"]
+"src.ui" = ["icons/*.svg", "icons/*.ico"]

@@ -336,6 +336,19 @@ class HelpPageTest(unittest.TestCase):
             page.deleteLater()
 
 
+class AppIconTest(unittest.TestCase):
+    def test_every_size_is_drawn(self):
+        """트레이(16px)부터 파일 아이콘(256px)까지 크기별 그림이 들어 있음"""
+        qt_app()
+        icon = window_theme.app_icon()
+        self.assertTrue({16, 24, 32, 48, 256} <= {size.width() for size in icon.availableSizes()})
+        for size in (16, 32, 256):
+            with self.subTest(size):
+                image = icon.pixmap(size, size).toImage()
+                colors = {image.pixelColor(x, y).name() for x in range(size) for y in range(size)}
+                self.assertIn("#00e676", colors)
+
+
 class LocaleTest(unittest.TestCase):
     def test_languages_have_same_entries(self):
         """언어마다 항목과 채워 넣을 자리({이름})가 같아야 함"""

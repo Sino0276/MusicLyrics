@@ -1,7 +1,7 @@
 """배포용 실행 파일 만들기: python packaging/build_exe.py [--out 폴더]
 
 Python이 없는 PC에서도 실행되는 폴더를 만들고 zip으로 묶는다. (필요: pip install pyinstaller)
-pykakasi는 GPL이라 넣지 않는다. 없으면 일본어 로마자 표기와 드문 한자의 읽기만 빠진다.
+pykakasi는 GPL이라 넣지 않는다. 없으면 드문 한자의 읽기만 빠진다.
 """
 import argparse
 import re
@@ -63,10 +63,11 @@ def main() -> None:
     out = parser.parse_args().out.resolve()
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
-    options = ["--noconfirm", "--clean", "--windowed", "--name", NAME, "--paths", str(ROOT),
+    options = ["--noconfirm", "--clean", "--windowed", "--name", NAME,
+               "--icon", str(ROOT / "src/ui/icons/app.ico"), "--paths", str(ROOT),
                "--distpath", str(out), "--workpath", str(out / "work"), "--specpath", str(out / "work"),
                "--add-data", f"{ROOT / 'locales'}/*.json;locales",
-               "--add-data", f"{ROOT / 'src/ui/icons'}/*.svg;src/ui/icons"]
+               "--add-data", f"{ROOT / 'src/ui/icons'}/*.*;src/ui/icons"]
     for name in _EXCLUDED:
         options += ["--exclude-module", name]
     for name in _COLLECTED:

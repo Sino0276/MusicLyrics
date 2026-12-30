@@ -56,6 +56,7 @@ src/
 │   ├── song_guess.py        # 영상 제목에 묻힌 곡명 추정 (첫 검색이 실패했을 때의 재검색용)
 │   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
 │   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→한글/병음)
+│   ├── kana_romaji.py       # 가타카나 → 로마자 (헵번식)
 │   ├── chinese_hangul.py    # 중국어 → 한글 (외래어 표기법)
 │   ├── japanese_reading.py  # 일본어 단어 읽기를 문맥에 맞게 교정 (예외 단어 추가 위치)
 │   ├── language.py          # 가사 언어 감지, 제작 정보 줄 구분
@@ -168,6 +169,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
 - **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. pykakasi는 GPL이라 제외(없어도 동작해야 함). 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `main.py` 두 곳
+- **로마자 표기**: `kana_romaji.py`의 표로 직접 변환. pykakasi는 드문 한자의 읽기에만 쓰므로 실행 파일에서도 로마자가 나옴
+- **앱 아이콘**: `packaging/app_icon.svg`(16~24px는 `app_icon_small.svg`)를 고친 뒤 `python packaging/make_icon.py`로 `src/ui/icons/app.ico`를 다시 만들 것. 코드에서는 `theme.app_icon()` 사용
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
 
 ### 설정 파일 위치

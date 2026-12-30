@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- 16~24px용: 선을 픽셀에 맞추고 굵게 -->
+  <rect width="16" height="16" rx="3.5" fill="#141c26"/>
+  <rect x="9" y="7" width="4" height="1.5" fill="#aab4bf"/>
+  <rect x="9" y="10" width="3" height="1.5" fill="#aab4bf"/>
+  <g fill="#00e676">
+    <ellipse cx="4.7" cy="11.5" rx="2.7" ry="2.1"/>
+    <rect x="5.5" y="3" width="2" height="8.5"/>
+    <rect x="5.5" y="3" width="8.5" height="2.2"/>
+  </g>
+</svg>

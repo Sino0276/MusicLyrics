@@ -8,16 +8,21 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QIcon
 
 from src.config import ThemeConfig
 
-# 스타일시트에서 쓰는 그림 (화살표, 체크 표시)
+# 스타일시트에서 쓰는 그림 (화살표, 체크 표시)과 앱 아이콘
 _ICONS = (Path(__file__).parent / "icons").as_posix()
 
 _MIN_CONTRAST = 4.5         # 읽기 편한 글자의 최소 명암비 (WCAG AA)
 _MIN_ACCENT_CONTRAST = 3.0  # 강조색의 최소 명암비
 _MIN_SIGNAL_CONTRAST = 2.5  # 경고색의 최소 명암비
+
+
+def app_icon() -> QIcon:
+    """앱 아이콘 (크기별 그림이 들어 있음). 모양은 packaging/make_icon.py로 바꿈"""
+    return QIcon(f"{_ICONS}/app.ico")
 
 
 @dataclass(frozen=True)
