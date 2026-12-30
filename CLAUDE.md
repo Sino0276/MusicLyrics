@@ -54,7 +54,7 @@ src/
 │   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→한글/병음)
 │   ├── chinese_hangul.py    # 중국어 → 한글 (외래어 표기법)
 │   ├── japanese_reading.py  # 일본어 단어 읽기를 문맥에 맞게 교정 (예외 단어 추가 위치)
-│   ├── language.py          # 가사 언어 감지
+│   ├── language.py          # 가사 언어 감지, 제작 정보 줄 구분
 │   ├── translator.py        # LyricsTranslator: 발음+번역 조율, 캐시, 실패 시 재시도 정책
 │   ├── translators/         # 번역 서비스 (deepl, claude, google) — 선택한 서비스부터 PROVIDERS 순서로 자동 전환
 │   ├── fetcher.py           # LyricsFetcher: ThreadPoolExecutor로 비동기 패치
@@ -124,6 +124,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달
 - **그리기 비용**: 줄마다 그려 둔 그림(`LyricsView._sprites`)을 옮기기만 하고 강조가 바뀌는 줄만 새로 그림. 움직이는 동안에는 글자가 있는 세로 띠(`_band`)만 다시 칠함. 줄의 모습을 바꾸는 항목을 추가하면 `_relayout`을 거치게 해 그림을 버릴 것. 창 전체 크기의 그림을 매 장면 만들면 1600×900에서 CPU를 5배 씀
 - **재생 감지 비용**: 곡 정보 읽기가 가장 비싸므로 `gsmtc._Watched`가 변경 알림이 온 뒤 2초 동안과, 알림을 놓쳤을 때를 대비한 5초 간격으로만 읽음. 0.5초 주기에서는 재생 상태와 창 제목만 확인
+- **제작 정보 줄**: NetEase가 붙이는 `作词 : …` 같은 줄은 `language.is_credit`으로 구분해 언어 판별과 발음에서 제외(가사 화면에는 표시). 새 이름표는 `_CREDIT_WORD`에 추가. `【이름】: 가사`처럼 부르는 사람을 적은 줄은 가사이므로 제외하지 말 것
 - **발음 사전 메모리**: pykakasi는 약 100MB, pypinyin은 약 50MB를 쓰므로 곡마다 `pronounce_lines`가 끝나면 내림. 사전을 읽는 0.2초 동안 화면이 멈칫하므로 pykakasi로 찾은 읽기는 `cache.db`의 `readings`에 사전 버전과 함께 저장(`_rare_reading`). 가사를 모두 지워도 남음. pypinyin의 단어 사전을 빼면(`PYPINYIN_NO_PHRASES`) 银行을 잘못 읽으므로 사용하지 말 것. 가사 전체의 발음은 `pronounce`를 직접 반복하지 말고 `pronounce_lines` 사용
 - **줄 전환 애니메이션**: `motion_duration`·`motion_curve`가 강도를 시간과 탄력으로 바꿈. 화면 높이보다 멀리 이동하거나 창이 숨겨져 있으면 움직이지 않음. 멈춰 있을 때는 타이머가 돌지 않음
 - **스타일시트 그림**: 화살표와 체크 표시는 `src/ui/icons/*.svg` (Qt 스타일시트는 테두리로 삼각형을 그리지 못함)

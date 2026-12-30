@@ -9,6 +9,7 @@ from importlib.util import find_spec
 from unittest import mock
 
 from src.lyrics import cache, pronounce as pronounce_module
+from src.lyrics.language import is_credit
 from src.lyrics.pronounce import japanese_words, pronounce, pronounce_lines
 
 # 일본어 → 실제로 소리 나는 대로 읽은 가타카나
@@ -108,6 +109,25 @@ class ChineseTest(unittest.TestCase):
         syllables = {tuple(lazy_pinyin(c, style=s, strict=True)[0] for s in (Style.INITIALS, Style.FINALS))
                      for c in chars}
         self.assertEqual([s for s in syllables if s[1] and not re.fullmatch("[가-힣]+", _syllable(*s))], [])
+
+
+class CreditTest(unittest.TestCase):
+    """작사·작곡 등 제작 정보 줄에는 발음을 붙이지 않음"""
+
+    def test_credits_have_no_pronunciation(self):
+        for line in ("作词 : 初音", "作曲：花子", "编曲 : 太郎", "作詞・作曲: 山田", "制作人 : 李", "母带工程师 : 王", "翻译 : 小明",
+                     "唄：花子", "吉他 : 張", "混音母带 Mixed and Mastered by : 王", "音乐制作公司Music Production Company : 公司"):
+            for src_lang, ui_lang in (("ja", "ko"), ("ja", "en"), ("zh-CN", "ko"), ("zh-CN", "en")):
+                with self.subTest(line=line, src_lang=src_lang, ui_lang=ui_lang):
+                    self.assertTrue(is_credit(line))
+                    self.assertIsNone(pronounce(line, src_lang, ui_lang))
+
+    def test_lyrics_are_not_credits(self):
+        """부르는 사람 이름이나 콜론이 있어도 가사는 그대로 발음을 붙임"""
+        for line in ("【花子】：君の声", "【音】: 夜の街", "(人声): 君の声", "君が歌う曲：夜", "午前3:00の街", "作られた世界", "この音 君の曲"):
+            with self.subTest(line):
+                self.assertFalse(is_credit(line))
+                self.assertTrue(pronounce(line, "ja", "ko"))
 
 
 @unittest.skipUnless(find_spec("sudachipy") and find_spec("pykakasi"), "일본어 사전이 없음")

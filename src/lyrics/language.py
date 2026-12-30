@@ -1,16 +1,22 @@
 """가사 언어 감지 (문자 범위 기반)"""
 import re
 
-# NetEase가 가사 앞에 붙이는 제작 정보 줄 (예: 作词 : …)
-_CREDIT = re.compile(r"^[^:：]{0,24}[:：]")
-_CREDIT_WORD = re.compile(r"[词詞曲编編唱制製作监監混音录錄]")
+# NetEase가 가사 앞뒤에 붙이는 제작 정보 줄의 이름표 (예: 作词 : …)
+_LABEL = re.compile(r"^\s*([^:：]{1,40}?)\s*[:：]")
+_CREDIT_WORD = re.compile(
+    r"[词詞曲编編唱制製作监監混音录錄唄]|人声|人聲|母带|母帶|工程|翻译|翻譯|歌手|吉他|贝斯|貝斯|钢琴|鋼琴|日期|播放量|英文")
+# 부르는 사람을 적은 줄(【이름】: 가사)과 콜론이 들어간 일본어 가사는 제작 정보가 아님
+_NOT_LABEL = re.compile(r"^[【\[(（]|[ぁ-ゖ]")
+
+
+def is_credit(line: str) -> bool:
+    """가사가 아니라 작사·작곡 등 제작 정보를 적은 줄인지"""
+    label = _LABEL.match(line)
+    return bool(label and _CREDIT_WORD.search(label[1]) and not _NOT_LABEL.search(label[1]))
 
 
 def _without_credits(lines: list[str]) -> list[str]:
     """제작 정보와 빈 줄을 제외한 가사"""
-    def is_credit(line: str) -> bool:
-        head = _CREDIT.match(line)
-        return bool(head and _CREDIT_WORD.search(head[0]))
     return [l for l in lines if l.strip() and not is_credit(l)]
 
 

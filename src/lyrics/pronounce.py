@@ -20,6 +20,7 @@ from src.log import describe
 from src.lyrics import cache as lyric_cache
 from src.lyrics.chinese_hangul import chinese_to_hangul
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
+from src.lyrics.language import is_credit
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()   # 발음을 만드는 도중에 다른 곡이 사전을 내리지 않게 함
@@ -292,6 +293,8 @@ def pronounce_lines(lines: list[str], src_lang: str, ui_lang: str) -> list[str |
 
 def pronounce(text: str, src_lang: str, ui_lang: str) -> str | None:
     """가사 한 줄의 발음 표기. 표기할 필요가 없거나 변환할 수 없으면 None"""
+    if is_credit(text):
+        return None   # 부르지 않는 줄. 중국어 이름표가 섞여 일본어로 읽으면 엉뚱한 발음이 됨
     text = _normalize_kana(text)
     if not _JAPANESE.search(text):
         return None   # 영어·한글만 있는 줄
