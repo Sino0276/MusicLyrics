@@ -2,10 +2,10 @@
 from dataclasses import dataclass
 
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from src.i18n import tr
-from src.ui.widgets import text_style
+from src.ui.widgets import LabeledButton, text_style
 
 _MESSAGE_MS = 4000
 
@@ -77,12 +77,12 @@ class UndoBar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("undoBar")
-        self._label = text_style(QLabel(), "secondary", 11)
-        self._button = QPushButton()
+        self._label = text_style(QLabel(), "secondary", 12)
+        self._button = LabeledButton("undo")
         self._button.setEnabled(False)
         self._button.clicked.connect(self.undo_clicked)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 8, 20, 8)
+        layout.setContentsMargins(0, 10, 0, 14)
         layout.addWidget(self._label, 1)
         layout.addWidget(self._button)
         self._timer = QTimer(self)

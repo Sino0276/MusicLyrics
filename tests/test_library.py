@@ -37,12 +37,19 @@ class LibraryTest(CacheCase):
         area = rows.viewport().rect()
         return [w.findChildren(QLabel)[0].text() for w in shown if area.intersects(w.geometry())]
 
-    def _button(self, title, text):
+    def _row(self, title):
         for row in self.page._list._made:
             widget = self.page._list.indexWidget(self.page._list.model().index(row))
             if widget.findChildren(QLabel)[0].text() == title:
-                return next(b for b in widget.findChildren(QPushButton) if b.text() == tr(text))
+                return widget
         self.fail(f"{title} 줄이 없음")
+
+    def _button(self, title, name):
+        return next(b for b in self._row(title).findChildren(QPushButton) if b.accessibleName() == tr(name))
+
+    def _tone(self, title):
+        """제목 글자색의 역할"""
+        return self._row(title).findChildren(QLabel)[0].property("tone")
 
     def test_makes_only_visible_rows(self):
         """곡 수와 관계없이 보이는 만큼만 만들고, 지나간 줄은 지움"""
@@ -91,8 +98,17 @@ class LibraryTest(CacheCase):
 
     def test_current_track_is_highlighted_at_once(self):
         self._fill(5)
-        normal = self._button("Song 4", "lib_refetch").objectName()
+        self.assertEqual(self._tone("Song 4"), "text")
         self.page.set_current_track_id("artist 4::song 4")
-        self.assertNotEqual(self._button("Song 4", "lib_refetch").objectName(), normal)
+        self.assertEqual((self._tone("Song 4"), self._tone("Song 3")), ("accent", "text"))
         self.page.set_current_track_id(None)
-        self.assertEqual(self._button("Song 4", "lib_refetch").objectName(), normal)
+        self.assertEqual(self._tone("Song 4"), "text")
+
+    def test_explains_empty_list(self):
+        """저장된 곡이 없을 때와 검색 결과가 없을 때를 구분해 안내"""
+        self.page.refresh()
+        self.assertEqual((self.page._lbl_empty.isVisible(), self.page._lbl_empty.text()), (True, tr("lib_empty")))
+        self._fill(3)
+        self.assertFalse(self.page._lbl_empty.isVisible())
+        self.page._search.setText("없는 곡")
+        self.assertEqual((self.page._lbl_empty.isVisible(), self.page._lbl_empty.text()), (True, tr("lib_no_match")))

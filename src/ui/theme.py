@@ -5,12 +5,16 @@
 - 직접 그리는 위젯: paintEvent에서 colors()를 읽음
 그래서 테마를 바꿀 때 스타일시트만 다시 적용하면 된다.
 """
+import ctypes
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtGui import QColor, QIcon
+from PySide6.QtWidgets import QWidget
 
 from src.config import ThemeConfig
+from src.i18n import I18n
 
 # 스타일시트에서 쓰는 그림 (화살표, 체크 표시)과 앱 아이콘
 _ICONS = (Path(__file__).parent / "icons").as_posix()
@@ -27,21 +31,23 @@ def app_icon() -> QIcon:
 
 @dataclass(frozen=True)
 class WindowColors:
-    """관리 창의 색. 기본값은 기본 테마의 색"""
-    background: str = "#0d1117"
-    card: str = "#161b22"
-    sidebar: str = "#0f1923"
-    border: str = "#30363d"
-    text: str = "#e6edf3"
-    secondary: str = "#8b949e"
-    dim: str = "#484f58"
-    accent: str = "#00e676"         # 켜짐, 선택한 메뉴
-    link: str = "#58a6ff"           # 누르거나 입력하는 것
-    link_hover: str = "#79b8ff"
-    on_link: str = "#0d1117"        # link 위의 글자
-    warning: str = "#ffa500"
-    danger: str = "#ff5a5a"
-    special: str = "#bb86fc"        # 로컬 파일 표시
+    """관리 창의 색. 기본값은 기본 테마의 색.
+
+    바탕과 글자는 무채색이고 색이 있는 것은 accent 하나뿐이다. 켜짐, 선택, 재생 중인 곡처럼
+    눈에 띄어야 하는 것에만 쓰고, 경고색은 정말 문제가 있을 때만 쓴다.
+    """
+    background: str = "#161618"
+    sidebar: str = "#1c1c1f"        # 왼쪽 메뉴와 제목 표시줄
+    card: str = "#212124"           # 설정을 묶는 바탕, 펼친 목록
+    border: str = "#313136"
+    text: str = "#f1f1f3"
+    secondary: str = "#a3a3ab"
+    dim: str = "#5d5d65"            # 끈 항목
+    accent: str = "#35d07f"         # 켜짐, 선택, 재생 중
+    accent_hover: str = "#5fdb9a"
+    on_accent: str = "#0b1a12"      # accent 위의 글자
+    warning: str = "#e8a33d"
+    danger: str = "#f0655d"
 
     @property
     def is_light(self) -> bool:
@@ -71,12 +77,11 @@ def window_colors(theme: ThemeConfig) -> WindowColors:
         return color if contrast(color, background) >= _MIN_SIGNAL_CONTRAST else text
 
     return WindowColors(
-        background=background, card=_mix(background, text, 0.045), sidebar=_mix(background, accent, 0.05),
-        border=_mix(background, text, 0.17), text=text, secondary=secondary, dim=_mix(background, text, 0.35),
-        accent=accent, link=accent, link_hover=_mix(accent, text, 0.25),
-        on_link=max("#0d1117", "#ffffff", key=lambda color: contrast(color, accent)),
-        warning=_signal("#ffa500", "#8f5400"), danger=_signal("#ff5a5a", "#c62828"),
-        special=_signal("#bb86fc", "#7132b8"))
+        background=background, sidebar=_mix(background, text, 0.03), card=_mix(background, text, 0.05),
+        border=_mix(background, text, 0.13), text=text, secondary=secondary, dim=_mix(background, text, 0.35),
+        accent=accent, accent_hover=_mix(accent, text, 0.25),
+        on_accent=max("#111113", "#ffffff", key=lambda color: contrast(color, accent)),
+        warning=_signal("#e8a33d", "#8f5400"), danger=_signal("#f0655d", "#c62828"))
 
 
 def contrast(a: str, b: str) -> float:
@@ -126,148 +131,154 @@ def use_theme(theme: ThemeConfig) -> bool:
     return _current != previous
 
 
+# 화면 언어에 맞는 글꼴. 한자는 언어마다 모양이 달라 순서가 중요함
+_CJK_FONTS = {"ja": ("Yu Gothic UI", "Malgun Gothic"), "ko": ("Malgun Gothic", "Yu Gothic UI")}
+
+
+def font_families(language: str) -> str:
+    """스타일시트의 글꼴 목록. 영문과 숫자는 Windows의 기본 글꼴"""
+    names = ("Segoe UI Variable Text", "Segoe UI", *_CJK_FONTS.get(language, _CJK_FONTS["ko"]))
+    return ", ".join(f"'{name}'" for name in names)
+
+
+def paint_title_bar(window: QWidget):
+    """Windows가 그리는 제목 표시줄을 왼쪽 메뉴와 같은 색으로 칠함 (Windows 11. 그 전에는 어둡게만)"""
+    if sys.platform != "win32":
+        return
+    c = colors()
+
+    def _set(attribute: int, value: int):
+        data = ctypes.c_int(value)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(int(window.winId())), attribute, ctypes.byref(data), ctypes.sizeof(data))
+
+    def _bgr(value: str) -> int:
+        color = QColor(value)
+        return color.red() | color.green() << 8 | color.blue() << 16
+
+    _set(20, int(not c.is_light))    # DWMWA_USE_IMMERSIVE_DARK_MODE
+    _set(35, _bgr(c.sidebar))        # DWMWA_CAPTION_COLOR
+    _set(36, _bgr(c.secondary))      # DWMWA_TEXT_COLOR
+
+
 def stylesheet() -> str:
-    """지금 색으로 만든 앱 공통 스타일시트"""
+    """지금 색으로 만든 앱 공통 스타일시트.
+
+    영역은 선 대신 바탕의 밝기로 나눈다. 테두리는 입력칸을 고르거나 단축키를 기다릴 때처럼
+    지금 상태를 알릴 때만 쓴다.
+    """
     c = colors()
     shade = "_on_light" if c.is_light else ""
-    check = "check" if QColor(c.on_link).lightness() < 128 else "check_white"
+    check = "check" if QColor(c.on_accent).lightness() < 128 else "check_white"
+    fill, fill_hover, fill_pressed = alpha(c.text, 0.07), alpha(c.text, 0.11), alpha(c.text, 0.16)
     css = f"""
 QWidget {{
     background-color: transparent;
     color: {c.text};
-    font-family: 'Segoe UI', sans-serif;
+    font-family: {font_families(I18n.instance().current_language())};
     font-size: 13px;
 }}
 
 /* 창 배경 — 위의 QWidget 규칙보다 뒤에 있어야 적용됨 (색 고르기, 삭제 확인 창 포함) */
-QMainWindow, QDialog {{
+QMainWindow, QDialog, #contentFrame, #scrollContent {{
     background-color: {c.background};
 }}
-
-/* 사이드바 */
 #sidebar {{
     background-color: {c.sidebar};
-    border-right: 1px solid {c.border};
 }}
-
-#sidebarBtn {{
-    background: transparent;
-    border: none;
-    color: {c.secondary};
-    padding: 14px 0;
-    text-align: center;
-    font-size: 20px;
-    border-radius: 0;
-}}
-#sidebarBtn:hover {{
-    background-color: {alpha(c.text, 0.05)};
+QToolTip {{
+    background-color: {c.card};
     color: {c.text};
-}}
-#sidebarBtn[active="true"] {{
-    color: {c.accent};
-    border-left: 3px solid {c.accent};
-    background-color: {alpha(c.accent, 0.08)};
+    border: 1px solid {c.border};
+    padding: 4px 8px;
 }}
 
-/* 창의 영역 */
-#contentFrame, #scrollContent {{
-    background-color: {c.background};
+/* 화면 제목 */
+#pageTitle {{
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.3px;
 }}
-#nowPlayingPanel {{
-    background-color: {c.card};
-    border-bottom: 1px solid {c.border};
-}}
-#albumArt {{
-    background-color: {c.card};
-    border: 1px solid {c.border};
-    border-radius: 6px;
-    color: {c.secondary};
-    font-size: 28px;
-}}
-#lyricsPreview {{
-    background-color: {c.card};
-    border: 1px solid {c.border};
-    border-radius: 6px;
-    padding: 6px;
+#songTitle {{
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.2px;
 }}
 
-/* 설정의 분류 메뉴 */
-#categoryMenu {{
-    border-right: 1px solid {c.border};
-}}
+/* 설정·테마의 분류 */
 #categoryBtn {{
     background-color: transparent;
     border: none;
-    border-radius: 6px;
-    padding: 9px 12px;
-    text-align: left;
+    border-radius: 8px;
+    padding: 7px 12px;
     color: {c.secondary};
 }}
 #categoryBtn:hover {{
-    background-color: {alpha(c.text, 0.05)};
     color: {c.text};
+    background-color: {alpha(c.text, 0.05)};
+}}
+#categoryBtn:pressed {{
+    background-color: {fill_pressed};
 }}
 #categoryBtn[active="true"] {{
-    background-color: {alpha(c.accent, 0.12)};
-    color: {c.accent};
-    font-weight: bold;
+    background-color: {alpha(c.text, 0.10)};
+    color: {c.text};
 }}
 
-/* 콘텐츠 카드 */
-#card {{
+/* 설정 묶음 */
+#cardGroup {{
     background-color: {c.card};
-    border: 1px solid {c.border};
-    border-radius: 8px;
+    border-radius: 10px;
+}}
+#rowLine {{
+    background-color: {alpha(c.text, 0.07)};
 }}
 
-/* 섹션 제목 */
-#sectionTitle {{
-    color: {c.secondary};
-    font-size: 11px;
-    font-weight: bold;
-    letter-spacing: 1px;
-    text-transform: uppercase;
-    padding-bottom: 4px;
-    border-bottom: 1px solid {c.border};
-}}
-
-/* 입력 위젯 */
+/* 입력칸 */
 QLineEdit, QSpinBox, QComboBox {{
-    background-color: {c.background};
-    border: 1px solid {c.border};
-    border-radius: 6px;
+    background-color: {fill};
+    border: 1px solid transparent;
+    border-radius: 7px;
     padding: 6px 10px;
     color: {c.text};
-    selection-background-color: {c.link};
-    selection-color: {c.on_link};
+    selection-background-color: {c.accent};
+    selection-color: {c.on_accent};
+}}
+QLineEdit:hover, QSpinBox:hover, QComboBox:hover {{
+    background-color: {fill_hover};
 }}
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{
-    border-color: {c.link};
+    border-color: {c.accent};
+}}
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{
+    color: {c.dim};
 }}
 QComboBox::drop-down {{
     border: none;
-    width: 26px;
+    width: 28px;
 }}
 QSpinBox {{
     padding-right: 26px;
 }}
 QSpinBox::up-button, QSpinBox::down-button {{
     subcontrol-origin: border;
-    width: 22px;
+    width: 24px;
     border: none;
-    border-left: 1px solid {c.border};
     background-color: transparent;
 }}
 QSpinBox::up-button {{
     subcontrol-position: top right;
-    border-top-right-radius: 6px;
+    border-top-right-radius: 7px;
 }}
 QSpinBox::down-button {{
     subcontrol-position: bottom right;
-    border-bottom-right-radius: 6px;
+    border-bottom-right-radius: 7px;
 }}
 QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
-    background-color: {c.border};
+    background-color: {fill};
+}}
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {{
+    background-color: {fill_pressed};
 }}
 QSpinBox::up-arrow, QSpinBox::down-arrow, QComboBox::down-arrow {{
     width: 10px;
@@ -288,169 +299,164 @@ QSpinBox::down-arrow:off, QSpinBox::down-arrow:disabled, QComboBox::down-arrow:d
 QComboBox QAbstractItemView {{
     background-color: {c.card};
     border: 1px solid {c.border};
-    selection-background-color: {c.link};
-    selection-color: {c.on_link};
+    outline: none;
+    selection-background-color: {fill_pressed};
+    selection-color: {c.text};
 }}
 
-/* 체크박스 */
+/* 체크박스 (Qt가 여는 창에서 사용) */
 QCheckBox {{
-    color: {c.text};
     spacing: 8px;
 }}
 QCheckBox::indicator {{
     width: 16px;
     height: 16px;
-    border: 1px solid {c.border};
+    border: 1px solid {c.dim};
     border-radius: 4px;
-    background-color: {c.background};
 }}
 QCheckBox::indicator:checked {{
-    background-color: {c.link};
-    border-color: {c.link};
+    background-color: {c.accent};
+    border-color: {c.accent};
     image: url("{_ICONS}/{check}.svg");
 }}
 
 /* 버튼 */
-QPushButton:disabled {{
-    color: {c.dim};
-    background-color: transparent;
-}}
 QPushButton {{
-    background-color: {c.card};
-    border: 1px solid {c.border};
-    border-radius: 6px;
-    padding: 7px 16px;
+    background-color: {fill};
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 6px 14px;
     color: {c.text};
 }}
 QPushButton:hover {{
-    background-color: {alpha(c.text, 0.08)};
-    border-color: {c.link};
+    background-color: {fill_hover};
 }}
 QPushButton:pressed {{
-    background-color: {alpha(c.text, 0.12)};
+    background-color: {fill_pressed};
+}}
+QPushButton:focus {{
+    border-color: {alpha(c.text, 0.35)};
+}}
+QPushButton:disabled {{
+    color: {c.dim};
 }}
 #primaryBtn {{
-    background-color: {c.link};
-    border: none;
-    color: {c.on_link};
-    font-weight: bold;
+    background-color: {c.accent};
+    color: {c.on_accent};
+    font-weight: 600;
 }}
 #primaryBtn:hover {{
-    background-color: {c.link_hover};
+    background-color: {c.accent_hover};
+}}
+#primaryBtn:disabled {{
+    background-color: {fill};
+    color: {c.dim};
+}}
+#hotkeyBtn[capturing="true"] {{
+    border-color: {c.accent};
+    color: {c.accent};
 }}
 
-#primaryBtn:disabled {{
+/* 메뉴 */
+QMenu {{
+    background-color: {c.card};
+    border: 1px solid {c.border};
+    padding: 5px;
+}}
+QMenu::item {{
+    padding: 7px 22px 7px 12px;
+    border-radius: 5px;
+}}
+QMenu::item:selected {{
+    background-color: {fill_hover};
+}}
+QMenu::separator {{
+    height: 1px;
+    margin: 5px 8px;
     background-color: {c.border};
-    color: {c.secondary};
 }}
 
 /* 스크롤바 */
 QScrollBar:vertical {{
-    background: {c.background};
-    width: 8px;
-    border-radius: 4px;
+    background: transparent;
+    width: 12px;
 }}
 QScrollBar::handle:vertical {{
-    background: {c.border};
-    border-radius: 4px;
-    min-height: 30px;
+    background: {alpha(c.text, 0.18)};
+    border-radius: 3px;
+    margin: 3px;
+    min-height: 32px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {alpha(c.text, 0.34)};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0;
 }}
-
-/* 리스트 */
-QListWidget {{
-    background-color: {c.background};
-    border: 1px solid {c.border};
-    border-radius: 6px;
-}}
-QListWidget::item {{
-    padding: 6px 10px;
-    border-radius: 4px;
-}}
-QListWidget::item:selected {{
-    background-color: {alpha(c.link, 0.2)};
-    color: {c.link};
-}}
-QListWidget::item:hover {{
-    background-color: {alpha(c.text, 0.04)};
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: transparent;
 }}
 
-/* 슬라이더 */
+/* 목록 */
+QListView, QPlainTextEdit {{
+    background-color: transparent;
+    border: none;
+    outline: none;
+}}
+#candidateList, #lyricsPreview {{
+    background-color: {c.card};
+    border-radius: 10px;
+    padding: 6px;
+}}
+QSplitter::handle {{
+    background: transparent;
+    width: 12px;
+}}
+QListView::item {{
+    border-radius: 7px;
+}}
+QListView::item:hover {{
+    background-color: {alpha(c.text, 0.05)};
+}}
+QListView::item:selected {{
+    background-color: {alpha(c.text, 0.10)};
+    color: {c.text};
+}}
+
+/* 막대 */
 QSlider::groove:horizontal {{
     height: 4px;
-    background: {c.border};
+    background: {alpha(c.text, 0.16)};
     border-radius: 2px;
 }}
 QSlider::handle:horizontal {{
-    width: 14px;
-    height: 14px;
-    border-radius: 7px;
-    background: {c.link};
-    margin: -5px 0;
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    background: {c.text};
+    margin: -6px 0;
 }}
 QSlider::sub-page:horizontal {{
-    background: {c.link};
+    background: {c.accent};
     border-radius: 2px;
 }}
-/* 끈 항목은 흐리게 */
 QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled {{
     background: {c.dim};
-}}
-
-/* 저장된 가사 목록 */
-#libraryList {{
-    background: transparent;
-    border: none;
-}}
-#libraryList::item {{
-    background: {c.card};
-    border: 1px solid {c.border};
-    border-radius: 6px;
-    padding: 0;
-    margin: 1px 0;
-}}
-#libraryList::item:hover {{
-    border-color: {c.link};
-}}
-
-/* 단축키와 테마 저장 버튼 */
-#hotkeyBtn {{
-    color: {c.link};
-    padding: 3px 8px;
-    border-radius: 4px;
-}}
-#hotkeyBtn[capturing="true"] {{
-    border-color: {c.link};
-}}
-#saveThemeBtn {{
-    background: transparent;
-    border: 1px dashed {c.secondary};
-    border-radius: 8px;
-    padding: 4px;
-}}
-#saveThemeBtn:hover {{
-    border-color: {c.link};
 }}
 """
     return css + _text_rules(c)
 
 
 # text_style에서 고를 수 있는 글자색의 역할과 크기
-TONES = ("text", "secondary", "dim", "accent", "link", "warning", "danger", "special")
-TEXT_SIZES = (10, 11, 12, 14)
+TONES = ("text", "secondary", "dim", "accent", "warning", "danger")
+TEXT_SIZES = (12, 13, 14, 16)
 
 
 def _text_rules(c: WindowColors) -> str:
     """widgets.text_style로 정한 역할과 크기의 규칙"""
     rules = [f'*[tone="{tone}"] {{ color: {getattr(c, tone)}; }}' for tone in TONES]
     rules += [f'*[textSize="{size}"] {{ font-size: {size}px; }}' for size in TEXT_SIZES]
-    rules.append('*[strong="true"] { font-weight: bold; }')
-    for tone in ("warning", "danger"):   # 지우는 버튼처럼 주의해서 누를 버튼
-        color = getattr(c, tone)
-        rules.append(f'QPushButton[tone="{tone}"] {{ border-color: {alpha(color, 0.35)}; }}')
-        rules.append(f'QPushButton[tone="{tone}"]:hover {{ background: {alpha(color, 0.12)};'
-                     f' border-color: {alpha(color, 0.7)}; }}')
-    rules.append('QPushButton[compact="true"] { padding: 0 6px; }')   # 높이가 낮은 버튼
+    rules.append('*[strong="true"] { font-weight: 600; }')
+    # 가나가 있는 제목은 한자까지 일본어 글꼴로 표시해 글자 모양이 섞이지 않게 함
+    rules.append(f'*[script="ja"] {{ font-family: {font_families("ja")}; }}')
     return "\n".join(rules)

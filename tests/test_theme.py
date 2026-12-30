@@ -305,7 +305,7 @@ class WindowColorsTest(unittest.TestCase):
             c = window_theme.window_colors(theme)
             for front, back, least in [
                     (c.text, c.background, 4.5), (c.text, c.card, 4), (c.secondary, c.background, 3.9),
-                    (c.accent, c.background, 3), (c.link, c.background, 3), (c.on_link, c.link, 4),
+                    (c.accent, c.background, 3), (c.on_accent, c.accent, 4), (c.on_accent, c.accent_hover, 4),
                     (c.danger, c.background, 2.5), (c.warning, c.background, 2.5)]:
                 with self.subTest(theme=name, front=front, back=back):
                     self.assertGreaterEqual(window_theme.contrast(front, back), least)

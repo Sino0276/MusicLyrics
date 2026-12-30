@@ -27,12 +27,20 @@ Spotify, YouTube Music, 브라우저 등 Windows 미디어 세션(GSMTC)을 지�
 
 Windows 10/11에서 사용할 수 있습니다.
 
-### 실행 파일로 사용하기 (Python 필요 없음)
+### 설치 파일로 설치하기 (추천)
+
+1. [Releases](https://github.com/Sino0276/MusicLyrics/releases/latest)에서 `LyricsOverlay-…-setup.exe`를 내려받아 실행합니다. Python과 관리자 권한은 필요 없습니다.
+2. 안내를 따라 설치하면 시작 메뉴에서 **Lyrics Overlay**를 실행할 수 있습니다.
+
+- **업데이트**: 새 버전의 설치 파일을 그대로 실행하면 됩니다. 실행 중인 앱은 설정을 저장하고 종료되며, 설정과 저장된 가사는 유지됩니다.
+- **제거**: Windows 설정의 **앱 > 설치된 앱**에서 제거합니다. 설정과 저장된 가사는 `~/.lyrics_overlay` 폴더에 남으므로, 필요 없으면 직접 지우세요.
+
+서명하지 않은 프로그램이라 처음 실행할 때 Windows의 SmartScreen 경고가 나올 수 있습니다.
+
+### 설치하지 않고 사용하기
 
 1. [Releases](https://github.com/Sino0276/MusicLyrics/releases/latest)에서 `LyricsOverlay-…-windows.zip`을 내려받아 압축을 풉니다.
 2. 폴더 안의 `LyricsOverlay.exe`를 실행합니다. `_internal` 폴더는 함께 두어야 합니다.
-
-서명하지 않은 프로그램이라 처음 실행할 때 Windows의 SmartScreen 경고가 나올 수 있습니다. 실행 파일에는 pykakasi(GPL)가 없어 일본어 가사에서 드문 한자의 읽기가 빠집니다.
 
 ### 소스로 사용하기
 

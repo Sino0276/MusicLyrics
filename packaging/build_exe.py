@@ -1,7 +1,6 @@
 """배포용 실행 파일 만들기: python packaging/build_exe.py [--out 폴더] [--installer]
 
 Python이 없는 PC에서도 실행되는 폴더를 만들고 zip으로 묶는다. (필요: pip install pyinstaller)
-pykakasi는 GPL이라 넣지 않는다. 없으면 드문 한자의 읽기만 빠진다.
 --installer를 붙이면 설치 파일도 만든다. (필요: winget install JRSoftware.InnoSetup)
 """
 import argparse
@@ -17,7 +16,7 @@ import PyInstaller.__main__
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "LyricsOverlay"
-_EXCLUDED = ("pykakasi", "tkinter", "unittest", "pytest", "numpy", "PIL")
+_EXCLUDED = ("tkinter", "unittest", "pytest", "numpy", "PIL")
 _LICENSE_FILE = re.compile(r"(?!.*\.pyc?$)(?!.*Qt-Commercial)(licen[sc]e|copying|notice)", re.I)
 # 실행 중에 이름으로 불러와 PyInstaller가 스스로 찾지 못하는 것들
 _COLLECTED = ("winrt", "sudachipy", "sudachidict_core", "pypinyin", "syncedlyrics")
@@ -98,8 +97,6 @@ def main() -> None:
         options += ["--collect-all", name]
     PyInstaller.__main__.run([*options, str(ROOT / "main.py")])
 
-    for leftover in (out / NAME / "_internal").glob("pykakasi*"):
-        shutil.rmtree(leftover)   # 코드는 빠졌지만 버전 정보만 남음
     _write_licenses(out / NAME / "licenses", _bundled_packages(project))
     made = [Path(shutil.make_archive(str(out / f"{NAME}-{project['version']}-windows"), "zip", out, NAME))]
     if compiler:

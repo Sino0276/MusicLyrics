@@ -1,0 +1,115 @@
+"""재생 중인 곡 — 앨범 그림과 가사가 있는 화면, 왼쪽 메뉴 아래의 작은 표시"""
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from src.i18n import tr
+from src.ui import theme
+from src.ui.lyrics_view import LyricsView
+from src.ui.widgets import PAGE_MARGIN, AlbumArt, LabeledButton, show_name, text_style
+
+_ART_RATIO = 0.32            # 화면 너비에서 앨범 그림이 차지하는 비율
+_ART_SIZES = (168, 280)      # 앨범 그림의 가장 작은 크기와 큰 크기
+_MINI_ART = 40
+
+
+class NowPlayingPage(QWidget):
+    """왼쪽에 곡 정보와 버튼, 오른쪽에 전체 가사"""
+
+    def __init__(self, lyrics_view: LyricsView, parent=None):
+        super().__init__(parent)
+        self.art = AlbumArt(_ART_SIZES[0], radius=12)
+        self.lbl_title = QLabel()
+        self.lbl_title.setObjectName("songTitle")
+        self.lbl_artist = text_style(QLabel(), "secondary", 14)
+        self.lbl_status = text_style(QLabel(), "secondary", 12)
+        # 재생 중인 곡이 있을 때만 보이는 버튼
+        self.btn_pick = LabeledButton("choose")
+        self.btn_retranslate = LabeledButton("translate")
+
+        self._info = QWidget()
+        column = QVBoxLayout(self._info)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        column.addWidget(self.art)
+        column.addSpacing(14)
+        for label in (self.lbl_title, self.lbl_artist, self.lbl_status):
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            column.addWidget(label)
+        column.addSpacing(12)
+        for button in (self.btn_pick, self.btn_retranslate):
+            button.hide()
+            column.addWidget(button, 0, Qt.AlignLeft)
+            column.addSpacing(4)
+        column.addStretch()
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, 16)
+        layout.setSpacing(PAGE_MARGIN)
+        layout.addWidget(self._info)
+        layout.addWidget(lyrics_view, 1)
+        self.retranslate()
+
+    def retranslate(self):
+        """언어를 바꿨을 때 버튼 문구 갱신"""
+        self.btn_pick.setText(tr("picker_open"))
+        self.btn_retranslate.setText(tr("retranslate"))
+
+    def show_track(self, title: str, artist: str, playing: bool):
+        """곡 정보 표시. playing이 False면 표시할 곡이 없는 상태"""
+        show_name(self.lbl_title, title)
+        show_name(self.lbl_artist, artist)
+        self.lbl_artist.setVisible(bool(artist))
+        self.btn_pick.setVisible(playing)
+        self.btn_retranslate.setVisible(playing)
+
+    def resizeEvent(self, event):
+        """창이 넓으면 앨범 그림도 크게"""
+        super().resizeEvent(event)
+        smallest, largest = _ART_SIZES
+        side = max(smallest, min(largest, round(self.width() * _ART_RATIO)))
+        self.art.setFixedSize(side, side)
+        self._info.setFixedWidth(side)
+
+
+class MiniPlayer(QAbstractButton):
+    """왼쪽 메뉴 아래의 곡 정보. 누르면 재생 중인 곡 화면으로 이동"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._title = self._detail = ""
+        self.setFixedHeight(_MINI_ART + 16)
+        self.setCursor(Qt.PointingHandCursor)
+        self.art = AlbumArt(_MINI_ART, radius=6, parent=self)
+        self.art.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.art.move(8, 8)
+
+    def show_text(self, title: str, detail: str):
+        """곡 제목과 가수. 곡이 없으면 안내와 그 이유"""
+        self._title, self._detail = title, detail
+        text = " · ".join(filter(None, (title, detail)))
+        self.setAccessibleName(text)
+        self.setToolTip(text)   # 긴 제목은 줄여서 표시하므로
+        self.update()
+
+    def paintEvent(self, _event):
+        colors = theme.colors()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.underMouse() or self.hasFocus():
+            fill = QColor(colors.text)
+            fill.setAlphaF(0.14 if self.isDown() else 0.06)
+            p.setPen(Qt.NoPen)
+            p.setBrush(fill)
+            p.drawRoundedRect(QRectF(self.rect()), 8, 8)
+        x = _MINI_ART + 18
+        width = self.width() - x - 8
+        font = QFont(self.font())
+        title_y = 9 if self._detail else (self.height() - 19) / 2
+        for text, color, size, y in ((self._title, colors.text, 13, title_y), (self._detail, colors.secondary, 12, 28)):
+            font.setPixelSize(size)
+            p.setFont(font)
+            p.setPen(QColor(color))
+            p.drawText(QRectF(x, y, width, 19), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(text, Qt.ElideRight, width))

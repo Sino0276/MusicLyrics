@@ -1,9 +1,9 @@
 """가사를 직접 고르는 창 — 후보 검색, 미리 보기, 선택"""
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout,
+    QPlainTextEdit, QPushButton, QSplitter, QStyledItemDelegate, QVBoxLayout,
 )
 
 from src.i18n import tr
@@ -12,9 +12,11 @@ from src.lyrics.candidates import (
 )
 from src.lyrics.lrc_parser import parse_lrc
 from src.media.base import TrackInfo
-from src.ui.library import SOURCE_LABELS
 from src.ui import theme
-from src.ui.widgets import text_style
+from src.ui.library import source_name
+from src.ui.widgets import show_name, text_style
+
+_ROW_HEIGHT = 52
 
 
 def format_time(seconds: float) -> str:
@@ -29,6 +31,33 @@ def preview_text(lyrics: dict) -> str:
     if lines:
         return "\n".join(f"{format_time(l.time_ms / 1000)}   {l.text}" for l in lines)
     return lyrics["plain_text"] or ""
+
+
+class _CandidateDelegate(QStyledItemDelegate):
+    """후보 한 줄. 첫 줄(제목)은 또렷하게, 둘째 줄(가수와 가사 정보)은 작고 흐리게 그림"""
+
+    def sizeHint(self, _option, _index) -> QSize:
+        return QSize(0, _ROW_HEIGHT)
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.text = ""   # 바탕만 기본 방식으로 칠하고 글자는 paint에서 그림
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        colors = theme.colors()
+        area = option.rect.adjusted(12, 7, -12, -7)
+        title, _, details = index.data().partition("\n")
+        painter.save()
+        font = QFont(option.font)
+        for text, color, size, y in ((title, colors.text, 13, 0), (details, colors.secondary, 12, 20)):
+            font.setPixelSize(size)
+            painter.setFont(font)
+            painter.setPen(QColor(color))
+            line = QRect(area.x(), area.y() + y, area.width(), 18)
+            painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
+                             painter.fontMetrics().elidedText(text, Qt.ElideRight, line.width()))
+        painter.restore()
 
 
 class LyricsPicker(QDialog):
@@ -73,25 +102,34 @@ class LyricsPicker(QDialog):
     def apply_colors(self):
         """관리 창과 같은 테마 색을 적용"""
         self.setStyleSheet(theme.stylesheet())
+        theme.paint_title_bar(self)
 
     # ── UI 구성 ──────────────────────────────────────────────────────────
 
     def _build_ui(self):
         self.setWindowTitle(tr("picker_title"))
-        self.apply_colors()
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
+        self.apply_colors()   # 창 종류를 바꾸면 창이 새로 만들어지므로 그 뒤에 칠함
         self.resize(860, 560)
         self._move_to_cursor_screen()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(14)
 
-        length = f"  ({format_time(self._track.duration)})" if self._track.duration > 0 else ""
-        lbl_track = text_style(
-            QLabel(f"{self._track.title}  ·  {self._track.artist}{length}"), "text", 14, strong=True)
-        lbl_track.setTextFormat(Qt.PlainText)
-        lbl_track.setWordWrap(True)
-        layout.addWidget(lbl_track)
+        lbl_title = QLabel()
+        lbl_title.setObjectName("songTitle")
+        length = format_time(self._track.duration) if self._track.duration > 0 else ""
+        lbl_artist = text_style(QLabel(), "secondary")
+        for label, text in ((lbl_title, self._track.title),
+                            (lbl_artist, " · ".join(filter(None, (self._track.artist, length))))):
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            show_name(label, text)
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        names.addWidget(lbl_title)
+        names.addWidget(lbl_artist)
+        layout.addLayout(names)
 
         # 검색어
         artist, title = default_queries(self._track)[0]
@@ -110,13 +148,15 @@ class LyricsPicker(QDialog):
 
         # 후보 목록 | 미리 보기
         self._list = QListWidget()
-        self._list.setWordWrap(True)
+        self._list.setObjectName("candidateList")
+        self._list.setItemDelegate(_CandidateDelegate(self._list))
         self._list.currentItemChanged.connect(self._on_selected)
         self._preview = QPlainTextEdit()
         self._preview.setReadOnly(True)
         self._preview.setPlaceholderText(tr("picker_preview_hint"))
         self._preview.setObjectName("lyricsPreview")
         splitter = QSplitter()
+        splitter.setHandleWidth(12)
         splitter.addWidget(self._list)
         splitter.addWidget(self._preview)
         splitter.setSizes([430, 390])
@@ -184,6 +224,7 @@ class LyricsPicker(QDialog):
         for f in found:
             item = QListWidgetItem(self._describe(f))
             item.setData(Qt.UserRole, f)
+            item.setToolTip(item.text())   # 긴 제목은 줄여서 표시하므로
             self._list.addItem(item)
             if f is selected:
                 self._list.setCurrentItem(item)
@@ -204,8 +245,8 @@ class LyricsPicker(QDialog):
         else:
             sync = tr("lib_type_synced" if lyrics["lrc_text"] else "lib_type_plain")
         length = format_time(found.duration) if found.duration > 0 else "–"
-        source = SOURCE_LABELS.get(found.source, found.source)
-        return f"{found.title}\n{found.artist}  ·  {length}  ·  {source}  ·  {sync}"
+        source = source_name(found.source)
+        return f"{found.title}\n{found.artist} · {length} · {source} · {sync}"
 
     def _show_status(self):
         """찾은 개수와 응답하지 않은 소스 안내"""
@@ -217,7 +258,7 @@ class LyricsPicker(QDialog):
         else:
             text = tr("picker_nothing")
         if self._unavailable:
-            names = ", ".join(SOURCE_LABELS.get(s, s) for s in self._unavailable)
+            names = ", ".join(source_name(s) for s in self._unavailable)
             text += "  " + tr("picker_unavailable", names=names)
         self._lbl_status.setText(text)
 

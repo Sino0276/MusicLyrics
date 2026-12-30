@@ -1,37 +1,31 @@
 """가사 캐시 라이브러리 페이지 — 검색, 삭제, 재검색"""
 import datetime
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QMessageBox, QSizePolicy,
-)
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from src.i18n import tr
 from src.lyrics import cache as lyric_cache
 from src.media.base import TrackInfo
 from src.ui.lazy_list import LazyRowList
-from src.ui.widgets import text_style
+from src.ui.widgets import PAGE_MARGIN, IconButton, note, page_title, show_name, text_style
 
-_ROW_HEIGHT = 52
+_ROW_HEIGHT = 54
+_ROW_PADDING = 12   # 줄의 안쪽 여백. 목록의 바깥 여백에서 이만큼 빼서 제목과 글자의 왼쪽 끝을 맞춤
+_ROW_END = 6
 
-# 소스의 짧은 이름 (가사 고르기 창과 함께 사용)
-SOURCE_LABELS = {
+_SOURCE_NAMES = {
     "lrclib": "LRCLIB",
     "netease": "NetEase",
     "musixmatch": "Musixmatch",
     "genius": "Genius",
-    "azlyrics": "AZL",
-    "local": "로컬",
-    "none": "실패",
+    "azlyrics": "AZLyrics",
 }
-_SOURCE_TONES = {
-    "lrclib": "accent",
-    "genius": "warning",
-    "azlyrics": "link",
-    "local": "special",
-    "none": "danger",
-}
+
+
+def source_name(source: str) -> str:
+    """소스의 짧은 이름 (가사 고르기 창과 함께 사용)"""
+    return tr("lib_source_local") if source == "local" else _SOURCE_NAMES.get(source, source)
 
 
 def confirm_refetch_chosen(parent: QWidget | None = None) -> bool:
@@ -54,53 +48,69 @@ class LibraryPage(QWidget):
     # ── UI 구성 ──────────────────────────────────────────────────────────
 
     def _build_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(PAGE_MARGIN, 24, PAGE_MARGIN, 0)
+        layout.setSpacing(14)
 
-        # 상단 툴바
-        toolbar = QWidget()
-        tl = QHBoxLayout(toolbar)
-        tl.setContentsMargins(0, 0, 0, 0)
-        tl.setSpacing(8)
+        # 제목과 저장된 곡 수
+        heading = QHBoxLayout()
+        heading.addWidget(page_title(tr("nav_library")))
+        heading.addStretch()
+        self._lbl_count = text_style(QLabel(""), "secondary", 12)
+        heading.addWidget(self._lbl_count, 0, Qt.AlignBottom)
+        layout.addLayout(heading)
 
+        # 검색칸. 자주 쓰지 않고 되돌릴 수 없는 삭제는 메뉴 안에 둠
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
         self._search = QLineEdit()
         self._search.setPlaceholderText(tr("lib_search_placeholder"))
+        self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(lambda _: self._show_rows())
-        tl.addWidget(self._search, 1)
-
-        self._lbl_count = text_style(QLabel(""), "secondary", 11)
-        tl.addWidget(self._lbl_count)
-
-        btn_refresh = QPushButton(tr("lib_refresh"))
-        btn_refresh.setFixedHeight(32)
-        btn_refresh.clicked.connect(self.refresh)
-        tl.addWidget(btn_refresh)
-
-        btn_clear_failed = QPushButton(tr("lib_clear_failed"))
-        btn_clear_failed.setFixedHeight(32)
-        text_style(btn_clear_failed, "warning")
-        btn_clear_failed.clicked.connect(self._on_clear_failed)
-        tl.addWidget(btn_clear_failed)
-
-        btn_clear = QPushButton(tr("lib_clear_all"))
-        btn_clear.setFixedHeight(32)
-        text_style(btn_clear, "danger")
-        btn_clear.clicked.connect(self._on_clear_all)
-        tl.addWidget(btn_clear)
-
-        layout.addWidget(toolbar)
+        toolbar.addWidget(self._search, 1)
+        self._btn_more = IconButton("more", tr("lib_more"))
+        self._btn_more.clicked.connect(self._open_menu)
+        toolbar.addWidget(self._btn_more)
+        layout.addLayout(toolbar)
 
         # 재검색·직접 선택 결과 안내
-        self._lbl_message = text_style(QLabel(""), "link", 11)
-        self._lbl_message.setWordWrap(True)
+        self._lbl_message = note()
         self._lbl_message.hide()
         layout.addWidget(self._lbl_message)
 
-        # 항목 리스트
+        # 곡 목록
         self._list = LazyRowList(self._make_row_widget, _ROW_HEIGHT)
-        self._list.setObjectName("libraryList")
-        layout.addWidget(self._list, 1)
+        self._lbl_empty = text_style(QLabel(), "secondary")   # 표시할 곡이 없을 때 목록 대신 보이는 안내
+        self._lbl_empty.setAlignment(Qt.AlignCenter)
+        self._lbl_empty.setWordWrap(True)
+        self._list_box = QVBoxLayout()
+        self._list_box.addWidget(self._list)
+        self._list_box.addWidget(self._lbl_empty, 1)
+        self._list.verticalScrollBar().rangeChanged.connect(self._fit_list)
+        self._fit_list()
+        page = QVBoxLayout(self)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(10)
+        page.addLayout(layout)
+        page.addLayout(self._list_box, 1)
+
+    def _fit_list(self, *_):
+        """줄의 글자와 버튼을 위쪽 검색칸의 양 끝에 맞춤. 스크롤 막대가 생겨도 그대로"""
+        bar = self._list.verticalScrollBar()
+        taken = bar.sizeHint().width() if bar.maximum() > 0 else 0
+        edge = PAGE_MARGIN - self._list.spacing()
+        self._list_box.setContentsMargins(edge - _ROW_PADDING, 0, edge - _ROW_END - taken, 12)
+
+    def _open_menu(self):
+        """목록 전체에 대한 동작"""
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.addAction(tr("lib_refresh"), self.refresh)
+        menu.addSeparator()
+        menu.addAction(tr("lib_clear_failed"), self._on_clear_failed)
+        menu.addAction(tr("lib_clear_all"), self._on_clear_all)
+        corner = self._btn_more.mapToGlobal(QPoint(self._btn_more.width(), self._btn_more.height() + 4))
+        menu.popup(corner - QPoint(menu.sizeHint().width(), 0))   # 누른 버튼의 오른쪽 끝에 맞춰 펼침
 
     # ── 데이터 로드 ──────────────────────────────────────────────────────
 
@@ -116,6 +126,9 @@ class LibraryPage(QWidget):
         words = self._search.text().casefold().split()
         rows = [data for data in self._rows if all(word in data["search_key"] for word in words)]
         self._list.set_rows(rows, keep_position)
+        self._list.setVisible(bool(rows))
+        self._lbl_empty.setVisible(not rows)
+        self._lbl_empty.setText(tr("lib_no_match" if words else "lib_empty"))
         total = len(self._rows)
         self._lbl_count.setText(f"{len(rows)} / {total}" if words else tr("lib_count", n=total))
 
@@ -123,82 +136,54 @@ class LibraryPage(QWidget):
         """곡 하나의 줄 — 제목, 가수, 가사 정보, 버튼"""
         track_id = data["track_id"]
         track = TrackInfo.from_track_id(track_id)
-        artist, title = track.artist.title(), track.title.title()
+        playing = track_id == self._current_track_id
 
-        w = QWidget()
-        hl = QHBoxLayout(w)
-        hl.setContentsMargins(12, 4, 8, 4)
-        hl.setSpacing(10)
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(_ROW_PADDING, 0, _ROW_END, 0)
+        layout.setSpacing(4)
 
-        # 제목 + 아티스트 (가변 영역)
-        text_w = QWidget()
-        text_w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        tvl = QVBoxLayout(text_w)
-        tvl.setContentsMargins(0, 0, 0, 0)
-        tvl.setSpacing(1)
-        tvl.addWidget(text_style(QLabel(title), "text", 12))
-        tvl.addWidget(text_style(QLabel(artist), "secondary", 11))
-        hl.addWidget(text_w, 1)
+        texts = QVBoxLayout()
+        texts.setSpacing(1)
+        texts.addStretch()
+        for name, tone, size in ((track.title.title(), "accent" if playing else "text", 13),
+                                 (track.artist.title(), "secondary", 12)):
+            label = text_style(QLabel(), tone, size)
+            label.setTextFormat(Qt.PlainText)
+            show_name(label, name)
+            texts.addWidget(label)
+        texts.addStretch()
+        layout.addLayout(texts, 1)
 
-        # 직접 고른 가사 표시
-        if data["chosen"]:
-            hl.addWidget(text_style(QLabel(tr("lib_chosen")), "link", 10, strong=True))
+        details, tone = self._details(data)
+        layout.addWidget(text_style(QLabel(details), tone, 12))
+        date = datetime.datetime.fromtimestamp(data["fetched_at"]).strftime("%m/%d")
+        lbl_date = text_style(QLabel(date), "secondary", 12)
+        lbl_date.setFixedWidth(52)
+        lbl_date.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        layout.addWidget(lbl_date)
+        layout.addSpacing(8)
 
-        # 소스 뱃지
-        source = data["source"]
-        lbl_src = text_style(
-            QLabel(SOURCE_LABELS.get(source, source)), _SOURCE_TONES.get(source, "secondary"), 10, strong=True)
-        lbl_src.setFixedWidth(64)
-        lbl_src.setAlignment(Qt.AlignCenter)
-        hl.addWidget(lbl_src)
-
-        # 가사 유형
-        if data["has_lrc"]:
-            type_str, tone = tr("lib_type_synced"), "accent"
-        elif data["has_plain"]:
-            type_str, tone = tr("lib_type_plain"), "secondary"
-        else:
-            type_str, tone = tr("lib_type_none"), "danger"
-        lbl_type = text_style(QLabel(type_str), tone, 10)
-        lbl_type.setFixedWidth(34)
-        lbl_type.setAlignment(Qt.AlignCenter)
-        hl.addWidget(lbl_type)
-
-        # 저장 날짜
-        date_str = datetime.datetime.fromtimestamp(data["fetched_at"]).strftime("%m/%d")
-        lbl_date = text_style(QLabel(date_str), "dim", 10)
-        lbl_date.setFixedWidth(34)
-        lbl_date.setAlignment(Qt.AlignCenter)
-        hl.addWidget(lbl_date)
-
-        # 가사 고르기 버튼
-        btn_pick = self._row_button("picker_open")
-        btn_pick.setFixedHeight(26)
-        btn_pick.clicked.connect(lambda _, tid=track_id: self._on_pick(tid))
-        hl.addWidget(btn_pick)
-
-        # 삭제 버튼
-        btn_del = self._row_button("lib_delete", "danger")
-        btn_del.setFixedSize(42, 26)
-        btn_del.clicked.connect(lambda _, tid=track_id: self._on_delete(tid))
-        hl.addWidget(btn_del)
-
-        # 재검색 버튼 — 현재 재생 중인 트랙은 강조
-        btn_ref = self._row_button("lib_refetch")
-        btn_ref.setFixedSize(54, 26)
-        if track_id == self._current_track_id:
-            btn_ref.setObjectName("primaryBtn")
-        btn_ref.clicked.connect(lambda _, tid=track_id, chosen=data["chosen"]: self._on_refetch(tid, chosen))
-        hl.addWidget(btn_ref)
-
-        return w
+        for icon, key, action in (
+                ("choose", "picker_open", lambda: self._on_pick(track_id)),
+                ("refresh", "lib_refetch", lambda: self._on_refetch(track_id, data["chosen"])),
+                ("delete", "lib_delete", lambda: self._on_delete(track_id))):
+            button = IconButton(icon, tr(key))
+            button.clicked.connect(action)
+            layout.addWidget(button)
+        return row
 
     @staticmethod
-    def _row_button(key: str, tone: str = "text") -> QPushButton:
-        """줄에 넣는 작은 버튼"""
-        button = text_style(QPushButton(tr(key)), tone, 11)
-        button.setProperty("compact", True)
-        return button
+    def _details(data: dict) -> tuple[str, str]:
+        """어디서 받은 어떤 가사인지와 글자색의 역할. 싱크 가사가 보통이므로 아닌 것만 덧붙임"""
+        if data["source"] == "none":
+            return tr("picker_no_lyrics"), "warning"
+        parts = [source_name(data["source"])]
+        if data["chosen"]:
+            parts.insert(0, tr("lib_chosen"))
+        if not data["has_lrc"]:
+            parts.append(tr("lib_no_sync"))
+        return " · ".join(parts), "secondary"
 
     # ── 액션 ─────────────────────────────────────────────────────────────
 
@@ -248,7 +233,7 @@ class LibraryPage(QWidget):
         self._lbl_message.setVisible(bool(text))
 
     def set_current_track_id(self, track_id: str | None):
-        """현재 재생 중인 트랙 ID 갱신 — 재검색 버튼 강조에 사용"""
+        """현재 재생 중인 트랙 ID 갱신 — 그 곡의 제목을 강조색으로 표시"""
         if track_id != self._current_track_id:
             self._current_track_id = track_id
             self._list.refresh_widgets()

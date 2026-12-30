@@ -5,7 +5,7 @@ from unittest import mock
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
 from src import history
 from src.config import CONFIG_PATH, AppConfig, HotkeyConfig, SavedTheme, load_config
@@ -13,6 +13,7 @@ from src.history import UNTRACKED, SettingsHistory, setting_paths
 from src.i18n import I18n, tr
 from src.ui.overlay_colors import PRESETS
 from src.ui.undo_bar import _PLACES, place_of
+from src.ui.widgets import ToggleSwitch
 from tests.test_app import AppCase
 
 
@@ -261,8 +262,8 @@ class UndoInAppTest(AppCase):
     def test_saved_without_button(self):
         """저장 버튼 없이 바꾼 값이 파일에 남음 (단축키로 바꾼 값 포함)"""
         self.addCleanup(CONFIG_PATH.unlink)
-        checks = self._settings("general").findChildren(QCheckBox)
-        next(check for check in checks if check.text() == tr("minimize_to_tray")).click()
+        toggles = self._settings("general").findChildren(ToggleSwitch)
+        next(toggle for toggle in toggles if toggle.accessibleName() == tr("minimize_to_tray")).click()
         self.app.increase_font_size()
         QTest.qWait(700)
         loaded = load_config()

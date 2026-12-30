@@ -33,7 +33,6 @@ _FADE_RATIO = 0.25  # 위아래 끝에서 흐리게 할 높이 (위젯 높이에
 _LEVEL_STEPS = 24   # 줄의 강조가 한 단계(보통 → 앞뒤 줄 → 현재 줄) 바뀔 때의 중간 장면 수
 _MAX_SCALE = 1.03   # 강하게 움직일 때 글자가 커지는 최대 비율
 _SPRITE_MARGIN = 6  # 줄 그림의 여백. 외곽선과 커진 글자가 잘리지 않게 함
-_ERROR_COLOR = QColor(255, 90, 90, 191)
 _FLAGS = Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap
 
 
@@ -453,7 +452,7 @@ class LyricsView(QWidget):
     def _paint_message(self, painter: QPainter):
         """가운데 안내와 그 아래의 작은 글"""
         text, kind, hint = self._message
-        color = {"muted": self._colors.text(0.45), "error": _ERROR_COLOR}.get(kind, self._colors.highlight())
+        color = {"muted": self._colors.text(0.45), "error": self._colors.text(0.75)}.get(kind, self._colors.highlight())
         area = QRectF(_SIDE, 0, self._text_width(), self.height())
         if hint:
             area.setHeight(self.height() / 2)

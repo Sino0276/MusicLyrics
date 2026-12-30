@@ -164,8 +164,8 @@ class LyricsOverlay(QWidget):
 
     def _show_track_name(self):
         """곡 이름 표시. 일시정지 중이면 표시를 덧붙임"""
-        mark = " ⏸" if self._paused and self._track_name else ""
-        self._lbl_track.setText(self._track_name + mark)
+        mark = tr("paused") if self._paused and self._track_name else ""
+        self._lbl_track.setText("  ·  ".join(filter(None, (self._track_name, mark))))
 
     # ── 싱크 오프셋 표시 ─────────────────────────────────────────────────
 

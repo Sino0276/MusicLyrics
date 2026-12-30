@@ -48,15 +48,6 @@ CREATE TABLE IF NOT EXISTS translations (
 # 이 시각(2026-12-30)보다 먼저 저장한 번역은 모두 Google 번역. 그때까지 다른 서비스를 지원하지 않았음
 _ONLY_GOOGLE_BEFORE = 1798556400
 
-# 보조 사전에서 찾은 드문 한자의 읽기 — 가사가 아니라 사전의 결과이므로 가사를 지워도 남김
-_DDL_READINGS = """
-CREATE TABLE IF NOT EXISTS readings (
-    word        TEXT PRIMARY KEY,
-    reading     TEXT NOT NULL,
-    dictionary  TEXT NOT NULL   -- 읽기를 찾은 사전의 이름과 버전. 다르면 사용하지 않음
-)
-"""
-
 # _lock 을 보유한 상태에서만 _con 에 접근
 _lock = threading.Lock()
 _con: Optional[sqlite3.Connection] = None
@@ -70,7 +61,6 @@ def _get_con() -> sqlite3.Connection:
         _con = sqlite3.connect(str(CACHE_PATH), check_same_thread=False)
         _con.execute(_DDL)
         _con.execute(_DDL_TRANS)
-        _con.execute(_DDL_READINGS)
         existing = [row[1] for row in _con.execute("PRAGMA table_info(lyrics)")]
         for column in _ADDED_COLUMNS:
             if column not in existing:
@@ -261,23 +251,6 @@ def put_translation(track_id: str, ui_lang: str, data: list, provider: Optional[
             """,
             (track_id, ui_lang, payload, int(time.time()), provider),
         )
-        con.commit()
-
-
-def get_reading(word: str, dictionary: str) -> Optional[str]:
-    """이 사전에서 찾아 둔 읽기. 없으면 None"""
-    with _lock:
-        row = _get_con().execute(
-            "SELECT reading FROM readings WHERE word = ? AND dictionary = ?", (word, dictionary)).fetchone()
-    return row[0] if row else None
-
-
-def put_reading(word: str, reading: str, dictionary: str) -> None:
-    """사전에서 찾은 읽기를 저장"""
-    with _lock:
-        con = _get_con()
-        con.execute("INSERT OR REPLACE INTO readings (word, reading, dictionary) VALUES (?, ?, ?)",
-                    (word, reading, dictionary))
         con.commit()
 
 

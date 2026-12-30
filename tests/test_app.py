@@ -289,7 +289,7 @@ class AppTest(AppCase):
         self.assertTrue(self.window._page_settings._toggle_click_through.is_checked())
 
     def test_album_art_of_previous_song_is_cleared(self):
-        art = self.window._album_art
+        art = self.window._now_playing.art
         self._play("곡1")
         self.app._on_thumbnail(png())
         self.assertFalse(art.pixmap().isNull())
@@ -347,10 +347,11 @@ class AppTest(AppCase):
     def test_picker_opens_for_the_right_song(self):
         self.app.open_lyrics_picker()   # 재생 중인 곡이 없으면 열지 않음
         self.assertIsNone(self.app._picker)
-        self.assertTrue(self.window._btn_pick.isHidden())
+        button = self.window._now_playing.btn_pick
+        self.assertTrue(button.isHidden())
         self._play("곡")
-        self.assertFalse(self.window._btn_pick.isHidden())
-        self.window._btn_pick.click()
+        self.assertFalse(button.isHidden())
+        button.click()
         self.assertEqual(self.app._picker._track.title, "곡")
         self.app.open_lyrics_picker("가수::딴 곡")
         self.assertEqual(self.app._picker._track.title, "딴 곡")
@@ -379,7 +380,8 @@ class AppTest(AppCase):
         self.app._on_fetch_failed(track_id)
         self.assertIn(tr("lyrics_not_found"), view.message())
         self.app._on_media_blocked()
-        self.assertEqual(view.message(), "♫")
+        self.assertEqual(view.message(), "")
+        self.assertEqual(self.window._now_playing.lbl_title.text(), tr("no_track"))
 
     def test_style_changes_are_saved_once(self):
         """강도 막대를 끄는 동안 오버레이와 Now Playing에는 바로 적용하고 저장은 한 번만"""
@@ -527,7 +529,7 @@ class AppTest(AppCase):
         self.app._on_lyrics_ready(track_id, [LrcLine(0, "空")], "lrclib")
         for needed, message in [(True, "notice_retranslating"), (False, "retranslate_not_needed")]:
             translator.retranslate_async.return_value = needed
-            self.window._btn_retranslate.click()
+            self.window._now_playing.btn_retranslate.click()
             translator.retranslate_async.assert_called_with(track_id, ["空"], "ko")
             self.assertIn(tr(message), self._overlay_texts())
 
@@ -600,10 +602,12 @@ class WindowNotOpenedTest(AppCase):
     def _look(self) -> dict:
         """창에 보이는 것"""
         window, view = self.app._main_window.window(), self.app._main_window.window().lyrics_view
-        art = window._album_art.grab().toImage()
+        page = window._now_playing
+        art = page.art.grab().toImage()
         return dict(
-            labels=[label.text() for label in (window._lbl_title, window._lbl_artist, window._lbl_status)],
-            buttons=(window._btn_pick.isHidden(), window._undo_bar._button.isEnabled()),
+            labels=[label.text() for label in (page.lbl_title, page.lbl_artist, page.lbl_status)],
+            corner=window._sidebar.mini_player.accessibleName(),
+            buttons=(page.btn_pick.isHidden(), window._undo_bar._button.isEnabled()),
             lyrics=[(line.text, line.pron, line.trans) for line in view._lines], message=view.message(),
             current=view._current, levels=view._levels, warning=window._service_warning,
             library=window._page_library._current_track_id, style=window.styleSheet(),

@@ -1,13 +1,24 @@
 """공용 커스텀 위젯"""
-from PySide6.QtCore import QEvent, QObject, Qt, Signal, QSize
-from PySide6.QtGui import QKeySequence, QPainter, QColor, QPixmap
+import re
+
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QComboBox, QFrame, QLineEdit, QScrollArea, QSlider,
-    QWidget, QLabel, QHBoxLayout, QVBoxLayout,
-    QPushButton, QSizePolicy,
+    QAbstractButton, QAbstractSpinBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QScrollArea, QSlider, QStyle, QStyleOptionButton, QVBoxLayout, QWidget,
 )
 
 from src.ui import theme
+from src.ui.icons import paint_icon
+
+PAGE_MARGIN = 28       # 화면 가장자리의 여백. 제목, 탭, 묶음의 왼쪽 끝이 모두 여기에 맞음
+COLUMN_WIDTH = 720     # 이름과 버튼이 멀어지지 않도록 창을 넓혀도 이보다 넓어지지 않음
+_ROW_HEIGHT = 48
+_ROW_PADDING = 16
+_TOGGLE_MS = 160
+_SHADE_HEIGHT = 20
+
+_KANA = re.compile("[\u3041-\u30ff]")
 
 
 def text_style(widget: QWidget, tone: str = "text", size: int | None = None, strong: bool = False):
@@ -20,26 +31,106 @@ def text_style(widget: QWidget, tone: str = "text", size: int | None = None, str
     return widget
 
 
-def set_state(widget: QWidget, name: str, value: bool):
+def show_name(label: QLabel, name: str):
+    """곡 제목이나 가수를 표시. 가나가 있으면 일본어 글꼴 사용"""
+    label.setText(name)
+    script = "ja" if _KANA.search(name) else ""
+    if (label.property("script") or "") != script:
+        set_state(label, "script", script)
+
+
+def page_title(text: str) -> QLabel:
+    """화면 맨 위의 제목"""
+    label = QLabel(text)
+    label.setObjectName("pageTitle")
+    return label
+
+
+def note(text: str = "") -> QLabel:
+    """여러 줄이 될 수 있는 작은 설명"""
+    label = text_style(QLabel(text), "secondary", 12)
+    label.setWordWrap(True)
+    return label
+
+
+def set_state(widget: QWidget, name: str, value: bool | str):
     """스타일시트에서 구분하는 상태(active, capturing 등)를 바꾸고 바로 다시 그림"""
     widget.setProperty(name, value)
     widget.style().unpolish(widget)
     widget.style().polish(widget)
 
 
-def scroll_column() -> tuple[QScrollArea, QVBoxLayout]:
-    """카드를 위에서부터 쌓는 세로 스크롤 영역과 그 안의 레이아웃"""
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QFrame.NoFrame)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    container = QWidget()
-    container.setObjectName("scrollContent")
-    column = QVBoxLayout(container)
-    column.setContentsMargins(20, 20, 20, 20)
-    column.setSpacing(14)
-    scroll.setWidget(container)
-    return scroll, column
+class _EdgeShade(QWidget):
+    """스크롤 영역의 끝에서 내용이 뚝 잘려 보이지 않게 바탕색으로 서서히 가림"""
+
+    def __init__(self, area: QScrollArea, at_top: bool):
+        super().__init__(area)
+        self._at_top = at_top
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, _event):
+        solid = QColor(theme.colors().background)
+        clear = QColor(solid)
+        clear.setAlpha(0)
+        shade = QLinearGradient(0, 0, 0, self.height())
+        shade.setColorAt(0, solid if self._at_top else clear)
+        shade.setColorAt(1, clear if self._at_top else solid)
+        QPainter(self).fillRect(self.rect(), shade)
+
+
+class ColumnScroll(QScrollArea):
+    """카드를 쌓는 세로 스크롤 영역. 스크롤 막대가 생겨도 카드의 너비는 그대로"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        container = QWidget()
+        container.setObjectName("scrollContent")
+        self.column = QVBoxLayout(container)
+        self.column.setContentsMargins(PAGE_MARGIN, 16, PAGE_MARGIN, 28)
+        self.column.setSpacing(26)
+        self.setWidget(container)
+        self._shades = _EdgeShade(self, at_top=True), _EdgeShade(self, at_top=False)
+        bar = self.verticalScrollBar()
+        bar.rangeChanged.connect(self._fit)
+        bar.valueChanged.connect(self._update_shades)
+        self._fit()
+
+    def _fit(self, *_):
+        """스크롤 막대의 너비만큼 오른쪽 여백을 줄임"""
+        bar = self.verticalScrollBar()
+        taken = bar.sizeHint().width() if bar.maximum() > 0 else 0
+        margins = self.column.contentsMargins()
+        margins.setRight(PAGE_MARGIN - taken)
+        self.column.setContentsMargins(margins)
+        self.widget().setMaximumWidth(COLUMN_WIDTH + 2 * PAGE_MARGIN - taken)
+        self._update_shades()
+
+    def _update_shades(self, *_):
+        """더 볼 내용이 있는 쪽만 흐리게"""
+        bar = self.verticalScrollBar()
+        width, height = self.viewport().width(), _SHADE_HEIGHT
+        top, bottom = self._shades
+        top.setGeometry(0, 0, width, height)
+        bottom.setGeometry(0, self.height() - height, width, height)
+        top.setVisible(bar.value() > 0)
+        bottom.setVisible(bar.value() < bar.maximum())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_shades()
+
+
+def in_column(widget: QWidget) -> QHBoxLayout:
+    """스크롤 영역 밖에 있는 위젯도 카드와 같은 너비까지만 넓어지게 함"""
+    widget.setMaximumWidth(COLUMN_WIDTH)
+    row = QHBoxLayout()
+    row.addWidget(widget, 1)
+    row.addStretch()
+    return row
 
 
 class _WheelGuard(QObject):
@@ -80,106 +171,234 @@ def leave_undo_to_window(page: QWidget):
             widget.installEventFilter(guard)
 
 
-class ToggleSwitch(QWidget):
-    """iOS 스타일 토글 스위치"""
-    toggled = Signal(bool)
+class ToggleSwitch(QAbstractButton):
+    """켜고 끄는 스위치. Tab으로 옮겨 가 스페이스로도 바꿀 수 있음"""
 
     def __init__(self, checked: bool = False, parent=None):
         super().__init__(parent)
-        self._checked = checked
-        self.setFixedSize(44, 24)
+        self.setCheckable(True)
+        self.setFixedSize(40, 24)
         self.setCursor(Qt.PointingHandCursor)
+        self._position = float(checked)   # 손잡이의 위치 (0: 꺼짐, 1: 켜짐)
+        self._slide = QVariantAnimation(self)
+        self._slide.setDuration(_TOGGLE_MS)
+        self._slide.setEasingCurve(QEasingCurve.OutCubic)
+        self._slide.valueChanged.connect(self._move_knob)
+        self.setChecked(checked)
+        self.toggled.connect(self._start_slide)
 
     def is_checked(self) -> bool:
-        return self._checked
+        return self.isChecked()
 
-    def set_checked(self, val: bool, emit: bool = False):
-        self._checked = val
+    def set_checked(self, value: bool):
+        """신호 없이 상태만 맞춤 (단축키 등으로 바뀐 값을 표시할 때)"""
+        self.blockSignals(True)
+        self.setChecked(value)
+        self.blockSignals(False)
+        self._slide.stop()
+        self._move_knob(float(value))
+
+    def _start_slide(self, checked: bool):
+        """지금 위치에서 움직이므로 도중에 다시 눌러도 튀지 않음"""
+        self._slide.stop()
+        if not self.isVisible():
+            self._move_knob(float(checked))
+            return
+        self._slide.setStartValue(self._position)
+        self._slide.setEndValue(float(checked))
+        self._slide.start()
+
+    def _move_knob(self, position: float):
+        self._position = position
         self.update()
-        if emit:
-            self.toggled.emit(val)
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self._checked = not self._checked
-            self.update()
-            self.toggled.emit(self._checked)
+    def sizeHint(self) -> QSize:
+        return self.size()
 
-    def paintEvent(self, event):
+    def paintEvent(self, _event):
+        colors = theme.colors()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        # 트랙
-        colors = theme.colors()
-        track = colors.accent if self._checked else colors.dim
-        p.setBrush(QColor(track))
+        track = QColor(colors.accent if self.isChecked() else colors.dim)
         p.setPen(Qt.NoPen)
-        p.drawRoundedRect(0, 1, 44, 22, 11, 11)
-        # 핸들 — 밝은 테마의 바탕에 묻히지 않도록 트랙 안쪽에 그림
-        x = 23 if self._checked else 3
+        p.setBrush(track)
+        p.drawRoundedRect(QRectF(0, 1, 40, 22), 11, 11)
         # 강조색이 흰색에 가까우면 손잡이가 묻히므로 바탕색으로 칠함
-        p.setBrush(QColor("white" if theme.contrast("#ffffff", track) > 1.3 else colors.background))
-        p.drawEllipse(x, 3, 18, 18)
-        p.end()
+        p.setBrush(QColor("white" if theme.contrast("#ffffff", track.name()) > 1.3 else colors.background))
+        grow = 2 if self.isDown() else 0   # 누르는 순간 손잡이가 길어져 반응을 알림
+        x = 3 + (16 - grow) * self._position
+        p.drawRoundedRect(QRectF(x, 4, 16 + grow + 2, 16), 8, 8)
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(colors.text), 1.5))
+            p.drawRoundedRect(QRectF(0.75, 1.75, 38.5, 20.5), 10.25, 10.25)
+
+
+class IconButton(QPushButton):
+    """아이콘만 있는 버튼. 이름은 도움말 풍선과 화면 읽기 프로그램에 쓰임"""
+
+    def __init__(self, icon: str, name: str, size: int = 32, parent=None):
+        super().__init__(parent)
+        self._icon = icon
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(name)
+        self.setAccessibleName(name)
+
+    def paintEvent(self, _event):
+        colors = theme.colors()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        area = QRectF(self.rect())
+        active = self.isEnabled() and (self.underMouse() or self.isDown() or self.hasFocus())
+        if active:
+            p.setPen(Qt.NoPen)
+            fill = QColor(colors.text)
+            fill.setAlphaF(0.16 if self.isDown() else 0.09)
+            p.setBrush(fill)
+            p.drawRoundedRect(area, 7, 7)
+        color = colors.text if active else colors.secondary if self.isEnabled() else colors.dim
+        paint_icon(p, area, self._icon, color, 15)
+
+
+class LabeledButton(QPushButton):
+    """아이콘과 글자가 있는 버튼. 바탕은 다른 버튼처럼 스타일시트가 칠함"""
+
+    _ICON_SPACE = 24
+
+    def __init__(self, icon: str, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._icon = icon
+        self.setCursor(Qt.PointingHandCursor)
+
+    def sizeHint(self) -> QSize:
+        return super().sizeHint() + QSize(self._ICON_SPACE, 0)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def paintEvent(self, _event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        p = QPainter(self)
+        self.style().drawControl(QStyle.CE_PushButtonBevel, option, p, self)
+        colors = theme.colors()
+        width = self._ICON_SPACE + self.fontMetrics().horizontalAdvance(self.text())
+        area = QRectF((self.width() - width) / 2, 0, width, self.height())
+        enabled = self.isEnabled()
+        paint_icon(p, QRectF(area.x(), 0, 16, self.height()), self._icon,
+                   colors.secondary if enabled else colors.dim, 14)
+        p.setPen(QColor(colors.text if enabled else colors.dim))
+        p.drawText(area.adjusted(self._ICON_SPACE, 0, 1, 0), Qt.AlignLeft | Qt.AlignVCenter, self.text())
 
 
 class SectionCard(QWidget):
-    """섹션 제목 + 내용을 담는 카드 위젯"""
+    """제목, 설정 줄을 묶은 바탕, 그 아래의 설명"""
 
-    def __init__(self, title: str, parent=None):
+    def __init__(self, title: str = "", parent=None):
         super().__init__(parent)
-        self.setObjectName("card")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        if title:
+            layout.addWidget(text_style(QLabel(title), "text", 14, strong=True))
+        self._group = QWidget()
+        self._group.setObjectName("cardGroup")
+        self._group.setAttribute(Qt.WA_StyledBackground)   # 없으면 바탕이 칠해지지 않음
+        self._rows = QVBoxLayout(self._group)
+        self._rows.setContentsMargins(0, 0, 0, 0)
+        self._rows.setSpacing(0)
+        layout.addWidget(self._group)
 
-        # 섹션 제목
-        lbl = QLabel(title)
-        lbl.setObjectName("sectionTitle")
-        layout.addWidget(lbl)
-
-        # 내용 영역
-        self.content = QWidget()
-        content_layout = QVBoxLayout(self.content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(8)
-        layout.addWidget(self.content)
-
-    def add_row(self, label: str, widget: QWidget) -> QHBoxLayout:
-        """라벨 + 위젯 가로 행 추가"""
-        row = QWidget()
-        hl = QHBoxLayout(row)
-        hl.setContentsMargins(0, 0, 0, 0)
-        hl.addWidget(QLabel(label))
-        hl.addStretch()
-        hl.addWidget(widget)
-        self.content.layout().addWidget(row)
-        return hl
+    def add_row(self, label: str, widget: QWidget, hint: str = "") -> QHBoxLayout:
+        """왼쪽에 이름(과 작은 설명), 오른쪽에 조작할 것을 둔 한 줄"""
+        row = self._new_row()
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        name = QLabel(label)
+        name.setBuddy(widget)
+        texts.addWidget(name)
+        if hint:
+            texts.addWidget(note(hint))
+        row.addLayout(texts, 1)
+        row.addSpacing(16)
+        row.addWidget(widget)
+        if not widget.accessibleName():
+            widget.setAccessibleName(label)
+        return row
 
     def add_widget(self, widget: QWidget):
-        self.content.layout().addWidget(widget)
+        """너비를 모두 쓰는 한 줄"""
+        self._new_row().addWidget(widget)
+
+    def add_note(self, label: QLabel):
+        """묶음 아래의 설명"""
+        self.layout().addWidget(label)
+
+    def add_action(self, button: QPushButton):
+        """묶음 아래의 버튼. 글자 길이만큼만 차지함"""
+        self.layout().addWidget(button, 0, Qt.AlignLeft)
+
+    def _new_row(self) -> QHBoxLayout:
+        """앞 줄과 가는 선으로 나눈 새 줄"""
+        if self._rows.count():
+            line = QFrame()
+            line.setObjectName("rowLine")
+            line.setFixedHeight(1)
+            inset = QHBoxLayout()
+            inset.setContentsMargins(_ROW_PADDING, 0, 0, 0)
+            inset.addWidget(line)
+            self._rows.addLayout(inset)
+        row = QWidget()
+        row.setMinimumHeight(_ROW_HEIGHT)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(_ROW_PADDING, 8, _ROW_PADDING, 8)
+        self._rows.addWidget(row)
+        return layout
 
 
-class AlbumArtLabel(QLabel):
-    """앨범 아트를 표시하는 정사각형 레이블"""
+class AlbumArt(QWidget):
+    """모서리가 둥근 정사각형 앨범 그림. 그림이 없으면 음표"""
 
-    def __init__(self, size: int = 72, parent=None):
+    def __init__(self, size: int, radius: int, parent=None):
         super().__init__(parent)
-        self._size = size
+        self._radius = radius
+        self._image = QPixmap()
+        self._scaled = QPixmap()   # 지금 크기로 줄여 둔 그림
         self.setFixedSize(size, size)
-        self.setAlignment(Qt.AlignCenter)
-        self.setObjectName("albumArt")
-        self.setText("♫")
+
+    def pixmap(self) -> QPixmap:
+        return self._image
 
     def clear_image(self):
-        """이미지를 지우고 기본 아이콘으로 복원"""
-        self.clear()
-        self.setText("♫")
+        self._show(QPixmap())
 
     def set_image(self, data: bytes):
         """PNG/JPEG bytes를 표시"""
-        px = QPixmap()
-        px.loadFromData(data)
-        self.setPixmap(
-            px.scaled(self._size, self._size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        )
-        self.setText("")
+        image = QPixmap()
+        image.loadFromData(data)
+        self._show(image)
+
+    def _show(self, image: QPixmap):
+        self._image, self._scaled = image, QPixmap()
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        area = QRectF(self.rect())
+        shape = QPainterPath()
+        shape.addRoundedRect(area, self._radius, self._radius)
+        colors = theme.colors()
+        if self._image.isNull():
+            fill = QColor(colors.text)
+            fill.setAlphaF(0.07)
+            p.fillPath(shape, fill)
+            paint_icon(p, area, "now_playing", colors.dim, max(16, self.width() // 4))
+            return
+        side = round(self.width() * self.devicePixelRatioF())   # 화면 배율이 높아도 흐려지지 않게 함
+        if self._scaled.width() != side:
+            image = self._image.scaled(side, side, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            self._scaled = image.copy((image.width() - side) // 2, (image.height() - side) // 2, side, side)
+        p.setClipPath(shape)
+        p.drawPixmap(self.rect(), self._scaled)

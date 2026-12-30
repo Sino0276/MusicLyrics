@@ -1,24 +1,26 @@
-"""설정 페이지 — 왼쪽에서 분류를 고르면 오른쪽에 그 분류의 설정만 표시.
+"""설정 페이지 — 위쪽 탭에서 분류를 고르면 그 분류의 설정만 표시.
 
 분류를 추가하려면 _CATEGORIES에 이름을 넣고 _build_<이름>과 locales의 settings_<이름>을 만든다.
 새 설정값은 undo_bar._PLACES에도 추가해야 되돌릴 때 이름과 위치를 표시할 수 있다.
 """
 from typing import Callable
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QSizePolicy, QSpinBox, QWidget,
+    QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+    QPushButton, QSizePolicy, QSpinBox, QStyledItemDelegate, QWidget,
 )
 
 from src.config import AppConfig, set_startup_registry
 from src.i18n import I18n, tr
 from src.media.service_filter import SERVICES
+from src.ui import theme
 from src.ui.category_view import CategoryView
 from src.ui.hotkey_card import HotkeyCard
+from src.ui.icons import paint_icon
 from src.ui.overlay import MIN_H, MIN_W
-from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, leave_undo_to_window, text_style
+from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, leave_undo_to_window, note, text_style
 
 _CATEGORIES = ("general", "overlay", "services", "lyrics", "translation", "hotkeys")
 
@@ -26,7 +28,7 @@ _CATEGORIES = ("general", "overlay", "services", "lyrics", "translation", "hotke
 _MAX_OVERLAY_SIZE = 9999
 _FIELD_WIDTH = 240   # 오른쪽 입력칸의 너비
 _NUMBER_WIDTH = 120
-_SOURCE_HEIGHT = 30  # 소스 목록 한 줄의 높이
+_SOURCE_HEIGHT = 36  # 소스 목록 한 줄의 높이
 
 _LANGUAGES = {"ko": "한국어", "en": "English", "ja": "日本語"}
 
@@ -40,6 +42,16 @@ def provider_name(provider: str) -> str:
     return _PROVIDER_NAMES.get(provider, provider)
 
 
+class _GripDelegate(QStyledItemDelegate):
+    """끌어서 옮길 수 있음을 알리는 손잡이를 줄 오른쪽에 그림"""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        area = QRectF(option.rect)
+        paint_icon(painter, QRectF(area.right() - 32, area.y(), 24, area.height()), "grip",
+                   theme.colors().secondary, 14)
+
+
 class SettingsPage(CategoryView):
     """분류별 설정. 바꾸는 즉시 반영하고 저장하므로, 설정값을 바꾼 뒤에는 항상 changed를 보낼 것"""
 
@@ -47,7 +59,7 @@ class SettingsPage(CategoryView):
     open_themes = Signal()   # 테마 화면 열기를 누름
 
     def __init__(self, cfg: AppConfig, controller=None, parent=None):
-        super().__init__(parent)
+        super().__init__(tr("nav_settings"), parent)
         self._cfg = cfg
         self._ctrl = controller
         for name in _CATEGORIES:
@@ -66,7 +78,7 @@ class SettingsPage(CategoryView):
 
     def _build_general(self) -> list[SectionCard]:
         """언어, 시작과 종료, 오류 기록"""
-        card = SectionCard(tr("section_general"))
+        card = SectionCard()
         self._cmb_lang = QComboBox()
         self._cmb_lang.setFixedWidth(_FIELD_WIDTH)
         for code, name in _LANGUAGES.items():
@@ -75,23 +87,24 @@ class SettingsPage(CategoryView):
         self._cmb_lang.currentIndexChanged.connect(self._on_lang_changed)
         card.add_row(tr("language_label"), self._cmb_lang)
 
-        self._add_check(card, tr("launch_on_startup"), self._cfg.launch_on_startup, self._on_startup_toggled)
-        self._add_check(card, tr("minimize_to_tray"), self._cfg.minimize_to_tray,
-                        lambda enabled: self._set(self._cfg, "minimize_to_tray", enabled))
-        btn_log = QPushButton(tr("open_log"))
+        self._add_toggle(card, tr("launch_on_startup"), self._cfg.launch_on_startup, self._on_startup_toggled)
+        self._tgl_minimize = self._add_toggle(
+            card, tr("minimize_to_tray"), self._cfg.minimize_to_tray,
+            lambda enabled: self._set(self._cfg, "minimize_to_tray", enabled))
+        btn_log = QPushButton(tr("open"))
         if self._ctrl:
             btn_log.clicked.connect(self._ctrl.open_log)
-        card.add_widget(btn_log)
+        card.add_row(tr("error_log"), btn_log)
         return [card]
 
     @staticmethod
-    def _add_check(card: SectionCard, text: str, checked: bool, handler: Callable[[bool], None]) -> QCheckBox:
-        """체크박스 한 줄"""
-        check = QCheckBox(text)
-        check.setChecked(checked)
-        check.toggled.connect(handler)
-        card.add_widget(check)
-        return check
+    def _add_toggle(card: SectionCard, label: str, checked: bool, handler: Callable[[bool], None],
+                    hint: str = "") -> ToggleSwitch:
+        """켜고 끄는 한 줄"""
+        toggle = ToggleSwitch(checked)
+        toggle.toggled.connect(handler)
+        card.add_row(label, toggle, hint)
+        return toggle
 
     def _on_lang_changed(self, _index: int):
         """언어 전환 (→ language_changed → MainWindow가 페이지를 다시 만듦)"""
@@ -109,15 +122,13 @@ class SettingsPage(CategoryView):
         """표시 여부와 위치, 크기와 투명도, 테마 화면으로 가는 버튼"""
         cfg = self._cfg.overlay
         shown = SectionCard(tr("section_overlay_show"))
-        self._toggle_overlay_visible = ToggleSwitch(self._ctrl.is_overlay_visible() if self._ctrl else True)
-        self._toggle_overlay_visible.toggled.connect(self._on_overlay_visible_toggled)
-        shown.add_row(tr("show_overlay"), self._toggle_overlay_visible)
-        self._toggle_click_through = ToggleSwitch(cfg.click_through)
-        self._toggle_click_through.toggled.connect(self._on_click_through_toggled)
-        shown.add_row(tr("click_through_mode"), self._toggle_click_through)
-        hide_when_paused = ToggleSwitch(cfg.hide_when_paused)
-        hide_when_paused.toggled.connect(self._on_hide_when_paused_toggled)
-        shown.add_row(tr("hide_when_paused"), hide_when_paused)
+        self._toggle_overlay_visible = self._add_toggle(
+            shown, tr("show_overlay"), self._ctrl.is_overlay_visible() if self._ctrl else True,
+            self._on_overlay_visible_toggled)
+        self._toggle_click_through = self._add_toggle(
+            shown, tr("click_through_mode"), cfg.click_through, self._on_click_through_toggled,
+            tr("click_through_hint"))
+        self._add_toggle(shown, tr("hide_when_paused"), cfg.hide_when_paused, self._on_hide_when_paused_toggled)
         self._cmb_monitor = QComboBox()
         self._cmb_monitor.setFixedWidth(_FIELD_WIDTH)
         self._cmb_monitor.activated.connect(self._on_monitor_selected)
@@ -134,11 +145,10 @@ class SettingsPage(CategoryView):
         self._spn_opacity = self._add_number(
             size, tr("overlay_opacity"), 10, 100, 1, int(cfg.opacity * 100), self._on_opacity_changed)
 
-        look = SectionCard(tr("section_overlay_look"))
-        self._add_hint(look, tr("settings_look_hint"))
+        look = SectionCard()
         self._btn_themes = QPushButton(tr("settings_open_themes"))
         self._btn_themes.clicked.connect(self.open_themes)
-        look.add_widget(self._btn_themes)
+        look.add_row(tr("section_overlay_look"), self._btn_themes, tr("settings_look_hint"))
         return [shown, size, look]
 
     @staticmethod
@@ -153,14 +163,6 @@ class SettingsPage(CategoryView):
         spin.valueChanged.connect(handler)
         card.add_row(label, spin)
         return spin
-
-    @staticmethod
-    def _add_hint(card: SectionCard, text: str) -> QLabel:
-        """작은 설명"""
-        hint = text_style(QLabel(text), "secondary", 11)
-        hint.setWordWrap(True)
-        card.add_widget(hint)
-        return hint
 
     def _on_overlay_visible_toggled(self, enabled: bool):
         if self._ctrl:
@@ -237,13 +239,12 @@ class SettingsPage(CategoryView):
         """가사를 표시할 서비스와 구분 실패 경고"""
         card = SectionCard(tr("section_services"))
         self._chk_services = {
-            service: self._add_check(card, tr(f"service_{service}"), service in self._cfg.allowed_services,
-                                     self._on_services_changed)
+            service: self._add_toggle(card, tr(f"service_{service}"), service in self._cfg.allowed_services,
+                                      self._on_services_changed)
             for service in SERVICES}
-        self._add_hint(card, tr("services_hint"))
-        self._lbl_service_warning = text_style(QLabel(tr("service_unknown_notice")), "warning", 11)
-        self._lbl_service_warning.setWordWrap(True)
-        card.add_widget(self._lbl_service_warning)
+        card.add_note(note(tr("services_hint")))
+        self._lbl_service_warning = text_style(note(tr("service_unknown_notice")), "warning", 12)
+        card.add_note(self._lbl_service_warning)
         return [card]
 
     def _on_services_changed(self, _checked: bool):
@@ -266,9 +267,9 @@ class SettingsPage(CategoryView):
         """소스 순서, 로컬 폴더, 싱크"""
         cfg = self._cfg.lyrics
         sources = SectionCard(tr("section_sources"))
-        self._add_hint(sources, tr("source_priority_hint"))
         self._lst_priority = QListWidget()
         self._lst_priority.setDragDropMode(QAbstractItemView.InternalMove)
+        self._lst_priority.setItemDelegate(_GripDelegate(self._lst_priority))
         for source in cfg.source_priority:
             item = QListWidgetItem(tr(f"source_{source}"))
             item.setData(Qt.UserRole, source)   # 소스 키 보존
@@ -280,11 +281,11 @@ class SettingsPage(CategoryView):
         self._lst_priority.model().rowsMoved.connect(self._on_priority_reordered)
         sources.add_widget(self._lst_priority)
         self._add_key(sources, tr("genius_api_key"), tr("genius_api_key_placeholder"), cfg, "genius_api_key")
+        sources.add_note(note(tr("source_priority_hint")))
 
         local = SectionCard(tr("section_local"))
-        toggle = ToggleSwitch(cfg.use_local_folder)
-        toggle.toggled.connect(lambda enabled: self._set(cfg, "use_local_folder", enabled))
-        local.add_row(tr("use_local_folder"), toggle)
+        self._add_toggle(local, tr("use_local_folder"), cfg.use_local_folder,
+                         lambda enabled: self._set(cfg, "use_local_folder", enabled))
         self._edit_folder = QLineEdit(cfg.local_folder)
         self._edit_folder.setPlaceholderText(tr("folder_path_placeholder"))
         self._edit_folder.textChanged.connect(lambda path: self._set(cfg, "local_folder", path))
@@ -334,7 +335,7 @@ class SettingsPage(CategoryView):
     def _build_translation(self) -> list[SectionCard]:
         """먼저 쓸 번역 서비스와 서비스별 API 키 (자동 전환에 쓰이므로 모두 표시)"""
         cfg = self._cfg.translation
-        card = SectionCard(tr("translation_service"))
+        card = SectionCard()
         combo = QComboBox()
         combo.setFixedWidth(_FIELD_WIDTH)
         for provider in _KEY_TRANSLATORS:
@@ -351,7 +352,7 @@ class SettingsPage(CategoryView):
             name = provider_name(provider)
             self._add_key(card, f"{name} API Key", tr("translation_key_placeholder", name=name), cfg,
                           f"{provider}_api_key").editingFinished.connect(self._refresh_translation)
-        self._add_hint(card, tr("translation_fallback_hint"))
+        card.add_note(note(tr("translation_fallback_hint")))
         return [card]
 
     def _refresh_translation(self):

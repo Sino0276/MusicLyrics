@@ -1,14 +1,10 @@
 """발음 표기 — 일본어 읽기, 한글 표기, 중국어 외래어 표기법"""
 import re
-import sqlite3
 import sys
 import unittest
-from contextlib import contextmanager
 from importlib.util import find_spec
 
-from unittest import mock
-
-from src.lyrics import cache, pronounce as pronounce_module
+from src.lyrics import rare_kanji
 from src.lyrics.kana_romaji import kana_to_romaji
 from src.lyrics.language import is_credit
 from src.lyrics.pronounce import japanese_words, pronounce, pronounce_lines
@@ -46,6 +42,13 @@ KOREAN_IN_CONTEXT = {
     "そんな風に": "손나 후우니", "風に": "카제니", "真っ新": "맛사라", "こんにちは": "콘니치와", "または": "마타와", "僕は": "보쿠와",
     "春風": "하루카제", "ｿﾝﾅこと": "손나 코토", "心模様": "코코로모요우", "好奇心": "코우키신", "世界中": "세카이쥬우",
     "光を": "히카리오", "一人": "히토리", "二人": "후타리",
+}
+
+# 사전이 모르는 한자가 있는 말 → 실제로 소리 나는 대로 읽은 가타카나
+RARE = {
+    "隱してた": "カクシテタ", "戾らない": "モドラナイ", "敎えて": "オシエテ", "埃を拂う": "ホコリヲハラウ", "同じ樣な": "オナジヨウナ",
+    "過剩": "カジョウ", "殘酷": "ザンコク", "晚餐": "バンサン", "戀を": "コイヲ", "覺えて": "オボエテ", "會いたい": "アイタイ",
+    "月を眺む": "ツキヲナガム", "償エ": "ツグナエ", "穿つ": "ウガツ", "穿 (うが) った": "ウガッタ",
 }
 
 # 중국어 → 한글 (외래어 표기법 예시와 자주 쓰는 말)
@@ -86,6 +89,37 @@ class JapaneseTest(unittest.TestCase):
                 self.assertEqual(loose(pronounce(text, "ja", "ko") or ""), loose(expected))
 
 
+    def test_rare_kanji(self):
+        for text, expected in RARE.items():
+            with self.subTest(text):
+                self.assertEqual("".join(japanese_words(text)), expected)
+
+    def test_unknown_kanji_is_kept(self):
+        """읽을 수 없으면 틀린 발음 대신 한자를 그대로 둠"""
+        self.assertEqual("".join(japanese_words("踠と")), "踠ト")
+
+    def test_spaced_parentheses_are_chorus(self):
+        """띄어 쓴 괄호는 읽을 수 있는 한자의 독음이 아니라 코러스"""
+        self.assertEqual("".join(japanese_words("夢 (きみと)")), "ユメ(キミト)")
+
+
+@unittest.skipUnless(find_spec("sudachipy") and find_spec("sudachidict_core"), "sudachipy 미설치")
+class RareKanjiTest(unittest.TestCase):
+    def test_every_old_form_has_one_modern_form(self):
+        pairs = rare_kanji._OLD_AND_NEW.split()
+        self.assertEqual({len(pair) for pair in pairs}, {2})
+        self.assertEqual(len({pair[0] for pair in pairs}), len(pairs))
+        self.assertEqual([p for p in pairs if rare_kanji.modernize(p[1]) != p[1]], [])   # 바꾼 글자가 다시 바뀌지 않음
+
+    def test_stem_reading(self):
+        words = {"眺める": "ナガメル", "穿つ": "ウガツ"}
+        self.assertEqual(rare_kanji.stem_reading("眺", "む", words.get), "ナガ")
+        self.assertEqual(rare_kanji.stem_reading("穿", "って", words.get), "ウガ")
+        for following in ("", "と", "。", "夜"):
+            with self.subTest(following):
+                self.assertIsNone(rare_kanji.stem_reading("眺", following, words.get))
+
+
 @unittest.skipUnless(find_spec("pypinyin"), "pypinyin 미설치")
 class ChineseTest(unittest.TestCase):
     def test_korean(self):
@@ -113,7 +147,7 @@ class ChineseTest(unittest.TestCase):
 
 
 class RomajiTest(unittest.TestCase):
-    """로마자 표기 — pykakasi 없이도 나와야 함 (배포한 실행 파일에는 없음)"""
+    """로마자 표기"""
 
     def test_kana_to_romaji(self):
         for kana, expected in {
@@ -131,10 +165,8 @@ class RomajiTest(unittest.TestCase):
                 self.assertNotRegex(kana_to_romaji(chr(code)), "[ァ-ヺ]")
 
     @unittest.skipUnless(find_spec("sudachipy"), "일본어 사전이 없음")
-    def test_works_without_pykakasi(self):
-        with mock.patch.object(pronounce_module, "_kakasi", return_value=None) as load:
-            load.cache_info = lambda: mock.Mock(currsize=0)
-            self.assertEqual(pronounce_lines(["君の声", "hello"], "ja", "en"), ["kimino koe", None])
+    def test_lines(self):
+        self.assertEqual(pronounce_lines(["君の声", "hello"], "ja", "en"), ["kimino koe", None])
 
 
 class CreditTest(unittest.TestCase):
@@ -156,42 +188,10 @@ class CreditTest(unittest.TestCase):
                 self.assertTrue(pronounce(line, "ja", "ko"))
 
 
-@unittest.skipUnless(find_spec("sudachipy") and find_spec("pykakasi"), "일본어 사전이 없음")
+@unittest.skipUnless(find_spec("pypinyin"), "pypinyin 미설치")
 class DictionaryMemoryTest(unittest.TestCase):
-    """메모리를 100MB 쓰는 보조 사전은 필요한 동안에만 둠"""
-    LINES = ["諂う", "眺める君", "", "hello"]   # 첫 줄은 기본 사전이 읽지 못하는 한자
+    """메모리를 50MB 쓰는 중국어 사전은 필요한 동안에만 둠"""
 
-    def setUp(self):
-        with cache._lock:
-            cache._get_con().execute("DELETE FROM readings")
-        self._restart()
-
-    @staticmethod
-    def _restart():
-        """앱을 다시 켠 것처럼 메모리에 기억한 것을 비움"""
-        pronounce_module._rare_reading.cache_clear()
-        pronounce_module._release_kakasi()
-
-    @contextmanager
-    def _count_loads(self):
-        """사전을 쓴 횟수를 셈"""
-        with mock.patch.object(pronounce_module, "_kakasi", wraps=pronounce_module._kakasi) as load:
-            load.cache_info, load.cache_clear = pronounce_module._kakasi.cache_info, pronounce_module._kakasi.cache_clear
-            yield load
-
-    def _loaded(self) -> bool:
-        from pykakasi.kanji import Kanwa
-        return Kanwa._shared_state["_jisyo_table"] is not None
-
-    def test_released_after_each_song(self):
-        pronounce_module._kakasi_words("諂")
-        self.assertTrue(self._loaded())
-        for ui_lang in ("ko", "en"):
-            pronounce_module._kakasi_words("諂")
-            pronounce_lines(self.LINES, "ja", ui_lang)
-            self.assertFalse(self._loaded())
-
-    @unittest.skipUnless(find_spec("pypinyin"), "pypinyin 미설치")
     def test_chinese_released_after_each_song(self):
         for ui_lang in ("ko", "en"):
             for _ in range(2):   # 내린 뒤에도 다시 읽어 같은 결과를 냄
@@ -201,52 +201,6 @@ class DictionaryMemoryTest(unittest.TestCase):
                     self.assertIn("pypinyin", sys.modules)
                     self.assertEqual(pronounce_lines(["银行行长"], "zh-CN", ui_lang), [expected])
                     self.assertFalse([name for name in sys.modules if name.startswith("pypinyin")])
-
-    def test_works_again_after_release(self):
-        first = pronounce_module._kakasi_words("諂")
-        pronounce_module._release_kakasi()
-        self.assertEqual(pronounce_module._kakasi_words("諂"), first)
-        self.assertNotEqual(first, ["諂"])
-
-    def test_known_words_do_not_load_it_again(self):
-        first = pronounce_lines(self.LINES, "ja", "ko")
-        for name, prepare in (("같은 실행", lambda: None), ("앱을 다시 켬", self._restart),
-                              ("가사를 모두 지움", lambda: (self._restart(), cache.clear_all()))):
-            with self.subTest(name):
-                prepare()
-                with self._count_loads() as load:
-                    self.assertEqual(pronounce_lines(self.LINES, "ja", "ko"), first)
-                load.assert_not_called()
-
-    def test_updated_dictionary_is_read_again(self):
-        """사전 버전이 바뀌면 예전 읽기를 쓰지 않음"""
-        first = pronounce_module._rare_reading("諂")
-        cache.put_reading("諂", "틀린 읽기", "pykakasi 0.1")
-        self._restart()
-        self.assertEqual(pronounce_module._rare_reading("諂"), first)
-
-    def test_works_without_cache_file(self):
-        """저장소를 쓸 수 없어도 발음은 나옴"""
-        first = pronounce_lines(self.LINES, "ja", "ko")
-        self._restart()
-        broken = mock.Mock(side_effect=sqlite3.OperationalError("locked"))
-        with mock.patch.object(cache, "get_reading", broken), mock.patch.object(cache, "put_reading", broken):
-            self.assertEqual(pronounce_lines(self.LINES, "ja", "ko"), first)
-        self.assertEqual(broken.call_count, 2 * pronounce_module._rare_reading.cache_info().currsize)
-
-    def test_missing_dictionary_is_not_remembered_in_file(self):
-        """사전이 없을 때의 결과(원문 그대로)를 저장하면 설치한 뒤에도 읽지 못함"""
-        with mock.patch.object(pronounce_module, "_kakasi", return_value=None):
-            self.assertEqual(pronounce_module._rare_reading("諂"), "諂")
-        self._restart()
-        self.assertNotEqual(pronounce_module._rare_reading("諂"), "諂")
-
-    def test_same_as_line_by_line(self):
-        for ui_lang in ("ko", "en"):
-            with self.subTest(ui_lang):
-                self.assertEqual(pronounce_lines(self.LINES, "ja", ui_lang),
-                                 [pronounce(line, "ja", ui_lang) for line in self.LINES])
-
 
 if __name__ == "__main__":
     unittest.main()

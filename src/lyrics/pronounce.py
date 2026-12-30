@@ -2,26 +2,24 @@
 
 일본어: 문맥에 맞는 읽기(가타카나, japanese_reading.py)를 구한 뒤 한글 또는 로마자(kana_romaji.py)로 변환
 중국어: 한글(chinese_hangul.py) 또는 병음
-※ sudachipy가 없으면 pykakasi로 대체하고, 둘 다 없으면 발음을 표시하지 않는다.
+※ sudachipy가 없으면 일본어 발음을 표시하지 않는다. 사전이 모르는 한자는 rare_kanji.py에서 읽는다.
 """
 from __future__ import annotations
 
 import gc
 import logging
 import re
-import sqlite3
 import sys
 import threading
 import unicodedata
 from functools import lru_cache
-from importlib.metadata import PackageNotFoundError, version
 
 from src.log import describe
-from src.lyrics import cache as lyric_cache
 from src.lyrics.chinese_hangul import chinese_to_hangul
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
 from src.lyrics.kana_romaji import kana_to_romaji
 from src.lyrics.language import is_credit
+from src.lyrics.rare_kanji import modernize, stem_reading
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()   # 발음을 만드는 도중에 다른 곡이 사전을 내리지 않게 함
@@ -31,7 +29,7 @@ _HALF_WIDTH_KANA = re.compile(r"[ｦ-ﾟ]+")
 # 글자와 합쳐지지 않고 남은 탁점 (あ゙ 등)
 _LOOSE_VOICING_MARKS = re.compile(r"[\u3099\u309a゛゜]")
 # 가사에 병기된 독음: 本気(マジ) → マジ
-_FURIGANA = re.compile(r"([一-鿿々]+)[(（]([ぁ-ゖァ-ヺー]+)[)）]")
+_FURIGANA = re.compile(r"([一-鿿々]+)( ?)[(（]([ぁ-ゖァ-ヺー]+)[)）]")
 
 # ── 가타카나 → 한글 ───────────────────────────────────────────────────────
 
@@ -132,65 +130,6 @@ def _sudachi():
     return make()
 
 
-@lru_cache(maxsize=1)
-def _kakasi():
-    """pykakasi 변환기. 미설치 시 None"""
-    try:
-        import pykakasi  # type: ignore
-        return pykakasi.kakasi()
-    except Exception as e:
-        log.warning("pykakasi를 불러올 수 없음: %s", describe(e))
-        return None
-
-
-def _kakasi_words(text: str) -> list[str]:
-    """pykakasi로 읽기를 구함 (분석기가 없거나 모르는 한자일 때)"""
-    kks = _kakasi()
-    if kks is None:
-        return [text]
-    return [item["kana"] or item["orig"] for item in kks.convert(text)]
-
-
-@lru_cache(maxsize=1)
-def _kakasi_version() -> str:
-    """읽기를 저장할 때 함께 적는 사전의 이름과 버전. 미설치 시 빈 문자열"""
-    try:
-        return f"pykakasi {version('pykakasi')}"
-    except PackageNotFoundError:
-        return ""
-
-
-@lru_cache(maxsize=512)
-def _rare_reading(word: str) -> str:
-    """기본 사전이 모르는 한자의 읽기. 사전을 읽는 동안 화면이 멈칫하므로 찾은 결과를 파일에 저장"""
-    dictionary = _kakasi_version()
-    try:
-        saved = lyric_cache.get_reading(word, dictionary)
-        if saved is not None:
-            return saved
-    except sqlite3.Error as e:
-        log.warning("저장된 읽기를 불러오지 못함: %s", describe(e))
-    reading = "".join(_kakasi_words(word))
-    if _kakasi() is not None:
-        try:
-            lyric_cache.put_reading(word, reading, dictionary)
-        except sqlite3.Error as e:
-            log.warning("읽기를 저장하지 못함: %s", describe(e))
-    return reading
-
-
-def _release_kakasi():
-    """pykakasi의 사전을 메모리에서 내림 (약 80MB). 다시 필요하면 0.2초 걸려 새로 읽음.
-    라이브러리가 안쪽에 계속 들고 있어 직접 비움. 구조가 바뀌면 비우지 못할 뿐 동작은 같음"""
-    if not _kakasi.cache_info().currsize:
-        return
-    _kakasi.cache_clear()
-    kanwa = getattr(sys.modules.get("pykakasi.kanji"), "Kanwa", None)
-    state = getattr(kanwa, "_shared_state", {})
-    if "_jisyo_table" in state:
-        state["_jisyo_table"] = None
-
-
 def _attaches(pos: tuple, prev_pos: tuple | None, prev_surface: str) -> bool:
     """앞 단어에 붙여 쓸 형태소인지 (조사, 어미, 보조용언, 수를 세는 단위 등)"""
     if prev_pos is None or pos[1] == "括弧開":
@@ -207,35 +146,50 @@ def _attaches(pos: tuple, prev_pos: tuple | None, prev_surface: str) -> bool:
 
 
 def _dictionary_reading(morph) -> str:
-    """사전의 읽기. 영어·숫자·기호는 원문 유지"""
+    """사전의 읽기. 영어·숫자·기호와 사전이 모르는 한자는 원문 유지"""
     surface = morph.surface()
     if not _JAPANESE.search(surface):
         return surface
     if not KANJI.search(surface):
         return _to_katakana(surface)
     reading = morph.reading_form()
-    if not reading or KANJI.search(reading):
-        return _rare_reading(surface)
-    return reading
+    return surface if not reading or KANJI.search(reading) else reading
+
+
+def _whole_word_reading(text: str, tokenizer) -> str | None:
+    """사전에 있는 한 단어면 그 읽기, 아니면 None"""
+    morphs = list(tokenizer.tokenize(text))
+    reading = _dictionary_reading(morphs[0]) if len(morphs) == 1 else text
+    return None if KANJI.search(reading) else reading
 
 
 def _analyze(text: str, tokenizer) -> list[Word]:
     """형태소로 나누고 문맥에 맞는 읽기를 붙임 (공백 형태소 포함)"""
-    return resolve([Word(m.surface(), m.part_of_speech(), _dictionary_reading(m))
-                    for m in tokenizer.tokenize(text)])
+    words = [Word(m.surface(), m.part_of_speech(), _dictionary_reading(m)) for m in tokenizer.tokenize(text)]
+    for word, following in zip(words, words[1:]):
+        if len(word.surface) == 1 and KANJI.search(word.reading):
+            word.reading = stem_reading(word.surface, following.surface,
+                                        lambda text: _whole_word_reading(text, tokenizer)) or word.reading
+    return resolve(words)
+
+
+def _apply_furigana(text: str, tokenizer) -> str:
+    """가사에 병기된 독음이 있으면 한자 대신 사용"""
+    def choose(m: re.Match) -> str:
+        kanji, space, kana = m.groups()
+        if space:   # 띄어 쓴 괄호는 대개 코러스이므로 사전이 모르는 한자일 때만 독음으로 봄
+            return m[0] if _whole_word_reading(kanji, tokenizer) else kana
+        # 추임새(ららら 등)는 분석기가 독음으로 오해해 지우지 않도록 띄어 둠
+        return kana if len(set(kana)) > 1 or len(kana) == 1 else f"{kanji} ({kana})"
+    return _FURIGANA.sub(choose, text)
 
 
 def japanese_words(text: str) -> list[str] | None:
-    """일본어 문장 → 어절별 가타카나 읽기. 변환기가 없으면 None"""
-    # 가사에 독음이 적혀 있으면 사전보다 우선 (추임새 ららら 등은 제외)
-    # (추임새는 분석기가 독음으로 오해해 지우지 않도록 띄어 둠)
-    text = _FURIGANA.sub(
-        lambda m: m[2] if len(set(m[2])) > 1 or len(m[2]) == 1 else f"{m[1]} ({m[2]})", text)
+    """일본어 문장 → 어절별 가타카나 읽기. 사전이 없으면 None"""
     tokenizer = _sudachi()
     if tokenizer is None:
-        if _kakasi() is None:
-            return None
-        return [w for w in (_to_katakana(x).strip() for x in _kakasi_words(text)) if w]
+        return None
+    text = _apply_furigana(modernize(text), tokenizer)
 
     words: list[str] = []
     prev_pos, prev_surface = None, ""
@@ -284,7 +238,6 @@ def pronounce_lines(lines: list[str], src_lang: str, ui_lang: str) -> list[str |
     """가사 전체의 줄별 발음 표기"""
     with _lock:
         prons = [pronounce(line.strip(), src_lang, ui_lang) for line in lines]
-        _release_kakasi()
         _release_pypinyin()
         return prons
 

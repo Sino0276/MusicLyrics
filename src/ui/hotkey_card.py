@@ -3,12 +3,12 @@ from dataclasses import fields
 from typing import Callable, Iterable
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QPushButton
 
 from src.config import HotkeyConfig
 from src.i18n import tr
 from src.ui.hotkeys import display_name, hotkey_from_key
-from src.ui.widgets import SectionCard, set_state, text_style
+from src.ui.widgets import SectionCard, note, set_state
 
 # 새 단축키를 정한 뒤, 아직 누르고 있는 키로 그 동작이 실행되지 않도록 기다리는 시간
 _RESUME_DELAY_MS = 800
@@ -27,7 +27,7 @@ class HotkeyButton(QPushButton):
         self._hotkey = hotkey
         self._capturing = False
         self.setObjectName("hotkeyBtn")
-        self.setMinimumWidth(120)
+        self.setMinimumWidth(132)
         self.clicked.connect(self._start)
         self._refresh()
 
@@ -91,7 +91,7 @@ class HotkeyCard(SectionCard):
 
     def __init__(self, cfg: HotkeyConfig, unavailable: Callable[[], Iterable[str]] = tuple, parent=None):
         """unavailable: 다른 프로그램이 쓰고 있어 동작하지 않는 동작의 이름을 돌려주는 함수"""
-        super().__init__(tr("section_hotkeys"), parent)
+        super().__init__(parent=parent)
         self._cfg = cfg
         self._unavailable = unavailable
         self._buttons: dict[str, HotkeyButton] = {}
@@ -103,13 +103,12 @@ class HotkeyCard(SectionCard):
         self._resume_timer.setInterval(_RESUME_DELAY_MS)
         self._resume_timer.timeout.connect(lambda: self.capturing_changed.emit(False))
 
-        self._lbl_message = text_style(QLabel(), "secondary", 11)
-        self._lbl_message.setWordWrap(True)
-        self.add_widget(self._lbl_message)
+        self._lbl_message = note()
+        self.add_note(self._lbl_message)
         self._show_hint()
         btn_reset = QPushButton(tr("hk_reset"))
         btn_reset.clicked.connect(self._reset)
-        self.add_widget(btn_reset)
+        self.add_action(btn_reset)
 
     def _add_action(self, action: str):
         """동작 이름과 단축키 버튼 한 줄"""
@@ -118,13 +117,7 @@ class HotkeyCard(SectionCard):
         button.rejected.connect(lambda: self._lbl_message.setText(tr("hk_need_modifier")))
         button.capturing_changed.connect(self._on_capturing)
         self._buttons[action] = button
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel(tr(f"hk_{action}")))
-        layout.addStretch()
-        layout.addWidget(button)
-        self.add_widget(row)
+        self.add_row(tr(f"hk_{action}"), button)
 
     def _show_hint(self):
         """동작하지 않는 단축키가 있으면 알리고, 없으면 사용법 표시"""
