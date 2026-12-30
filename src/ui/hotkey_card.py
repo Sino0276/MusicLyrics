@@ -1,5 +1,6 @@
 """설정의 전역 단축키 카드 — 단축키를 눌러서 바꾸기"""
 from dataclasses import fields
+from typing import Callable, Iterable
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
@@ -88,9 +89,11 @@ class HotkeyCard(SectionCard):
     changed = Signal(str, str)        # 동작 이름, 새 단축키
     capturing_changed = Signal(bool)  # True인 동안 전역 단축키를 멈춰야 함
 
-    def __init__(self, cfg: HotkeyConfig, parent=None):
+    def __init__(self, cfg: HotkeyConfig, unavailable: Callable[[], Iterable[str]] = tuple, parent=None):
+        """unavailable: 다른 프로그램이 쓰고 있어 동작하지 않는 동작의 이름을 돌려주는 함수"""
         super().__init__(tr("section_hotkeys"), parent)
         self._cfg = cfg
+        self._unavailable = unavailable
         self._buttons: dict[str, HotkeyButton] = {}
         for f in fields(cfg):
             self._add_action(f.name)
@@ -100,9 +103,10 @@ class HotkeyCard(SectionCard):
         self._resume_timer.setInterval(_RESUME_DELAY_MS)
         self._resume_timer.timeout.connect(lambda: self.capturing_changed.emit(False))
 
-        self._lbl_message = text_style(QLabel(tr("hk_hint")), "secondary", 11)
+        self._lbl_message = text_style(QLabel(), "secondary", 11)
         self._lbl_message.setWordWrap(True)
         self.add_widget(self._lbl_message)
+        self._show_hint()
         btn_reset = QPushButton(tr("hk_reset"))
         btn_reset.clicked.connect(self._reset)
         self.add_widget(btn_reset)
@@ -122,6 +126,11 @@ class HotkeyCard(SectionCard):
         layout.addWidget(button)
         self.add_widget(row)
 
+    def _show_hint(self):
+        """동작하지 않는 단축키가 있으면 알리고, 없으면 사용법 표시"""
+        keys = ", ".join(display_name(getattr(self._cfg, action)) for action in self._unavailable())
+        self._lbl_message.setText(tr("hotkeys_unavailable", hotkeys=keys) if keys else tr("hk_hint"))
+
     def _on_capturing(self, capturing: bool):
         if capturing:
             self._resume_timer.stop()
@@ -139,6 +148,8 @@ class HotkeyCard(SectionCard):
                     tr("hk_duplicate", hotkey=display_name(hotkey), name=tr(f"hk_{other}")))
                 return
         self._apply(action, hotkey)
+        if action in self._unavailable():
+            self._lbl_message.setText(tr("hotkeys_unavailable", hotkeys=display_name(hotkey)))
 
     def _apply(self, action: str, hotkey: str):
         self.changed.emit(action, hotkey)
@@ -148,4 +159,5 @@ class HotkeyCard(SectionCard):
         """모든 단축키를 처음 값으로"""
         for f in fields(HotkeyConfig):
             self._apply(f.name, f.default)
+        self._show_hint()
         self._lbl_message.setText(tr("hk_hint"))

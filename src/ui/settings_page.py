@@ -362,7 +362,7 @@ class SettingsPage(CategoryView):
     # ── 단축키 ───────────────────────────────────────────────────────────
 
     def _build_hotkeys(self) -> list[SectionCard]:
-        card = HotkeyCard(self._cfg.hotkeys)
+        card = HotkeyCard(self._cfg.hotkeys, self._ctrl.unavailable_hotkeys if self._ctrl else tuple)
         if self._ctrl:
             card.changed.connect(self._ctrl.set_hotkey)
             card.capturing_changed.connect(self._ctrl.pause_hotkeys)

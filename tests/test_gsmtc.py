@@ -84,7 +84,7 @@ class SessionChoiceTest(GsmtcCase):
         video = FakeSession("Vid", PLAYING, 50, app_id=FIREFOX)
         music = FakeSession("Song A", PAUSED, 20, app_id=FIREFOX)
         worker, log = GsmtcWorker(), []
-        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda: browser_windows(windows))
+        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda _app: browser_windows(windows))
         worker.track_changed.connect(lambda t: log.append(t.title))
         worker.media_blocked.connect(lambda: log.append("차단"))
         worker.service_changed.connect(log.append)
@@ -330,7 +330,7 @@ class DetectionSpeedTest(GsmtcCase):
             return manager(session)
 
         worker, log = GsmtcWorker(), []
-        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda: browser_windows(windows))
+        worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda _app: browser_windows(windows))
         record(log, "track", worker.track_changed)
         found = lambda title: any(t.title == title for _, t in log)
 

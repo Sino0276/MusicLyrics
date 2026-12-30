@@ -125,6 +125,7 @@
   "hk_hint": "変更するにはショートカットを押してください。すぐに反映されます。",
   "hk_capture_hint": "CtrlまたはAltを含めて押してください。Esc: キャンセル、Backspace: なし。反応がない場合は他のアプリが使用中です。",
   "hk_need_modifier": "CtrlまたはAltを含むキーのみ使えます",
+  "hotkeys_unavailable": "{hotkeys} は他のアプリが使用中のため動作しません。設定の「ホットキー」で別のキーに変更してください。",
   "hk_duplicate": "{hotkey}はすでに「{name}」で使われています",
   "hk_reset": "既定のショートカットに戻す",
   "notice_plain": "同期情報がないため、曲の長さに合わせておおよそで進みます",

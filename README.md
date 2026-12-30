@@ -135,7 +135,7 @@ packaging/                   # 실행 파일·설치 파일(build_exe.py)과 앱
 
 ## 기술 스택
 
-Python 3.14 · PySide6 · winrt(GSMTC) · keyboard · requests · beautifulsoup4 · syncedlyrics
+Python 3.14 · PySide6 · winrt(GSMTC) · requests · beautifulsoup4 · syncedlyrics
 
 ---
 

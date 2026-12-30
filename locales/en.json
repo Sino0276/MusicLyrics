@@ -125,6 +125,7 @@
   "hk_hint": "Click a hotkey to change it. Changes apply right away.",
   "hk_capture_hint": "Press a combination with Ctrl or Alt. Esc: cancel, Backspace: no hotkey. If nothing happens, another program is using those keys.",
   "hk_need_modifier": "The hotkey must include Ctrl or Alt",
+  "hotkeys_unavailable": "{hotkeys} is already used by another program and will not work. Choose a different key in Settings → Hotkeys.",
   "hk_duplicate": "{hotkey} is already used for '{name}'",
   "hk_reset": "Reset to default hotkeys",
   "notice_plain": "No timing for these lyrics — scrolling by song length",

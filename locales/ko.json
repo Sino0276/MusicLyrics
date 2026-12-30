@@ -125,6 +125,7 @@
   "hk_hint": "바꾸려면 단축키를 누르세요. 바로 적용됩니다.",
   "hk_capture_hint": "Ctrl이나 Alt를 포함해 누르세요. Esc: 취소, Backspace: 단축키 없음. 눌러도 반응이 없으면 다른 프로그램이 쓰는 키입니다.",
   "hk_need_modifier": "Ctrl이나 Alt를 포함한 키만 쓸 수 있습니다",
+  "hotkeys_unavailable": "{hotkeys} 단축키는 다른 프로그램이 이미 쓰고 있어 동작하지 않습니다. 설정의 단축키에서 다른 키로 바꿔 주세요.",
   "hk_duplicate": "{hotkey}는 이미 '{name}'에 쓰고 있습니다",
   "hk_reset": "기본 단축키로 되돌리기",
   "notice_plain": "싱크 정보가 없어 곡 길이에 맞춰 대략 넘깁니다",

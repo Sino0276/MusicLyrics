@@ -128,6 +128,9 @@ class AppController(QObject):
         self._overlay.show()
         self._tray.show()
         self._hotkeys.register_all(self)
+        unavailable = [display_name(getattr(self._cfg.hotkeys, action)) for action in self._hotkeys.unavailable()]
+        if unavailable:
+            self._tray.notify(tr("hotkeys_unavailable", hotkeys=", ".join(unavailable)))
 
     def quit(self):
         self._tick_timer.stop()
@@ -460,6 +463,10 @@ class AppController(QObject):
         self._hotkeys.change(action, hotkey)
         self._tray.rebuild_menu()   # 메뉴에 표시된 단축키 갱신
         self.settings_changed()
+
+    def unavailable_hotkeys(self) -> list[str]:
+        """다른 프로그램이 쓰고 있어 동작하지 않는 단축키의 동작 이름"""
+        return self._hotkeys.unavailable()
 
     def pause_hotkeys(self, paused: bool):
         """설정에서 새 단축키를 누르는 동안 전역 단축키를 멈춤"""

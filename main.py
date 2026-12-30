@@ -36,7 +36,7 @@ def main():
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Lyrics Overlay")
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion("0.1.1")
 
     # --quit: 설치 프로그램이 파일을 바꾸거나 지우기 전에, 실행 중인 앱이 설정을 저장하고 끝나게 함
     if "--quit" in sys.argv:

@@ -34,7 +34,7 @@ class ServiceFilterTest(unittest.TestCase):
 
     def _make(self, allowed=sf.DEFAULT_ALLOWED) -> ServiceFilter:
         return ServiceFilter(
-            allowed, lambda: browser_windows(self.windows, self.shared_process), lambda: self.now)
+            allowed, lambda _app: browser_windows(self.windows, self.shared_process), lambda: self.now)
 
     def _decide(self, title, playing=True, app_id=FIREFOX, session=None):
         return self.filter.decide(app_id, title, "x", playing, session)
@@ -45,6 +45,34 @@ class ServiceFilterTest(unittest.TestCase):
         # 일시정지하면 창 제목에서 곡명이 사라져도 판정 유지
         self.windows = [IDLE]
         self.assertEqual(self._decide("Song A", False), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+
+    def test_dia_browser(self):
+        """Dia의 앱 ID를 몰라 유튜브가 모두 기타로 잡혔음"""
+        dia = "TheBrowserCompany.Dia_ttt1ap7aakyb4!App"
+        self.filter = self._make([sf.YOUTUBE])
+        self.windows = ["Vid - YouTube - Dia"]
+        self.assertEqual(self._decide("Vid", app_id=dia), (Decision.ALLOW, sf.YOUTUBE))
+        self.windows = ["(3) Next - YouTube"]
+        self.assertEqual(self._decide("Next", app_id=dia), (Decision.ALLOW, sf.YOUTUBE))
+        self.windows = ["다른 사이트 - Dia"]
+        self.assertEqual(self._decide("Vid", app_id=dia), (Decision.ALLOW, sf.YOUTUBE))   # 다른 탭으로 옮김
+        self.assertEqual(self._decide("Clip", app_id=dia), (Decision.BLOCK, sf.OTHER))
+
+    def test_unknown_browser(self):
+        """목록에 없는 앱은 창 제목이 정확히 같을 때만 유튜브로 봄"""
+        self.windows = [youtube("Vid"), youtube_music("Song")]
+        for title, service in (("Vid", sf.YOUTUBE), ("Song", sf.YOUTUBE_MUSIC), ("Vi", sf.OTHER), ("Etc", sf.OTHER)):
+            with self.subTest(title):
+                self.assertEqual(self._decide(title, app_id="NewBrowser")[1], service)
+
+    def test_result_is_logged_once_without_title(self):
+        self.windows = [youtube("Secret")]
+        with self.assertLogs(sf.log, "INFO") as logs:
+            for _ in range(3):
+                self._decide("Secret")
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(FIREFOX, logs.output[0])
+        self.assertNotIn("ecret", logs.output[0])
 
     def test_youtube_is_blocked(self):
         self.windows = [IDLE, youtube("Vid")]

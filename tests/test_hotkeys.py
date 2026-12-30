@@ -2,7 +2,6 @@
 import unittest
 from unittest import mock
 
-import keyboard
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
@@ -17,16 +16,17 @@ CTRL_ALT = Qt.ControlModifier | Qt.AltModifier
 
 
 class NameTest(unittest.TestCase):
-    def test_every_key_is_known_to_library(self):
+    def test_every_key_can_be_registered(self):
         """입력받을 수 있는 모든 키를 등록할 수 있어야 함"""
         for code, name in hotkeys._KEY_NAMES.items():
             with self.subTest(name):
                 hotkey = hotkey_from_key(code, CTRL_ALT)
                 self.assertEqual(hotkey, f"ctrl+alt+{name}")
-                steps = keyboard.parse_hotkey(hotkey)
-                self.assertEqual((len(steps), len(steps[0])), (1, 3))
+                self.assertEqual(hotkeys._parse(hotkey), (0x3, code))
 
     def test_modifier_is_required(self):
+        self.assertIsNone(hotkeys._parse("ctrl+없는 키"))
+        self.assertIsNone(hotkeys._parse(""))
         self.assertIsNone(hotkey_from_key(0x50, Qt.NoModifier))
         self.assertIsNone(hotkey_from_key(0x50, Qt.ShiftModifier))
         self.assertIsNone(hotkey_from_key(0xE5, CTRL_ALT))   # 한글 입력기가 처리 중인 키
@@ -37,40 +37,103 @@ class NameTest(unittest.TestCase):
         self.assertEqual(display_name(""), "")
 
 
+class FakeListener:
+    """Windows 대신 등록을 기록. taken에 있는 키는 다른 프로그램이 쓰는 것으로 봄"""
+
+    def __init__(self, _on_pressed=None):
+        self.keys: dict[int, tuple[int, int]] = {}
+        self.taken: set[tuple[int, int]] = set()
+
+    def register(self, number, modifiers, key):
+        combination = (modifiers & ~hotkeys._NO_REPEAT, key)
+        if combination in self.taken or combination in self.keys.values():
+            return False
+        self.keys[number] = combination
+        return True
+
+    def unregister(self, number):
+        del self.keys[number]
+
+
 class ManagerTest(unittest.TestCase):
     def setUp(self):
         qt_app()
-        patcher = mock.patch.object(hotkeys, "keyboard")
-        self.keyboard = patcher.start()
+        self.listener = FakeListener()
+        patcher = mock.patch.object(hotkeys, "_Listener", lambda _on_pressed: self.listener)
+        patcher.start()
         self.addCleanup(patcher.stop)
-        self.keyboard.add_hotkey.side_effect = lambda hotkey, _callback: f"handle {hotkey}"
         self.config, self.controller = HotkeyConfig(), mock.Mock()
         self.manager = HotkeyManager(self.config)
+
+    def _start(self):
         self.manager.register_all(self.controller)
+
+    def _keys(self) -> set:
+        return set(self.listener.keys.values())
 
     def test_every_setting_is_registered(self):
         """설정에 있는 단축키가 빠짐없이, 서로 다른 키로 등록됨"""
-        registered = [call.args[0] for call in self.keyboard.add_hotkey.call_args_list]
-        self.assertCountEqual(registered, [key for key in vars(self.config).values() if key])
-        self.assertEqual(len(registered), len(set(registered)))
+        self._start()
+        self.assertEqual(self._keys(), {hotkeys._parse(key) for key in vars(self.config).values()})
+        self.assertEqual(len(self.listener.keys), len(vars(self.config)))
+        self.assertEqual(self.manager.unavailable(), [])
+        self.manager.unregister_all()
+        self.assertEqual(self._keys(), set())
 
     def test_change(self):
+        self._start()
         self.manager.change("choose_lyrics", "ctrl+alt+g")
         self.assertEqual(self.config.choose_lyrics, "ctrl+alt+g")
-        self.keyboard.remove_hotkey.assert_called_once_with("handle ctrl+alt+p")
-        self.assertEqual(self.keyboard.add_hotkey.call_args.args[0], "ctrl+alt+g")
-        self.keyboard.add_hotkey.reset_mock()
+        self.assertIn(hotkeys._parse("ctrl+alt+g"), self._keys())
+        self.assertNotIn(hotkeys._parse("ctrl+alt+p"), self._keys())
         self.manager.change("choose_lyrics", "")
-        self.keyboard.remove_hotkey.assert_called_with("handle ctrl+alt+g")
-        self.keyboard.add_hotkey.assert_not_called()
+        self.assertNotIn(hotkeys._parse("ctrl+alt+g"), self._keys())
+        self.assertEqual(self.manager.unavailable(), [])
+
+    def test_key_used_by_another_program(self):
+        self.listener.taken = {hotkeys._parse("ctrl+alt+l")}
+        self._start()
+        self.assertEqual(self.manager.unavailable(), ["toggle_overlay"])
+        self.manager.change("toggle_overlay", "ctrl+alt+g")
+        self.assertEqual(self.manager.unavailable(), [])
+
+    def test_swapped_keys(self):
+        """두 단축키를 하나씩 맞바꾸는 동안 겹쳐도 끝나면 모두 등록됨"""
+        self._start()
+        self.manager.change("toggle_overlay", "ctrl+alt+k")
+        self.manager.change("lock_position", "ctrl+alt+l")
+        self.assertEqual(self.manager.unavailable(), [])
 
     def test_paused(self):
+        """새 단축키를 누르는 동안에는 해제해야 설정 창이 그 키를 받을 수 있음"""
+        self._start()
+        number = list(vars(self.config)).index("choose_lyrics")
         self.manager.set_paused(True)
-        self.manager._dispatch("choose_lyrics")
+        self.assertEqual(self._keys(), set())
+        self.manager.change("choose_lyrics", "ctrl+alt+g")
+        self.assertEqual(self.manager.unavailable(), [])
+        self.manager._dispatch(number)
         self.controller.choose_current_lyrics.assert_not_called()
         self.manager.set_paused(False)
-        self.manager._dispatch("choose_lyrics")
+        self.assertEqual(len(self._keys()), len(vars(self.config)))
+        self.manager._dispatch(list(self.manager._callbacks).index("choose_lyrics"))
         self.controller.choose_current_lyrics.assert_called_once()
+
+
+class ListenerTest(unittest.TestCase):
+    """실제 Windows에 등록 (쓰는 프로그램이 없는 Ctrl+Alt+Shift+F23)"""
+
+    def test_register_and_press(self):
+        pressed = []
+        first, second = hotkeys._Listener(pressed.append), hotkeys._Listener(pressed.append)
+        modifiers, key = hotkeys._parse("ctrl+alt+shift+f23")
+        self.assertTrue(first.register(5, modifiers, key))
+        self.assertFalse(second.register(1, modifiers, key))   # 다른 프로그램이 먼저 등록한 것과 같음
+        first._user32.PostThreadMessageW(first._thread.native_id, hotkeys._WM_HOTKEY, 5, 0)
+        first.unregister(5)
+        self.assertEqual(pressed, [5])
+        self.assertTrue(second.register(1, modifiers, key))
+        second.unregister(1)
 
 
 class CardTest(unittest.TestCase):
@@ -118,6 +181,13 @@ class CardTest(unittest.TestCase):
         self._press(Qt.Key_L, 0x4C, CTRL_ALT)
         self.assertEqual((self.changes, self.button.text()), ([], "Ctrl+Alt+P"))
         self.assertIn("Ctrl+Alt+L", self.card._lbl_message.text())
+
+    def test_key_used_by_another_program(self):
+        card = HotkeyCard(self.config, lambda: ["choose_lyrics"])
+        self.addCleanup(card.deleteLater)
+        self.assertIn("Ctrl+Alt+P", card._lbl_message.text())
+        card._on_captured("choose_lyrics", "ctrl+alt+g")
+        self.assertIn("Ctrl+Alt+G", card._lbl_message.text())
 
     def test_reset(self):
         self.config.choose_lyrics = "ctrl+alt+g"
