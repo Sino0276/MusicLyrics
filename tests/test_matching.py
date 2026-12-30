@@ -21,6 +21,8 @@ YOASOBI_COVER = matcher("아카네 리제", "舞台に立って(무대에 서서
 
 # (설명, 재생 중인 곡, 후보)
 ACCEPTED = [
+    ("번역 버전을 재생 중", matcher("사티", "Propose (Russian ver.)", 178), candidate("Propose (Russian ver.)", "Sati Akura", 177.5)),
+    ("같은 가수의 번역 버전", matcher("YOASOBI", "Idol"), candidate("Idol (English ver.)", "YOASOBI")),
     ("별칭 일치", LADY, candidate("LADY", ["米津玄師", "Kenshi Yonezu"], 207)),
     ("다른 문자, 길이 일치", LADY, candidate("LADY", "米津玄師", 208)),
     ("이름 순서", matcher("Kyung Ho Kim", "Tunnel"), candidate("Tunnel", "Kim Kyung Ho")),
@@ -49,6 +51,7 @@ ACCEPTED = [
     ("원곡의 가사", ERROR_COVER, candidate("-ERROR", "niki", 239)),
 ]
 REJECTED = [
+    ("다른 가수의 번역 버전", matcher("natori", "propose", 178), candidate("Propose (Russian ver.)", "Sati Akura", 177.5)),
     ("채널 이름만 같은 다른 커버",
      matcher("스텔라이브 StelLive Official", "StelLive | ' Tell Your World (livetune) ' Cover"),
      candidate("セカイ(SEKAI) / 스텔라이브(StelLive) cover", "스텔라이브 StelLive Official", 259)),

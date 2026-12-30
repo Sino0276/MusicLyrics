@@ -95,6 +95,17 @@ class SearchRomajiTest(ServerCase):
         self.servers.netease_lyrics = {1: lrc(JAPANESE)}
         self.assertEqual(self._search("natori", "propose", 170), ("netease", lrc(JAPANESE)))
 
+    def test_translated_cover_is_not_chosen(self):
+        """NetEase를 먼저 보는 설정에서 propose에 다른 가수의 러시아어 버전이 나오던 문제"""
+        self.fetcher._cfg.source_priority = ["netease", "lrclib"]
+        self._lrclib(("natori", "Propose", lrc(ROMAJI), 178), ("なとり / natori", "Propose", lrc(JAPANESE), 178))
+        self.servers.netease_lyrics = {1: lrc(["Это совсем другая песня", "Здесь нет японского текста"])}
+        for title in ("Propose (Russian ver.)", "Propose"):   # 제목에 표시가 없으면 가사의 문자로 구분
+            with self.subTest(title):
+                cache.delete("natori::propose")
+                self.servers.netease = {"result": {"songs": [netease_song(1, title, "Sati Akura", duration=177)]}}
+                self.assertEqual(self._search("natori", "propose", 178), ("lrclib", lrc(JAPANESE)))
+
     def _replay(self, saved, found, rules=RULES_VERSION, age_days=8, chosen=False) -> str:
         """저장된 가사가 있는 곡을 재생한 뒤 남은 가사"""
         with mock.patch.object(cache.time, "time", return_value=time.time() - age_days * 86400):
@@ -117,6 +128,7 @@ class SearchRomajiTest(ServerCase):
             ("찾아본 지 얼마 안 됨", ROMAJI, JAPANESE, {"age_days": 1}),
             ("여전히 로마자뿐", ROMAJI, ROMAJI, {}),
             ("확인을 마친 곡에 다른 노래", ROMAJI, OTHER_JAPANESE, {}),
+            ("로마자 대신 번역한 가사를 쓰지 않음", ROMAJI, ENGLISH, {"rules": 0}),
             ("일본어를 로마자로 바꾸지 않음", JAPANESE, ROMAJI, {"rules": 0}),
         ):
             with self.subTest(name):

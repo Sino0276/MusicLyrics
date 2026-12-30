@@ -10,14 +10,14 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import Iterable, Optional, Sequence
 
-from src.lyrics.language import is_chinese_lyrics, is_credit
+from src.lyrics.language import is_chinese_lyrics, is_credit, is_cyrillic
 from src.lyrics.normalizer import compare_key as _key, extract_cover_source, is_cover, normalize_title
 from src.lyrics.song_guess import guess_songs
 from src.media.base import TrackInfo
 
 # 곡 판정 규칙의 버전. 엉뚱한 가사를 받아들이던 규칙을 고치면 올림
 # → 이전 규칙으로 저장한 가사를 재생할 때 다시 확인 (LyricsFetcher._recheck)
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 _SEPARATORS = re.compile(r"[()\[\]{}（）［］【】「」『』〈〉《》<>/／|｜ㅣ┃,、;&×#]|\s[-–—xl]\s|\bfeat\.?|\bft\.?", re.I)
 _COVER_WORDS = re.compile(r"歌ってみた|불러\s*보았다|불러봤|弾いてみた")
@@ -30,6 +30,11 @@ _COVERED_BY = re.compile(r"\bcover(?:ed)?\s+by\b[^/／|｜ㅣ┃()\[\]【】]*",
 _CHANNEL_WORDS = re.compile(r"\b(?:official|music|channel|topic)\b", re.I)
 # 유튜브가 자동 생성한 가수 채널의 꼬리말
 _TOPIC_SUFFIX = re.compile(r"\s+-\s+topic\s*$", re.I)
+# 다른 언어로 바꿔 부른 버전이라는 표시 (Russian ver., 한국어 버전, 英語版)
+_TRANSLATED = re.compile(
+    r"\b(?:english|eng|russian|rus|korean|kor|japanese|jpn?|chinese|spanish|french|german|italian|portuguese|thai"
+    r"|vietnamese|indonesian)[\s.\-]*(?:ver(?:sion)?\b|cover\b)"
+    r"|(?:영어|한국어|일본어|중국어|러시아어)\s*(?:버전|ver\b)|(?:英語|日本語|韓国語|中国語|英文|日文|韩文|韓文|中文|俄语|俄文)\s*(?:版|ver\b)", re.I)
 # 곡명도 가수도 아닌 조각
 _NOISE = re.compile(r"(official)?(cover(ed)?(by)?|mv|musicvideo|video|audio|lyrics?|live|가사|커버|녹화본)")
 
@@ -156,6 +161,7 @@ class TrackMatcher:
         self._guessed_titles = {_key(g.title) for g in self.guesses}
 
         self._is_cover = is_cover(track.title) or bool(_COVER_WORDS.search(track.title))
+        self._is_translated = bool(_TRANSLATED.search(track.title))
         text = track.artist + track.title
         self._may_be_chinese = (re.search(r"[一-鿿]", text) is not None
                                 and re.search(r"[぀-ヿ가-힣]", text) is None)
@@ -198,6 +204,9 @@ class TrackMatcher:
         swapped = self._swapped(candidate)
         if self.artist_matches(swapped) and self._title_similarity(swapped) >= _TITLE_ALONE:
             return True
+        # 다른 가수가 번역해 부른 버전은 제목과 길이가 같아도 가사가 다름
+        if not self._is_translated and any(map(_TRANSLATED.search, candidate.titles)):
+            return False
         return self._accepts_unverified(candidate)
 
     def _title_fits(self, candidate: Candidate) -> bool:
@@ -233,9 +242,13 @@ class TrackMatcher:
         return gap <= _COVER_SEC
 
     def accepts_lyrics(self, candidate: Candidate, lines: list[str]) -> bool:
-        """가수를 확인하지 못한 후보의 가사가 중국어인데 중국 노래로 볼 근거가 없으면 거절"""
-        return (self.artist_matches(candidate) or self._may_be_chinese
-                or not is_chinese_lyrics(lines))
+        """가수를 확인하지 못한 후보의 가사가 중국어나 러시아어인데 그 나라 노래로 볼 근거가 없으면 거절"""
+        if self.artist_matches(candidate):
+            return True
+        text = "".join(line for line in lines if not is_credit(line))
+        if is_cyrillic(text) and not is_cyrillic(self._track.title):
+            return False
+        return self._may_be_chinese or not is_chinese_lyrics(lines)
 
     def artist_matches(self, candidate: Candidate) -> bool:
         """후보의 가수가 재생 정보의 가수 또는 제목에 적힌 원곡 가수와 같은지"""

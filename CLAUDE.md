@@ -118,7 +118,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only/추정한 곡명)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
-- **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리
+- **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리. 가수를 확인하지 못한 후보는 다른 언어로 부른 버전 표시(`Russian ver.` 등, `matching._TRANSLATED`)가 있거나 가사가 러시아어면 거절
 - **영상 제목 속 곡명**: 따옴표·홍보 문구·커버 표시가 섞인 제목은 `song_guess.guess_songs`가 곡명을 추정하고, 첫 검색이 실패했을 때만 lrclib과 NetEase에서 다시 검색. 추정한 곡명은 짧고 흔해 동명이곡이 많으므로 판정은 더 엄격한 `GuessMatcher`를 사용. 새 제목 형태는 정규화 규칙(`normalizer.py`, 모든 곡의 첫 검색이 바뀜)보다 여기에 추가하고 `tests/test_song_guess.py`에 사례를 넣을 것
 - **가사 직접 고르기**: 고른 가사는 캐시에 `chosen=1`로 저장되어 자동 검색이 덮어쓰지 않음(`cache.put`은 건너뛰고 `cache.replace`만 바꿈). 가사 내용이 바뀌면 번역과 트랙 오프셋을 초기화. 재검색은 새 가사를 찾았을 때만 기존 가사를 바꿈
 - **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외

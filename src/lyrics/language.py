@@ -36,6 +36,12 @@ def detect_lyrics_lang(lines: list[str]) -> str:
     return detect_script(" ".join((_without_credits(lines) or lines)[:30]))
 
 
+def is_cyrillic(text: str) -> bool:
+    """러시아어 등 키릴 문자가 대부분인지"""
+    letters = [c for c in text if c.isalpha()]
+    return sum("Ѐ" <= c <= "ӿ" for c in letters) > len(letters) / 2
+
+
 def is_chinese_lyrics(lines: list[str]) -> bool:
     """가사 대부분이 중국어인지 (가나나 한글이 섞이면 아님)"""
     body = _without_credits(lines)

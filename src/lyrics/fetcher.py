@@ -114,10 +114,10 @@ class LyricsFetcher(QObject):
                 return
             if not may_be_wrong:
                 return   # 이미 이 곡의 가사로 확인했으므로 다른 가사로 바꾸지 않음
-            if detect_lyrics_lang(new) == "en" != detect_lyrics_lang(old):
-                return   # 같은 가사를 로마자로 적은 것일 수 있어 비교할 수 없음
+            if detect_lyrics_lang(new) == "en" and (detect_lyrics_lang(old) != "en" or is_romaji(old) != is_romaji(new)):
+                return   # 같은 가사를 로마자로 적거나 번역한 것일 수 있어 비교할 수 없음
         source = found[0]
-        lyric_cache.replace(track_id, source, lrc_text, None)
+        lyric_cache.replace(track_id, source, lrc_text, found[1].get("plain_text"))
         self.refetched.emit(track_id, CHANGED)
         self.announce(track_id, source, lrc_text, None)
 
