@@ -4,7 +4,7 @@ import unittest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from src.config import OverlayConfig, ThemeConfig
 from src.sync.engine import LyricState
@@ -159,6 +159,51 @@ class LyricsViewTest(unittest.TestCase):
         view.load([f"가사 {i}" for i in range(50)])   # 이전 진행률을 쓰지 않음
         self.assertEqual(view._scroll, 0)
 
+    def test_edges_fade_only_where_lyrics_continue(self):
+        """이어지는 가사가 있는 쪽 끝만 흐리고, 현재 줄은 어디에 있든 또렷함"""
+        view = self.view
+        view.set_style(LyricsStyle(fade=True))
+        for index, top, bottom in [(0, False, True), (25, True, True), (49, True, False)]:
+            with self.subTest(index):
+                self._go(index)
+                self.assertEqual(tuple(height > 0 for height in view._fade_heights()), (top, bottom))
+        self._wheel(1200)
+        self.assertTrue(all(view._fade_heights()))
+        for height in (230, 60, 30):   # 현재 줄만 겨우 보이는 창
+            with self.subTest(height=height):
+                view.resize(590, height)
+                view.resume_tracking()
+                self._go(25)
+                line, (top, bottom) = view._lines[25], view._fade_heights()
+                self.assertLessEqual(top, max(0, line.top - view._scroll))
+                self.assertLessEqual(bottom, max(0, view._scroll + height - line.top - line.height))
+        view.resize(590, 230)
+        view.load(["한 줄"])
+        self.assertEqual(view._fade_heights(), (0, 0))
+
+    def test_fade_keeps_background(self):
+        """흐린 끝에서는 글자만 사라지고 뒤의 배경은 그대로. 끄면 글자가 끝까지 보임"""
+        parent = QWidget()
+        parent.setStyleSheet("background: #204060;")
+        self.addCleanup(parent.deleteLater)
+        self.view.setParent(parent)
+        self.view.show()
+        self.view.load(["█" * 40] * 50)
+        self._go(25)
+
+        def _edge_difference():
+            """맨 위와 맨 아래 줄의 색이 배경과 가장 많이 다른 정도"""
+            image = parent.grab(self.view.geometry()).toImage()
+            colors = [image.pixelColor(x, y).getRgb() for x in range(200, 400, 7) for y in (0, image.height() - 1)]
+            return max(abs(a - b) for color in colors for a, b in zip(color, (0x20, 0x40, 0x60)))
+        for opacity in (82, 0):
+            theme = ThemeConfig(background_opacity=opacity)
+            with self.subTest(opacity=opacity):
+                self.view.set_style(LyricsStyle(theme=theme, fade=False))
+                self.assertGreater(_edge_difference(), 30)
+                self.view.set_style(LyricsStyle(theme=theme, fade=True))
+                self.assertLess(_edge_difference(), 8)
+
     def test_message_replaces_lyrics(self):
         self.view.show_message("없음", "error", "안내")
         self.assertEqual(self.view.message(), "없음\n안내")
@@ -174,10 +219,10 @@ class LyricsViewTest(unittest.TestCase):
         self.view.load(["", "아주 긴 가사 " * 30, "<b>x</b>"])
         self.view.set_translations([(None, None), ("", "번역 " * 40), ("발음", None)])
         for theme in (ThemeConfig(), ThemeConfig(background_opacity=0)):
-            for size in ((1, 1), (168, 20), (2000, 900)):
+            for size in ((0, 0), (1, 1), (168, 20), (2000, 900)):
                 for font_size in (10, 48):
                     with self.subTest(size=size, font_size=font_size):
-                        self.view.set_style(LyricsStyle(theme=theme, font_size=font_size, motion=100))
+                        self.view.set_style(LyricsStyle(theme=theme, font_size=font_size, motion=100, fade=True))
                         self.view.resize(*size)
                         self._go(1)
                         self.view.grab()

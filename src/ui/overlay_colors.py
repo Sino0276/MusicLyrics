@@ -49,6 +49,18 @@ class OverlayColors:
 OUTLINE_OFFSETS = [QPoint(x, y) for x in (-1, 0, 1) for y in (-1, 0, 1) if x or y]
 
 
+def draw_outlined(painter: QPainter, position: QPoint, source: QPixmap, color: QColor):
+    """그림 둘레에 외곽선을 넣어 그림"""
+    outline = QPixmap(source)
+    tint = QPainter(outline)
+    tint.setCompositionMode(QPainter.CompositionMode_SourceIn)
+    tint.fillRect(outline.rect(), color)
+    tint.end()
+    for shift in OUTLINE_OFFSETS:
+        painter.drawPixmap(position + shift, outline)
+    painter.drawPixmap(position, source)
+
+
 class OutlineEffect(QGraphicsEffect):
     """배경이 비칠 때 뒤 화면이 어떤 색이든 글자가 보이도록 외곽선을 그림"""
 
@@ -64,14 +76,7 @@ class OutlineEffect(QGraphicsEffect):
         source = self.sourcePixmap(Qt.LogicalCoordinates, offset, QGraphicsEffect.NoPad)
         if source.isNull():
             return
-        outline = QPixmap(source)
-        tint = QPainter(outline)
-        tint.setCompositionMode(QPainter.CompositionMode_SourceIn)
-        tint.fillRect(outline.rect(), self._color)
-        tint.end()
-        for shift in OUTLINE_OFFSETS:
-            painter.drawPixmap(offset + shift, outline)
-        painter.drawPixmap(offset, source)
+        draw_outlined(painter, offset, source, self._color)
 
 
 def _color(value: str, fallback: str) -> QColor:

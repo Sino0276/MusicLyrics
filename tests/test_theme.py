@@ -21,7 +21,7 @@ from src.sync.engine import LyricState
 from src.ui.help_page import HelpPage
 from src.ui.overlay import LyricsOverlay
 from src.ui.overlay_colors import PRESETS, OverlayColors
-from src.ui.theme import APP_STYLESHEET, BG_DARK
+from src.ui import theme as window_theme
 from src.ui.theme_page import ThemePage, font_groups
 from tests.support import qt_app
 
@@ -106,12 +106,12 @@ class OverlayThemeTest(unittest.TestCase):
     def test_clear_background_can_still_be_dragged(self):
         """배경이 없으면 글자에 외곽선을 넣고, 잠금을 풀면 끌 수 있게 옅게 칠함"""
         self._use(PRESETS["clear"])
-        self.assertIsNotNone(self.overlay.lyrics_view.graphicsEffect())
+        self.assertIsNotNone(self.overlay.lyrics_view._btn_back.graphicsEffect())
         self.assertEqual(self._background_alpha(), 0)
         self.overlay.set_click_through(False)
         self.assertGreater(self._background_alpha(), 20)
         self._use(PRESETS["green"])
-        self.assertIsNone(self.overlay.lyrics_view.graphicsEffect())
+        self.assertIsNone(self.overlay.lyrics_view._btn_back.graphicsEffect())
 
     def test_invalid_color_uses_default(self):
         colors = OverlayColors(ThemeConfig("없는 색", "", "#12", 300))
@@ -268,21 +268,47 @@ class ThemePageTest(unittest.TestCase):
     def test_dialogs_have_dark_background(self):
         """이 창에서 여는 색 고르기·확인 창의 배경이 밝으면 흰 글자가 보이지 않음"""
         parent = QWidget()
-        parent.setStyleSheet(APP_STYLESHEET)
+        parent.setStyleSheet(window_theme.stylesheet())
         self.addCleanup(parent.deleteLater)
         for dialog in (QColorDialog(parent), QMessageBox(QMessageBox.Question, "확인", "삭제할까요?", parent=parent)):
             with self.subTest(type(dialog).__name__):
                 dialog.resize(400, 300)
-                self.assertEqual(dialog.grab().toImage().pixelColor(2, 2).name(), BG_DARK)
+                self.assertEqual(dialog.grab().toImage().pixelColor(2, 2).name(), window_theme.colors().background)
 
 
     def test_stylesheet_icons_exist(self):
-        """스타일시트가 가리키는 그림이 모두 있고 읽을 수 있음"""
-        icons = set(re.findall(r'url\("(.+?)"\)', APP_STYLESHEET))
-        self.assertGreaterEqual(len(icons), 5)
-        for icon in icons:
-            with self.subTest(icon):
-                self.assertFalse(QPixmap(icon).isNull())
+        """스타일시트가 가리키는 그림이 모두 있고 읽을 수 있음 (밝은 테마 포함)"""
+        self.addCleanup(window_theme.use_theme, ThemeConfig())
+        for name, theme in PRESETS.items():
+            window_theme.use_theme(theme)
+            icons = set(re.findall(r'url\("(.+?)"\)', window_theme.stylesheet()))
+            self.assertGreaterEqual(len(icons), 5)
+            for icon in icons:
+                with self.subTest(theme=name, icon=icon):
+                    self.assertFalse(QPixmap(icon).isNull())
+
+
+class WindowColorsTest(unittest.TestCase):
+    def test_default_theme_keeps_window_colors(self):
+        self.assertEqual(window_theme.window_colors(ThemeConfig(background_opacity=10)), window_theme.WindowColors())
+
+    def test_always_readable(self):
+        """어떤 색을 골라도 관리 창의 글자를 읽을 수 있음 (글자와 배경을 같은 색으로 골라도)"""
+        custom = {
+            "검정에 검정": ThemeConfig("#000000", "#000000", "#000000"),
+            "흰색에 흰색": ThemeConfig("#ffffff", "#ffffff", "#ffffff"),
+            "회색": ThemeConfig("#888888", "#777777", "#808080"),
+            "노랑 배경": ThemeConfig("#ffee00", "#ffffff", "#ffee00"),
+            "잘못된 값": ThemeConfig("?", "", "색"),
+        }
+        for name, theme in {**PRESETS, **custom}.items():
+            c = window_theme.window_colors(theme)
+            for front, back, least in [
+                    (c.text, c.background, 4.5), (c.text, c.card, 4), (c.secondary, c.background, 3.9),
+                    (c.accent, c.background, 3), (c.link, c.background, 3), (c.on_link, c.link, 4),
+                    (c.danger, c.background, 2.5), (c.warning, c.background, 2.5)]:
+                with self.subTest(theme=name, front=front, back=back):
+                    self.assertGreaterEqual(window_theme.contrast(front, back), least)
 
 
 class HelpPageTest(unittest.TestCase):

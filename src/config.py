@@ -60,6 +60,7 @@ class OverlayConfig:
     font_weight: str = "current"    # regular: 모두 보통, current: 현재 줄만 굵게, bold: 모두 굵게
     line_animation: bool = True     # 줄이 바뀔 때 부드럽게 움직임
     animation_strength: int = 50    # 움직임의 강도 (1~100)
+    edge_fade: bool = True          # 가사 위아래 끝을 흐리게
     saved_themes: dict = field(default_factory=dict)   # 이름 → SavedTheme의 내용 (read_saved_theme로 읽음)
 
 

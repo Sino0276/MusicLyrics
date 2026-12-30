@@ -1,9 +1,12 @@
 """시스템 트레이 — 언어 변경 시 메뉴 텍스트 재빌드"""
+from functools import partial
+
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu
 from PySide6.QtGui import QIcon, QPixmap, QColor, QPainter
 
-from src.config import HotkeyConfig
+from src.config import HotkeyConfig, OverlayConfig
 from src.i18n import tr, I18n
+from src.ui import looks
 from src.ui.hotkeys import display_name
 
 
@@ -21,8 +24,9 @@ def _make_icon(color: str = "#00e676") -> QIcon:
 
 
 class SystemTray(QSystemTrayIcon):
-    def __init__(self, controller, hotkeys: HotkeyConfig, parent=None):
+    def __init__(self, controller, hotkeys: HotkeyConfig, overlay: OverlayConfig, parent=None):
         super().__init__(_make_icon(), parent)
+        self._overlay_cfg = overlay
         self._ctrl = controller
         self._hotkeys = hotkeys
         self.setToolTip(tr("app_name"))
@@ -41,6 +45,10 @@ class SystemTray(QSystemTrayIcon):
 
         act_ct = menu.addAction(tr("tray_click_through"))
         act_ct.triggered.connect(self._ctrl.toggle_click_through)
+
+        self._theme_menu = menu.addMenu(tr("tray_theme"))
+        self._fill_themes()
+        menu.aboutToShow.connect(self._fill_themes)
 
         menu.addSeparator()
 
@@ -66,6 +74,18 @@ class SystemTray(QSystemTrayIcon):
         act_quit.triggered.connect(self._ctrl.quit)
 
         self.setContextMenu(menu)
+
+    def _fill_themes(self):
+        """테마 목록을 다시 만듦. 내 테마나 지금 쓰는 모양이 바뀌었을 수 있으므로 메뉴를 열 때마다 호출"""
+        self._theme_menu.clear()
+        items = looks.choices(self._overlay_cfg)
+        for i, (item, chosen) in enumerate(zip(items, looks.selected(self._overlay_cfg, items))):
+            if item.is_saved and not items[i - 1].is_saved:
+                self._theme_menu.addSeparator()
+            action = self._theme_menu.addAction(item.title.replace("&", "&&"))   # &는 메뉴에서 밑줄 표시로 쓰임
+            action.setCheckable(True)
+            action.setChecked(chosen)
+            action.triggered.connect(partial(self._ctrl.use_look, item))
 
     def _update_track_actions(self):
         """메뉴를 열 때 재생 중인 곡이 있는지 반영"""

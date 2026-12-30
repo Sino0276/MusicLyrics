@@ -7,8 +7,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 from src.config import HotkeyConfig
 from src.i18n import tr
 from src.ui.hotkeys import display_name, hotkey_from_key
-from src.ui.theme import ACCENT_BLUE, BORDER, TEXT_SECONDARY
-from src.ui.widgets import SectionCard
+from src.ui.widgets import SectionCard, set_state, text_style
 
 # 새 단축키를 정한 뒤, 아직 누르고 있는 키로 그 동작이 실행되지 않도록 기다리는 시간
 _RESUME_DELAY_MS = 800
@@ -26,6 +25,7 @@ class HotkeyButton(QPushButton):
         super().__init__(parent)
         self._hotkey = hotkey
         self._capturing = False
+        self.setObjectName("hotkeyBtn")
         self.setMinimumWidth(120)
         self.clicked.connect(self._start)
         self._refresh()
@@ -38,9 +38,7 @@ class HotkeyButton(QPushButton):
         """현재 단축키 또는 입력 대기 표시"""
         text = tr("hk_press") if self._capturing else display_name(self._hotkey) or tr("hk_none")
         self.setText(text)
-        self.setStyleSheet(
-            f"QPushButton {{ color: {ACCENT_BLUE}; padding: 3px 8px;"
-            f" border: 1px solid {ACCENT_BLUE if self._capturing else BORDER}; border-radius: 4px; }}")
+        set_state(self, "capturing", self._capturing)
 
     def _start(self):
         self._set_capturing(True)
@@ -102,9 +100,8 @@ class HotkeyCard(SectionCard):
         self._resume_timer.setInterval(_RESUME_DELAY_MS)
         self._resume_timer.timeout.connect(lambda: self.capturing_changed.emit(False))
 
-        self._lbl_message = QLabel(tr("hk_hint"))
+        self._lbl_message = text_style(QLabel(tr("hk_hint")), "secondary", 11)
         self._lbl_message.setWordWrap(True)
-        self._lbl_message.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         self.add_widget(self._lbl_message)
         btn_reset = QPushButton(tr("hk_reset"))
         btn_reset.clicked.connect(self._reset)

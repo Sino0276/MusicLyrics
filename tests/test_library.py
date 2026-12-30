@@ -91,8 +91,8 @@ class LibraryTest(CacheCase):
 
     def test_current_track_is_highlighted_at_once(self):
         self._fill(5)
-        normal = self._button("Song 4", "lib_refetch").styleSheet()
+        normal = self._button("Song 4", "lib_refetch").objectName()
         self.page.set_current_track_id("artist 4::song 4")
-        self.assertNotEqual(self._button("Song 4", "lib_refetch").styleSheet(), normal)
+        self.assertNotEqual(self._button("Song 4", "lib_refetch").objectName(), normal)
         self.page.set_current_track_id(None)
-        self.assertEqual(self._button("Song 4", "lib_refetch").styleSheet(), normal)
+        self.assertEqual(self._button("Song 4", "lib_refetch").objectName(), normal)

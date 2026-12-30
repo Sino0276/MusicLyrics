@@ -1,8 +1,9 @@
 """AppController와 설정 창의 연결. 감지 스레드와 전역 단축키는 시작하지 않음"""
 import unittest
+from dataclasses import asdict
 from unittest import mock
 
-from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -10,11 +11,13 @@ from PySide6.QtWidgets import (
 )
 
 from src.app import AppController
-from src.config import AppConfig
+from src.config import AppConfig, SavedTheme, ThemeConfig
 from src.i18n import tr
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
 from src.media.base import TrackInfo
+from src.ui import theme
+from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
 from tests.support import CacheCase
 
@@ -65,7 +68,10 @@ class AppTest(CacheCase):
             self.window.show()
             QTest.qWait(1)
             return [(card.height(), card.y()) for card in cards]
-        cards = self.window._pages["settings"].findChildren(SectionCard)
+        settings = self.window._page_settings
+        settings.show_category("lyrics")   # 카드가 가장 많은 분류
+        cards = settings._stack.currentWidget().findChildren(SectionCard)
+        self.assertGreater(len(cards), 1)
         self.addCleanup(self.window.hide)
         self.window.resize(1200, 1200)
         before = heights()
@@ -76,19 +82,26 @@ class AppTest(CacheCase):
         """설정을 휠로 넘기다가 숫자 칸·목록·막대 위에 있어도 값은 그대로이고 페이지가 넘어감"""
         self.window.show()
         self.addCleanup(self.window.hide)
-        for page_id in ("settings", "themes"):
-            self.window._switch_page(page_id)
-            page = self.window._pages[page_id]
-            bar = page.findChild(QScrollArea).verticalScrollBar()
+        settings = self.window._page_settings
+        for page_id in ("general", "overlay", "lyrics", "translation", "themes"):
+            if page_id == "themes":
+                self.window._switch_page("themes")
+                page = self.window._page_themes
+            else:
+                settings.show_category(page_id)
+                page = settings._stack.currentWidget()
+                page.widget().setMinimumHeight(1500)   # 짧은 분류도 스크롤되게 함
+            scroll = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
+            bar = scroll.verticalScrollBar()
             QTest.qWait(1)
             inputs = [w for kind in (QSpinBox, QComboBox, QSlider) for w in page.findChildren(kind)]
-            self.assertGreater(len(inputs), 3)
+            self.assertTrue(inputs)
             for widget in inputs:
                 with self.subTest(page=page_id, widget=type(widget).__name__):
                     def value():
                         return widget.currentIndex() if isinstance(widget, QComboBox) else widget.value()
                     widget.setFocus()
-                    page.findChild(QScrollArea).ensureWidgetVisible(widget)
+                    scroll.ensureWidgetVisible(widget)
                     # 페이지가 움직일 수 있는 방향으로 돌림
                     before, position = value(), bar.value()
                     delta = -120 if position < bar.maximum() else 120
@@ -98,6 +111,82 @@ class AppTest(CacheCase):
                     QTest.qWait(1)
                     self.assertEqual(value(), before)
                     self.assertNotEqual(bar.value(), position)
+
+    def test_settings_categories(self):
+        """분류마다 그 분류의 설정만 보이고, 언어를 바꿔도 보던 분류를 유지"""
+        settings = self.window._page_settings
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        inputs = {"general": "_cmb_lang", "overlay": "_spn_font_size", "services": "_lbl_service_warning",
+                  "lyrics": "_lst_priority", "translation": None, "hotkeys": None}
+        self.app._on_service_changed("unknown")
+        self.assertEqual(list(settings._buttons), list(inputs))
+        for name, button in settings._buttons.items():
+            button.click()
+            self.assertEqual(settings.category(), name)
+            for other, attribute in inputs.items():
+                if attribute:
+                    self.assertEqual(getattr(settings, attribute).isVisible(), other == name, (name, other))
+        self.assertIn("⚠", settings._buttons["services"].text())   # 다른 분류를 보고 있어도 표시
+        self.window._retranslate()
+        settings = self.window._page_settings
+        self.assertEqual(settings.category(), "hotkeys")
+        self.assertIn("⚠", settings._buttons["services"].text())
+        self.app._on_service_changed("youtube_music")
+        self.assertNotIn("⚠", settings._buttons["services"].text())
+
+    def _tray_themes(self) -> dict:
+        """트레이의 테마 메뉴를 열었을 때의 항목"""
+        self.app._tray.contextMenu().aboutToShow.emit()
+        return {a.text(): a for a in self.app._tray._theme_menu.actions() if not a.isSeparator()}
+
+    def test_theme_from_tray(self):
+        """트레이에서 고른 테마를 오버레이, 관리 창, 테마 화면에 함께 적용하고 저장"""
+        cfg, page = self.config.overlay, self.window._page_themes
+        self.addCleanup(self.app.apply_overlay_style)
+        self.addCleanup(setattr, cfg, "theme", ThemeConfig())
+        cfg.saved_themes["나 & 너"] = asdict(SavedTheme(ThemeConfig("#112233", "#000000", "#ffffff"), "", "bold"))
+        with mock.patch("src.app.save_config") as save:
+            for title, background in [(tr("theme_pink"), PRESETS["pink"].background), ("나 && 너", "#ffffff")]:
+                with self.subTest(title):
+                    self._tray_themes()[title].trigger()
+                    self.assertEqual(self.overlay._colors.background.name(), background)
+                    self.assertEqual(theme.colors().background, background)
+                    self.assertIn(background, self.window.styleSheet())
+                    self.assertEqual(self.window.lyrics_view._style.theme.background, background)
+                    checked = [text for text, action in self._tray_themes().items() if action.isChecked()]
+                    self.assertEqual(checked, [title])
+            QTest.qWait(600)
+            save.assert_called_once()
+        self.assertEqual(cfg.font_weight, "bold")
+        self.assertEqual(page._cmb_weight.currentData(), "bold")
+
+    def test_window_is_repainted_in_theme_colors(self):
+        """열려 있는 모든 화면의 바탕이 고른 테마로 바뀌고, 색이 같으면 다시 칠하지 않음"""
+        self.addCleanup(self.app.apply_overlay_style)
+        self.addCleanup(setattr, self.config.overlay, "theme", ThemeConfig())
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        self.window._page_themes._presets["light"].click()
+        for page_id, page in self.window._pages.items():
+            with self.subTest(page_id):
+                self.window._switch_page(page_id)
+                QTest.qWait(1)
+                image = self.window.grab().toImage()
+                self.assertEqual(image.pixelColor(image.width() - 12, image.height() - 4).name(), "#ffffff")
+        with mock.patch.object(self.window, "setStyleSheet") as repaint:
+            self.window._page_themes._sld_strength.setValue(70)
+            self.window._page_themes._spn_opacity.setValue(40)
+            repaint.assert_not_called()
+
+    def test_fade_toggle(self):
+        """흐리게 토글을 오버레이, Now Playing, 미리 보기에 바로 적용"""
+        page = self.window._page_themes
+        views = (self.overlay.lyrics_view, self.window.lyrics_view, page._preview._view)
+        for expected in (False, True):
+            QTest.mouseClick(page._toggle_fade, Qt.LeftButton)
+            self.assertEqual(self.config.overlay.edge_fade, expected)
+            self.assertEqual([view._style.fade for view in views], [expected] * 3)
 
     def test_hidden_overlay_searches_when_shown(self):
         self.app.set_overlay_visible(False)
@@ -113,13 +202,13 @@ class AppTest(CacheCase):
         self.overlay.resize(2500, 900)
         self.overlay.save_geometry_to_config()
         self.overlay.geometry_changed.emit()
-        self.window._spn_overlay_w.setValue(720)
+        self.window._page_settings._spn_overlay_w.setValue(720)
         self.assertEqual((self.config.overlay.width, self.config.overlay.height), (720, 900))
 
     def test_double_click_updates_settings(self):
         self.overlay.mouseDoubleClickEvent(None)
         self.assertTrue(self.config.overlay.click_through)
-        self.assertTrue(self.window._toggle_click_through.is_checked())
+        self.assertTrue(self.window._page_settings._toggle_click_through.is_checked())
 
     def test_album_art_of_previous_song_is_cleared(self):
         art = self.window._album_art
@@ -200,7 +289,7 @@ class AppTest(CacheCase):
 
     def test_style_changes_are_saved_once(self):
         """강도 막대를 끄는 동안 오버레이와 Now Playing에는 바로 적용하고 저장은 한 번만"""
-        slider = self.window._pages["themes"]._sld_strength
+        slider = self.window._page_themes._sld_strength
         with mock.patch("src.app.save_config") as save:
             for value in (60, 70, 80):
                 slider.setValue(value)
@@ -275,7 +364,7 @@ class AppTest(CacheCase):
         self.window.hide()
 
     def test_monitor_list(self):
-        combo = self.window._cmb_monitor
+        combo = self.window._page_settings._cmb_monitor
         self.assertEqual(combo.count(), len(QGuiApplication.screens()))
         self.assertEqual(combo.currentIndex(), self.app.overlay_screen())
 

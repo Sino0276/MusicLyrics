@@ -7,7 +7,24 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy,
 )
 
-from src.ui.theme import ACCENT, BG_CARD, BG_DARK, BORDER, TEXT_PRIMARY, TEXT_SECONDARY
+from src.ui import theme
+
+
+def text_style(widget: QWidget, tone: str = "text", size: int | None = None, strong: bool = False):
+    """글자의 색 역할(theme.TONES)과 크기(theme.TEXT_SIZES)를 정하고 그 위젯을 반환. 화면에 넣기 전에 호출"""
+    widget.setProperty("tone", tone)
+    if size:
+        widget.setProperty("textSize", size)
+    if strong:
+        widget.setProperty("strong", True)
+    return widget
+
+
+def set_state(widget: QWidget, name: str, value: bool):
+    """스타일시트에서 구분하는 상태(active, capturing 등)를 바꾸고 바로 다시 그림"""
+    widget.setProperty(name, value)
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
 
 
 def scroll_column() -> tuple[QScrollArea, QVBoxLayout]:
@@ -18,7 +35,6 @@ def scroll_column() -> tuple[QScrollArea, QVBoxLayout]:
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     container = QWidget()
     container.setObjectName("scrollContent")
-    container.setStyleSheet(f"#scrollContent {{ background-color: {BG_DARK}; }}")
     column = QVBoxLayout(container)
     column.setContentsMargins(20, 20, 20, 20)
     column.setSpacing(14)
@@ -73,14 +89,16 @@ class ToggleSwitch(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         # 트랙
-        track_color = QColor(ACCENT) if self._checked else QColor("#484f58")
-        p.setBrush(track_color)
+        colors = theme.colors()
+        track = colors.accent if self._checked else colors.dim
+        p.setBrush(QColor(track))
         p.setPen(Qt.NoPen)
-        p.drawRoundedRect(0, 4, 44, 16, 8, 8)
-        # 핸들
-        x = 22 if self._checked else 2
-        p.setBrush(QColor("white"))
-        p.drawEllipse(x, 2, 20, 20)
+        p.drawRoundedRect(0, 1, 44, 22, 11, 11)
+        # 핸들 — 밝은 테마의 바탕에 묻히지 않도록 트랙 안쪽에 그림
+        x = 23 if self._checked else 3
+        # 강조색이 흰색에 가까우면 손잡이가 묻히므로 바탕색으로 칠함
+        p.setBrush(QColor("white" if theme.contrast("#ffffff", track) > 1.3 else colors.background))
+        p.drawEllipse(x, 3, 18, 18)
         p.end()
 
 
@@ -97,10 +115,6 @@ class SectionCard(QWidget):
         # 섹션 제목
         lbl = QLabel(title)
         lbl.setObjectName("sectionTitle")
-        lbl.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: bold; "
-            f"letter-spacing: 1px; text-transform: uppercase;"
-        )
         layout.addWidget(lbl)
 
         # 내용 영역
@@ -115,9 +129,7 @@ class SectionCard(QWidget):
         row = QWidget()
         hl = QHBoxLayout(row)
         hl.setContentsMargins(0, 0, 0, 0)
-        lbl = QLabel(label)
-        lbl.setStyleSheet(f"color: {TEXT_PRIMARY};")
-        hl.addWidget(lbl)
+        hl.addWidget(QLabel(label))
         hl.addStretch()
         hl.addWidget(widget)
         self.content.layout().addWidget(row)
@@ -135,13 +147,8 @@ class AlbumArtLabel(QLabel):
         self._size = size
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet(
-            f"background-color: {BG_CARD}; border: 1px solid {BORDER}; border-radius: 6px;"
-        )
+        self.setObjectName("albumArt")
         self.setText("♫")
-        self.setStyleSheet(
-            self.styleSheet() + f" color: {TEXT_SECONDARY}; font-size: 28px;"
-        )
 
     def clear_image(self):
         """이미지를 지우고 기본 아이콘으로 복원"""

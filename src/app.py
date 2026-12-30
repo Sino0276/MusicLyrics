@@ -23,9 +23,11 @@ from src.lyrics.fetcher import CHANGED, NOT_FOUND, LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
+from src.ui import looks
 from src.ui.overlay import LyricsOverlay
 from src.ui.lyrics_picker import LyricsPicker
-from src.ui.main_window import MainWindow, provider_name
+from src.ui.main_window import MainWindow
+from src.ui.settings_page import provider_name
 from src.ui.tray import SystemTray
 from src.ui.hotkeys import HotkeyManager, display_name
 from src.ui.library import confirm_refetch_chosen
@@ -54,7 +56,7 @@ class AppController(QObject):
         # UI
         self._overlay = LyricsOverlay(config.overlay)
         self._main_window = MainWindow(config, controller=self)
-        self._tray = SystemTray(self, config.hotkeys)
+        self._tray = SystemTray(self, config.hotkeys, config.overlay)
         self._hotkeys = HotkeyManager(config.hotkeys)
 
         # GSMTC 워커 스레드
@@ -408,7 +410,14 @@ class AppController(QObject):
         """테마 페이지에서 호출 — 바뀐 모양을 적용하고 저장"""
         self._overlay.apply_style()
         self._main_window.apply_overlay_style()
+        if self._picker:
+            self._picker.apply_colors()
         self._save_timer.start()
+
+    def use_look(self, choice: looks.Choice, *_):
+        """트레이 메뉴에서 고른 테마로 바꿈"""
+        looks.use(self._cfg.overlay, choice)
+        self.apply_overlay_style()
 
     def set_overlay_opacity(self, opacity: float):
         """설정 스핀박스에서 호출 — 투명도 직접 지정"""

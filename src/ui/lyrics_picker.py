@@ -13,7 +13,8 @@ from src.lyrics.candidates import (
 from src.lyrics.lrc_parser import parse_lrc
 from src.media.base import TrackInfo
 from src.ui.library import SOURCE_LABELS
-from src.ui.theme import APP_STYLESHEET, BG_CARD, BG_DARK, BORDER, TEXT_PRIMARY, TEXT_SECONDARY
+from src.ui import theme
+from src.ui.widgets import text_style
 
 
 def format_time(seconds: float) -> str:
@@ -69,13 +70,15 @@ class LyricsPicker(QDialog):
     def track_id(self) -> str:
         return self._track.track_id()
 
+    def apply_colors(self):
+        """관리 창과 같은 테마 색을 적용"""
+        self.setStyleSheet(theme.stylesheet())
+
     # ── UI 구성 ──────────────────────────────────────────────────────────
 
     def _build_ui(self):
         self.setWindowTitle(tr("picker_title"))
-        # 앱 공통 스타일은 모든 위젯의 바탕을 투명하게 하므로 창 바탕을 따로 지정
-        self.setObjectName("lyricsPicker")
-        self.setStyleSheet(APP_STYLESHEET + f"#lyricsPicker {{ background-color: {BG_DARK}; }}")
+        self.apply_colors()
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
         self.resize(860, 560)
         self._move_to_cursor_screen()
@@ -84,10 +87,10 @@ class LyricsPicker(QDialog):
         layout.setSpacing(10)
 
         length = f"  ({format_time(self._track.duration)})" if self._track.duration > 0 else ""
-        lbl_track = QLabel(f"{self._track.title}  ·  {self._track.artist}{length}")
+        lbl_track = text_style(
+            QLabel(f"{self._track.title}  ·  {self._track.artist}{length}"), "text", 14, strong=True)
         lbl_track.setTextFormat(Qt.PlainText)
         lbl_track.setWordWrap(True)
-        lbl_track.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: bold;")
         layout.addWidget(lbl_track)
 
         # 검색어
@@ -112,8 +115,7 @@ class LyricsPicker(QDialog):
         self._preview = QPlainTextEdit()
         self._preview.setReadOnly(True)
         self._preview.setPlaceholderText(tr("picker_preview_hint"))
-        self._preview.setStyleSheet(
-            f"background-color: {BG_CARD}; border: 1px solid {BORDER}; border-radius: 6px; padding: 6px;")
+        self._preview.setObjectName("lyricsPreview")
         splitter = QSplitter()
         splitter.addWidget(self._list)
         splitter.addWidget(self._preview)
@@ -122,9 +124,8 @@ class LyricsPicker(QDialog):
         layout.addWidget(splitter, 1)
 
         # 상태 + 버튼
-        self._lbl_status = QLabel("")
+        self._lbl_status = text_style(QLabel(""), "secondary", 12)
         self._lbl_status.setWordWrap(True)
-        self._lbl_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         btn_close = QPushButton(tr("picker_close"))
         btn_close.setAutoDefault(False)
         btn_close.clicked.connect(self.reject)

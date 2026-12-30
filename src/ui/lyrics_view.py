@@ -2,6 +2,7 @@
 
 - 전체 가사를 그리고 현재 줄을 가운데로 따라감
 - 줄이 바뀌면 스크롤·색·크기를 함께 움직임 (LyricsStyle.motion이 0이면 바로 바꿈)
+- 이어지는 가사가 있는 위아래 끝은 흐리게 (LyricsStyle.fade)
 - 마우스 휠로 넘겨 보면 따라가기를 멈추고 "현재로" 버튼 표시
 
 모든 줄은 현재 줄 크기로 자리를 잡고 나머지 줄은 줄여서 그린다. 줄이 바뀌어도
@@ -9,19 +10,20 @@
 """
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QPushButton, QWidget
 
 from src.config import OverlayConfig, ThemeConfig
 from src.i18n import tr
 from src.sync.engine import LyricState
-from src.ui.overlay_colors import OutlineEffect, OverlayColors, css
+from src.ui.overlay_colors import OutlineEffect, OverlayColors, css, draw_outlined
 
 _EDGE = 8           # 첫 줄 위와 마지막 줄 아래의 여백
 _SIDE = 6           # 좌우 여백. 강하게 움직일 때 커진 글자가 잘리지 않게 함
 _LINE_PAD = 4       # 줄 위아래의 여백
 _WHEEL_STEP = 60    # 마우스 휠 한 칸에 넘기는 높이
+_FADE_RATIO = 0.25  # 위아래 끝에서 흐리게 할 높이 (위젯 높이에 대한 비율)
 _ERROR_COLOR = QColor(255, 90, 90, 191)
 _FLAGS = Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap
 
@@ -34,12 +36,13 @@ class LyricsStyle:
     font_family: str = ""         # 비어 있으면 창의 글꼴
     font_weight: str = "current"  # regular: 모두 보통, current: 현재 줄만 굵게, bold: 모두 굵게
     motion: int = 0               # 애니메이션 강도 (1~100). 0이면 끔
+    fade: bool = False            # 이어지는 가사가 있는 위아래 끝을 흐리게
 
     @classmethod
     def from_config(cls, cfg: OverlayConfig, **changes) -> "LyricsStyle":
         """오버레이 설정의 모양. changes는 다르게 쓸 항목"""
         values = dict(theme=cfg.theme, font_size=cfg.font_size, font_family=cfg.font_family,
-                      font_weight=cfg.font_weight, motion=motion_of(cfg))
+                      font_weight=cfg.font_weight, motion=motion_of(cfg), fade=cfg.edge_fade)
         return cls(**{**values, **changes})
 
 
@@ -87,8 +90,9 @@ class LyricsView(QWidget):
         self._content_height = 0.0
         self._scroll = 0.0
         self._levels: dict[int, float] = {}   # 줄의 강조 정도. 2: 현재 줄, 1: 앞뒤 줄, 없으면 0
+        self._fade = (0.0, 0.0)               # 위와 아래에서 흐리게 할 수 있는 높이
 
-        self._start = self._goal = (0.0, {})  # 움직임의 처음과 끝 (스크롤, 강조 정도)
+        self._start = self._goal = (0.0, {}, self._fade)  # 움직임의 처음과 끝 (스크롤, 강조 정도, 흐리게 할 높이)
         self._curve = QEasingCurve()
         self._animation = QVariantAnimation(self)
         self._animation.setStartValue(0.0)
@@ -116,7 +120,8 @@ class LyricsView(QWidget):
         self._scales = (max(10, size - 3) / size, max(10, size - 2) / size, 1.0)
         self._curve = motion_curve(style.motion)
         self._animation.setDuration(motion_duration(style.motion))
-        self.setGraphicsEffect(OutlineEffect(colors.outline(), self) if colors.see_through else None)
+        self._btn_back.setGraphicsEffect(
+            OutlineEffect(colors.outline(), self._btn_back) if colors.see_through else None)
         self._btn_back.setStyleSheet(
             f"QPushButton {{"
             f"  background: {css(colors.highlight(0.15))}; color: {css(colors.highlight())};"
@@ -176,7 +181,7 @@ class LyricsView(QWidget):
         self._animation.stop()
         self._lines, self._message = [], None
         self._current, self._progress = -1, None
-        self._levels, self._scroll = {}, 0.0
+        self._levels, self._scroll, self._fade = {}, 0.0, (0.0, 0.0)
         self._set_tracking(True)
 
     # ── 현재 줄 따라가기 ─────────────────────────────────────────────────
@@ -214,29 +219,42 @@ class LyricsView(QWidget):
         line = self._lines[self._current]
         return round(max(0, min(room, line.top + (line.height - self.height()) / 2)))
 
+    def _fade_room(self, scroll: float) -> tuple[float, float]:
+        """위아래에서 흐리게 할 수 있는 높이. 따라가는 동안에는 현재 줄을 가리지 않게 함"""
+        if not self._style.fade:
+            return 0.0, 0.0
+        most = self.height() * _FADE_RATIO
+        if not self._tracking or not 0 <= self._current < len(self._lines):
+            return most, most
+        line = self._lines[self._current]
+        above, below = line.top - scroll, scroll + self.height() - line.top - line.height
+        return max(0.0, min(most, above)), max(0.0, min(most, below))
+
     def _move(self, animate: bool = False):
         """현재 줄을 강조하고 그 위치로 이동"""
         levels = {}
         if 0 <= self._current < len(self._lines):
             levels = {self._current - 1: 1.0, self._current: 2.0, self._current + 1: 1.0}
         scroll = self._target_scroll() if self._tracking else self._scroll
+        fade = self._fade_room(scroll)
         self._animation.stop()
         # 보이지 않거나 멀리 건너뛸 때는 움직이는 과정이 의미가 없으므로 바로 이동
         if (animate and self._style.motion > 0 and self.isVisible()
                 and abs(scroll - self._scroll) <= self.height()):
-            self._start = (self._scroll, self._levels)
-            self._goal = (scroll, levels)
+            self._start = (self._scroll, self._levels, self._fade)
+            self._goal = (scroll, levels, fade)
             self._animation.start()
-        elif scroll != self._scroll or levels != self._levels:
-            self._scroll, self._levels = scroll, levels
+        elif (scroll, levels, fade) != (self._scroll, self._levels, self._fade):
+            self._scroll, self._levels, self._fade = scroll, levels, fade
             self.update()
 
     def _on_frame(self, time: float):
         """움직이는 동안의 한 장면"""
         ratio = self._curve.valueForProgress(time) if time < 1 else 1.0
-        (scroll, levels), (goal_scroll, goal_levels) = self._start, self._goal
+        (scroll, levels, fade), (goal_scroll, goal_levels, goal_fade) = self._start, self._goal
         if self._tracking:   # 움직이는 도중에 휠을 돌리면 스크롤은 그대로 둠
             self._scroll = scroll + (goal_scroll - scroll) * ratio
+            self._fade = tuple(a + (b - a) * min(1.0, ratio) for a, b in zip(fade, goal_fade))
         if time >= 1:
             self._levels = goal_levels
         else:
@@ -271,6 +289,51 @@ class LyricsView(QWidget):
 
     def paintEvent(self, _event):
         painter = QPainter(self)
+        fade = self._fade_heights()
+        if self._colors.see_through or any(fade):
+            painter.drawPixmap(0, 0, self._layer(fade))
+        else:
+            self._paint_content(painter)
+        painter.end()
+
+    def _fade_heights(self) -> tuple[float, float]:
+        """지금 위아래에서 흐리게 할 높이. 그쪽에 이어지는 가사가 없으면 0"""
+        hidden_below = self._content_height - self.height() - self._scroll
+        return max(0.0, min(self._fade[0], self._scroll)), max(0.0, min(self._fade[1], hidden_below))
+
+    def _layer(self, fade: tuple[float, float]) -> QPixmap:
+        """외곽선과 흐린 끝을 넣은 그림. 창에 바로 그리면 뒤의 배경까지 흐려지므로 따로 그림"""
+        content = self._blank_layer()
+        painter = QPainter(content)
+        self._paint_content(painter)
+        painter.end()
+        if self._colors.see_through:
+            plain, content = content, self._blank_layer()
+            painter = QPainter(content)
+            draw_outlined(painter, QPoint(), plain, self._colors.outline())
+            painter.end()
+        painter = QPainter(content)
+        painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        height = self.height()
+        for edge, inner in ((0, fade[0]), (height, height - fade[1])):
+            if edge != inner:
+                gradient = QLinearGradient(0, edge, 0, inner)
+                gradient.setColorAt(0, Qt.transparent)
+                gradient.setColorAt(1, Qt.black)
+                painter.fillRect(QRectF(0, min(edge, inner), self.width(), abs(inner - edge)), gradient)
+        painter.end()
+        return content
+
+    def _blank_layer(self) -> QPixmap:
+        """이 위젯과 같은 크기의 투명한 그림"""
+        ratio = self.devicePixelRatioF()
+        layer = QPixmap(self.size() * ratio)
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(Qt.transparent)
+        return layer
+
+    def _paint_content(self, painter: QPainter):
+        """안내 또는 화면에 보이는 줄들"""
         painter.setRenderHint(QPainter.TextAntialiasing)
         if self._message:
             self._paint_message(painter)
@@ -280,7 +343,6 @@ class LyricsView(QWidget):
             for i, line in enumerate(self._lines):
                 if line.top + line.height > self._scroll and line.top < self._scroll + self.height():
                     self._paint_line(painter, line, self._levels.get(i, 0.0), fonts)
-        painter.end()
 
     def _paint_line(self, painter: QPainter, line: _Line, level: float, fonts: tuple):
         """줄 하나. 강조 정도(level)에 맞춰 색을 섞고 크기를 줄임"""
@@ -334,6 +396,7 @@ class LyricsView(QWidget):
         self._set_tracking(False)
         step = event.angleDelta().y() / 120 * _WHEEL_STEP
         self._scroll = max(0, min(room, self._scroll - step))
+        self._fade = self._fade_room(self._scroll)
         self.update()
 
     def resizeEvent(self, event):
