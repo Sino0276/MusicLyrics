@@ -6,13 +6,13 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import Iterable, Optional, Sequence
 
 from src.lyrics.language import is_chinese_lyrics, is_credit
-from src.lyrics.normalizer import extract_cover_source, is_cover, normalize_title
+from src.lyrics.normalizer import compare_key as _key, extract_cover_source, is_cover, normalize_title
+from src.lyrics.song_guess import guess_songs
 from src.media.base import TrackInfo
 
 # 곡 판정 규칙의 버전. 엉뚱한 가사를 받아들이던 규칙을 고치면 올림
@@ -57,11 +57,6 @@ class Candidate:
     data: object = None       # 소스가 가사를 가져올 때 쓸 원본
 
 
-def _key(text: str) -> str:
-    """비교용 문자열: 전각/반각·대소문자·기호 차이를 없앰"""
-    return "".join(c for c in unicodedata.normalize("NFKC", text).lower() if c.isalnum())
-
-
 def _pieces(texts: Iterable[str]) -> set[str]:
     """괄호·구분자로 나눈 조각들. 병기된 원제와 원곡 가수를 각각 비교하기 위함"""
     keys = {_key(part) for text in texts if text for part in (text, *_SEPARATORS.split(text))}
@@ -86,10 +81,10 @@ def _name_pieces(texts: Iterable[str]) -> set[str]:
     return pieces | {_romanize_hangul(p) for p in pieces}
 
 
-def _is_distinctive(title: str) -> bool:
-    """다른 노래와 우연히 겹치기 어려운 제목인지. 영문은 흔한 단어가 많아 더 길어야 함"""
+def _distinctiveness(title: str) -> float:
+    """다른 노래와 우연히 겹치기 어려운 정도 (1 이상이면 특징적). 영문은 흔한 단어가 많아 더 길어야 함"""
     latin = sum(c.isascii() for c in title)
-    return latin / 15 + (len(title) - latin) / 3 >= 1
+    return latin / 15 + (len(title) - latin) / 3
 
 
 def _similarity(a: Iterable[str], b: Iterable[str]) -> float:
@@ -156,6 +151,9 @@ class TrackMatcher:
         segments = [part for part in map(self._drop_own, segments) if part]
         self._main_titles = segments[0] if segments else self._titles
         self._other_parts = set().union(*segments[1:]) - self._main_titles
+        # 홍보 문구 등에 묻힌 곡명. 추정이므로 가수가 확인된 후보의 제목을 비교할 때만 사용
+        self.guesses = guess_songs(track.title, self._own)
+        self._guessed_titles = {_key(g.title) for g in self.guesses}
 
         self._is_cover = is_cover(track.title) or bool(_COVER_WORDS.search(track.title))
         text = track.artist + track.title
@@ -200,6 +198,8 @@ class TrackMatcher:
         """가수가 일치하는 후보의 제목 확인"""
         if self._title_similarity(candidate) >= _TITLE_WITH_ARTIST:
             return True
+        if self._shared_guesses(candidate):
+            return True
         # 제목이 다른 문자로 적혀 비교할 수 없으면 길이로만 확인
         gap = self._duration_gap(candidate)
         comparable = _scripts(self._titles) & _scripts(candidate.titles)
@@ -209,7 +209,7 @@ class TrackMatcher:
         """가수를 확인하지 못한 후보: 제목이 같고 길이나 다른 정보가 어긋나지 않아야 함"""
         gap = self._duration_gap(candidate)
         shared = self._shared_titles(candidate)
-        if any(_is_distinctive(t) for t in shared):
+        if any(_distinctiveness(t) >= 1 for t in shared):
             return gap is None or gap <= _LOOSE_SEC
         if not self._main_titles.intersection(shared):
             return False
@@ -261,6 +261,12 @@ class TrackMatcher:
         ours, theirs = self._title_pairs(candidate)
         return [t for t in ours if _similarity([t], theirs) >= _TITLE_ALONE]
 
+    def _shared_guesses(self, candidate: Candidate) -> list[str]:
+        """후보의 제목과 거의 같은 추정 곡명. 가수 이름을 곡명으로 착각한 것은 제외"""
+        names = _pieces(candidate.artists)
+        theirs = _pieces(candidate.titles) - names
+        return [t for t in self._guessed_titles - names if _similarity([t], theirs) >= _TITLE_ALONE]
+
     def _duration_gap(self, candidate: Candidate) -> Optional[float]:
         """길이 차이(초). 어느 한쪽이라도 모르면 None"""
         if self._track.duration <= 0 or candidate.duration <= 0:
@@ -273,3 +279,18 @@ class TrackMatcher:
         closeness = 1 if gap is None or _CLOSE_SEC < gap <= _COVER_SEC else 2 if gap <= _CLOSE_SEC else 0
         return (self.artist_matches(candidate), round(self._title_similarity(candidate), 1),
                 closeness, candidate.sync_quality)
+
+
+class GuessMatcher(TrackMatcher):
+    """추정한 곡명으로 찾은 후보를 비교.
+
+    짧고 흔한 곡명만으로 찾으면 다른 노래가 많이 나오므로, 가수를 확인하지 못한 후보는 더 엄격하게 거른다.
+    """
+
+    def _accepts_unverified(self, candidate: Candidate) -> bool:
+        """추정한 곡명과 같고, 특징적인 제목일수록 길이 차이를 더 허용"""
+        if not self._is_cover and _scripts([self._artist]) & _scripts(candidate.artists):
+            return False   # 커버가 아닌데 같은 문자로 적힌 가수가 다르면 동명이곡
+        level = max(map(_distinctiveness, self._shared_guesses(candidate)), default=0)
+        gap = self._duration_gap(candidate)
+        return gap is not None and level >= 1 and gap <= (_COVER_SEC if level >= 2 else _CLOSE_SEC)

@@ -86,6 +86,11 @@ class LrclibSearch:
         """제목만으로 검색 — 가수 표기가 다르거나 커버곡일 때 사용"""
         return self._search({"track_name": title})
 
+    def search_guess(self, artist: str, title: str, by_title: bool, matcher: TrackMatcher) -> Optional[dict]:
+        """추정한 가수와 곡명으로 검색. by_title이면 제목만으로도 확인"""
+        found = self._search({"artist_name": artist, "track_name": title}, matcher)
+        return found or (self._search({"track_name": title}, matcher) if by_title else None)
+
     def _request(self, path: str, params: dict) -> Future:
         """요청 시작. 이미 보낸 요청이면 그 응답을 사용"""
         key = (path, *sorted(params.items()))
@@ -95,7 +100,7 @@ class LrclibSearch:
                     lambda: _SESSION.get(f"{_BASE}{path}", params=params, timeout=_TIMEOUT))
             return self._requests[key]
 
-    def _search(self, params: dict) -> Optional[dict]:
+    def _search(self, params: dict, matcher: Optional[TrackMatcher] = None) -> Optional[dict]:
         """/api/search 결과 중 재생 중인 곡과 맞는 것을 반환"""
         try:
             resp = self._request("/search", params).result()
@@ -104,10 +109,11 @@ class LrclibSearch:
         except Exception as e:
             log.warning("lrclib 검색 실패: %s", describe(e))
             return None
-        chosen = self._matcher.choose(candidates)
+        matcher = matcher or self._matcher
+        chosen = matcher.choose(candidates)
         if chosen is None:
             return None
-        return chosen.data if self._matcher.accepts_lyrics(chosen, _lines(chosen.data)) else None
+        return chosen.data if matcher.accepts_lyrics(chosen, _lines(chosen.data)) else None
 
 
 def _to_candidates(items: list[dict]) -> list[Candidate]:

@@ -129,6 +129,11 @@ _EMBEDDED_ARTIST_RE = re.compile(r"^(.+?)\s+-\s+(.+)$")
 _TRAILING_PAREN_RE = re.compile(r"\s*\(([^)]+)\)\s*$")
 
 
+def compare_key(text: str) -> str:
+    """비교용 문자열: 전각/반각·대소문자·기호 차이를 없앰"""
+    return "".join(c for c in unicodedata.normalize("NFKC", text).lower() if c.isalnum())
+
+
 def split_trailing_paren(text: str) -> tuple[str, str] | None:
     """문자열 끝의 "(...)"를 (괄호 앞부분, 괄호 안 내용)으로 분리. 없으면 None.
 

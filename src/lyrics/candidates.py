@@ -59,6 +59,9 @@ def default_queries(track: TrackInfo) -> list[Query]:
     for source in (extract_cover_source(track.title), extract_artist_from_title(title)):
         if source:
             queries.append((normalize_artist(source[0]), source[1]))
+    # 홍보 문구 등에 묻힌 곡명
+    queries += [(normalize_artist(guess.artist or track.artist), guess.title)
+                for guess in TrackMatcher(track).guesses if guess.is_title]
     return list(dict.fromkeys(queries))
 
 

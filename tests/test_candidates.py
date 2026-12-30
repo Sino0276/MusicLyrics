@@ -22,6 +22,8 @@ class QueryTest(unittest.TestCase):
         for artist, title, expected in [
             ("김경호", "비밀", [("김경호", "비밀")]),
             ("아이랑", "릴파 - Dance Hall", [("아이랑", "릴파 - Dance Hall"), ("릴파", "Dance Hall")]),
+            ("isegye idol", "이세계아이돌(isegye idol) 'nameless' official performance mv",
+             [("isegye idol", "이세계아이돌(isegye idol) 'nameless' official performance"), ("이세계아이돌", "nameless")]),
         ]:
             with self.subTest(title):
                 self.assertEqual(default_queries(TrackInfo(title, artist)), expected)

@@ -17,9 +17,9 @@ from src.config import LyricsConfig
 from src.lyrics import cache as lyric_cache
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
-from src.lyrics.matching import TrackMatcher, same_lyrics
+from src.lyrics.matching import GuessMatcher, TrackMatcher, same_lyrics
 from src.lyrics.normalizer import (
-    normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
+    compare_key, normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
     split_trailing_paren,
 )
 from src.lyrics.race import SearchRace, run_in_background
@@ -208,8 +208,10 @@ class LyricsFetcher(QObject):
             if (not retried and not race.is_pending(*retry_after) and not race.found_any("lrc_text")
                     and (is_cover or not race.found_any("plain_text"))):
                 retried = True
-                for i, search in enumerate(self._fallback_searches(track, artist, title, lrclib_search)):
-                    race.start(("fallback", i), "lrclib", len(sources) + i, search)
+                again = [("lrclib", s) for s in self._fallback_searches(track, artist, title, lrclib_search)]
+                again += self._guess_searches(track, artist, title, lrclib_search, "netease" in sources)
+                for i, (source, search) in enumerate(again):
+                    race.start(("fallback", i), source, len(sources) + i, search)
             # azlyrics는 다른 소스가 모두 실패했을 때만 요청
             if (not tried_azlyrics and "azlyrics" in priority and not race.is_pending(*sources)
                     and not race.found_any("lrc_text") and not race.found_any("plain_text")):
@@ -256,6 +258,29 @@ class LyricsFetcher(QObject):
         if alias_artist_pair or alias_title_pair:
             searches.append(_by_alias)
         searches.append(lambda: search.search_by_title(title))
+        return searches
+
+    @staticmethod
+    def _guess_searches(track: TrackInfo, artist: str, title: str, search: lrclib.LrclibSearch,
+                        use_netease: bool) -> list[tuple[str, Callable[[], Optional[dict]]]]:
+        """영상 제목에서 추정한 곡명으로 다시 찾는 방법들 (소스, 검색)
+
+        예: "이세계아이돌(isegye idol) 'nameless' official performance mv" → nameless
+        """
+        matcher = GuessMatcher(track)
+        searches = []
+        asked = {frozenset((compare_key(artist), compare_key(title)))}
+        for guess in matcher.guesses:
+            singer = guess.artist or artist
+            query = frozenset((compare_key(singer), compare_key(guess.title)))
+            if not guess.artist and query in asked:
+                continue   # 제목에 덧붙은 말이 없어 첫 검색과 같음
+            searches.append(("lrclib", lambda g=guess, s=singer: search.search_guess(
+                s, g.title, g.is_title, matcher)))
+            # NetEase는 가수와 제목을 구분하지 않으므로 순서만 다른 검색은 생략
+            if use_netease and query not in asked:
+                searches.append(("netease", lambda g=guess, s=singer: netease.fetch(s, g.title, matcher)))
+            asked.add(query)
         return searches
 
     def _try_local(self, artist: str, title: str) -> Optional[tuple]:

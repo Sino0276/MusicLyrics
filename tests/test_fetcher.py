@@ -74,6 +74,9 @@ class FakeSources:
 
             def search_by_title(self, title):
                 return sources.fetch("title")("", title)
+
+            def search_guess(self, artist, title, *_):
+                return sources.fetch("guess")(artist, title)
         return Search()
 
 
@@ -120,6 +123,28 @@ class SearchOnlineTest(FetcherCase):
         title = extract_cover_source(track.title)[1]
         self.sources.plans[title] = {"original": (.2, synced("o")), "lrclib": (.1, plain("p"))}
         self.assertEqual(self.fetcher.search_online(ARTIST, title, track), ("lrclib", synced("o")))
+
+
+    def test_song_name_buried_in_video_title(self):
+        """영상 제목 그대로는 찾지 못하면 곡명만 골라 두 소스에서 다시 검색. 첫 검색에 있으면 하지 않음"""
+        track = TrackInfo("이세계아이돌(isegye idol) 'nameless' official performance mv", ARTIST)
+        for source in ("guess", "netease"):
+            with self.subTest(source):
+                self.sources.called.clear()
+                self.sources.plans["nameless"] = {source: (.1, synced("s"))}
+                found = self.fetcher.search_online(ARTIST, track.title, track)
+                self.assertEqual(found, ("netease" if source == "netease" else "lrclib", synced("s")))
+                self.assertEqual(sorted(self.sources.called["nameless"]), ["guess", "netease"])
+        self.sources.called.clear()
+        self.sources.plans[track.title] = {"lrclib": (0, synced("first"))}
+        self.assertEqual(self.fetcher.search_online(ARTIST, track.title, track)[1], synced("first"))
+        self.assertNotIn("nameless", self.sources.called)
+
+    def test_plain_title_is_not_searched_again(self):
+        """덧붙은 말이 없는 제목은 추정할 것이 없어 요청을 더 보내지 않음"""
+        self.fetcher.search_online(ARTIST, "곡", TrackInfo("곡", ARTIST))
+        self.assertEqual(self.sources.called["곡"].count("netease"), 1)
+        self.assertNotIn("guess", self.sources.called["곡"])
 
 
 class NotificationTest(FetcherCase):
