@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS lyrics (
     source      TEXT NOT NULL,
     lrc_text    TEXT,
     plain_text  TEXT,
-    fetched_at  INTEGER NOT NULL
+    fetched_at  INTEGER NOT NULL,
+    chosen      INTEGER NOT NULL DEFAULT 0   -- 1이면 사용자가 직접 고른 가사
 )
 """
 
@@ -47,28 +48,32 @@ def _get_con() -> sqlite3.Connection:
         _con = sqlite3.connect(str(CACHE_PATH), check_same_thread=False)
         _con.execute(_DDL)
         _con.execute(_DDL_TRANS)
+        # 이전 버전이 만든 파일에는 chosen 열이 없음
+        if "chosen" not in [row[1] for row in _con.execute("PRAGMA table_info(lyrics)")]:
+            _con.execute("ALTER TABLE lyrics ADD COLUMN chosen INTEGER NOT NULL DEFAULT 0")
         _con.commit()
     return _con
 
 
 def get(track_id: str) -> Optional[dict]:
-    """캐시에서 가사 데이터 조회. 실패 캐시는 24h TTL 확인."""
+    """캐시에서 가사 데이터 조회. 실패 캐시는 _FAIL_TTL이 지나면 없는 것으로 처리"""
     with _lock:
         row = _get_con().execute(
-            "SELECT source, lrc_text, plain_text, fetched_at FROM lyrics WHERE track_id = ?",
+            "SELECT source, lrc_text, plain_text, fetched_at, chosen FROM lyrics WHERE track_id = ?",
             (track_id,),
         ).fetchone()
     if row is None:
         return None
-    source, lrc_text, plain_text, fetched_at = row
+    source, lrc_text, plain_text, fetched_at, chosen = row
     # 실패 캐시가 만료됐으면 None 반환해 재시도 허용
     if source == "none" and time.time() - fetched_at > _FAIL_TTL:
         return None
-    return {"source": source, "lrc_text": lrc_text, "plain_text": plain_text}
+    return {"source": source, "lrc_text": lrc_text, "plain_text": plain_text,
+            "chosen": bool(chosen)}
 
 
 def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str]) -> None:
-    """가사 데이터를 캐시에 저장/갱신 (실패 시 source="none"으로 저장)"""
+    """자동으로 찾은 가사를 저장/갱신 (실패 시 source="none"). 사용자가 고른 가사는 덮어쓰지 않음"""
     with _lock:
         con = _get_con()
         con.execute(
@@ -80,10 +85,30 @@ def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optiona
                 lrc_text=excluded.lrc_text,
                 plain_text=excluded.plain_text,
                 fetched_at=excluded.fetched_at
+            WHERE lyrics.chosen = 0
             """,
             (track_id, source, lrc_text, plain_text, int(time.time())),
         )
         con.commit()
+
+
+def replace(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str],
+            chosen: bool = False) -> bool:
+    """가사를 새것으로 바꿈 (직접 선택, 재검색). 내용이 달라졌으면 이전 가사의 번역을 지우고 True 반환"""
+    with _lock:
+        con = _get_con()
+        before = con.execute(
+            "SELECT lrc_text, plain_text FROM lyrics WHERE track_id = ?", (track_id,)).fetchone()
+        changed = before != (lrc_text, plain_text)
+        if changed:
+            con.execute("DELETE FROM translations WHERE track_id = ?", (track_id,))
+        con.execute(
+            "INSERT OR REPLACE INTO lyrics (track_id, source, lrc_text, plain_text, fetched_at, chosen)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (track_id, source, lrc_text, plain_text, int(time.time()), int(chosen)),
+        )
+        con.commit()
+    return changed
 
 
 def delete(track_id: str) -> None:
@@ -158,7 +183,7 @@ def list_all(query: str = "") -> list[dict]:
         SELECT track_id, source,
                lrc_text IS NOT NULL  AS has_lrc,
                plain_text IS NOT NULL AS has_plain,
-               fetched_at
+               fetched_at, chosen
         FROM lyrics
         WHERE track_id LIKE ?
         ORDER BY fetched_at DESC
@@ -172,6 +197,7 @@ def list_all(query: str = "") -> list[dict]:
             "has_lrc": bool(r[2]),
             "has_plain": bool(r[3]),
             "fetched_at": r[4],
+            "chosen": bool(r[5]),
         }
         for r in rows
     ]

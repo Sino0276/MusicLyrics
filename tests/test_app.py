@@ -4,10 +4,12 @@ from unittest import mock
 
 from PySide6.QtCore import QBuffer
 from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import QMessageBox
 
 from src.app import AppController
 from src.config import AppConfig
-from src.lyrics import fetcher as fetcher_module
+from src.lyrics import cache, fetcher as fetcher_module
+from src.lyrics.lrc_parser import LrcLine
 from src.media.base import TrackInfo
 from tests.support import CacheCase
 
@@ -31,7 +33,11 @@ class AppTest(CacheCase):
         self.config = AppConfig()
         self.config.overlay.click_through = False
         self.app = AppController(self.config)
-        self.app._fetcher = self.fetcher = mock.Mock()
+        # 검색은 하지 않고, 고른 가사를 화면에 전달하는 기능만 실제로 사용
+        self.fetcher = mock.Mock(announce=self.app._fetcher.announce)
+        self.app._fetcher.shutdown()
+        self.app._fetcher = self.fetcher
+        self.app._candidates = mock.Mock(start=mock.Mock(return_value=1))
         self.overlay, self.window = self.app._overlay, self.app._main_window
         self.overlay.show()
         self.addCleanup(self._close)
@@ -78,6 +84,59 @@ class AppTest(CacheCase):
         self.assertFalse(art.pixmap().isNull())
         self._play("곡2")
         self.assertTrue(art.pixmap().isNull())
+
+    def test_chosen_lyrics_are_shown_and_saved(self):
+        track_id = self._play("곡").track_id()
+        self.config.track_offsets = {track_id: 500, "다른::곡": 300}
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "이전")], "lrclib")
+        chosen = {"lrc_text": "[00:01.00]새", "plain_text": None, "source": "netease"}
+        self.app.use_lyrics(track_id, chosen)
+        self.assertEqual(self.app._sync.get_state(2).current, "새")
+        self.assertTrue(cache.get(track_id)["chosen"])
+        # 이전 가사에 맞춘 오프셋만 지움
+        self.assertEqual(self.config.track_offsets, {"다른::곡": 300})
+        self.assertEqual(self.app._sync.get_offset(), 0)
+        # 같은 가사를 다시 고르면 맞춰 둔 오프셋 유지
+        self.app.adjust_offset(100)
+        self.app.use_lyrics(track_id, chosen)
+        self.assertEqual(self.app._sync.get_offset(), 100)
+
+    def test_choosing_for_another_song_keeps_the_screen(self):
+        track_id = self._play("곡").track_id()
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "재생 중")], "lrclib")
+        self.app.use_lyrics("가수::딴 곡", {"lrc_text": None, "plain_text": "x", "source": "lrclib"})
+        self.assertEqual(self.app._sync.get_state(2).current, "재생 중")
+        self.assertEqual(cache.get("가수::딴 곡")["plain_text"], "x")
+
+    def test_refetch_works_for_songs_not_playing(self):
+        """재생 중이 아닌 곡은 재검색해도 저장된 가사만 지워지던 문제"""
+        cache.put("가수::딴 곡", "lrclib", "[00:01.00]x", None)
+        self.app.force_refetch_track("가수::딴 곡")
+        self.fetcher.refetch_async.assert_called_once_with(TrackInfo("딴 곡", "가수"))
+        self.assertTrue(cache.get("가수::딴 곡"))
+
+    def test_picker_opens_for_the_right_song(self):
+        self.app.open_lyrics_picker()   # 재생 중인 곡이 없으면 열지 않음
+        self.assertIsNone(self.app._picker)
+        self.assertTrue(self.window._btn_pick.isHidden())
+        self._play("곡")
+        self.assertFalse(self.window._btn_pick.isHidden())
+        self.window._btn_pick.click()
+        self.assertEqual(self.app._picker._track.title, "곡")
+        self.app.open_lyrics_picker("가수::딴 곡")
+        self.assertEqual(self.app._picker._track.title, "딴 곡")
+        self.app._picker.close()
+        self.assertIsNone(self.app._picker)
+
+    def test_refetching_chosen_lyrics_asks_first(self):
+        library = self.window._page_library
+        for answer, chosen, expected in [
+            (QMessageBox.No, True, 0), (QMessageBox.Yes, True, 1), (QMessageBox.No, False, 2),
+        ]:
+            with self.subTest(answer=answer, chosen=chosen), \
+                    mock.patch.object(QMessageBox, "question", return_value=answer):
+                library._on_refetch("a::b", chosen)
+                self.assertEqual(self.fetcher.refetch_async.call_count, expected)
 
     def test_prepares_next_song_once(self):
         """곡이 끝나기 20초 전에 한 번만, 오버레이가 보일 때만 준비"""

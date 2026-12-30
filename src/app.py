@@ -14,11 +14,14 @@ from src.config import AppConfig, save_config
 from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
-from src.lyrics.fetcher import LyricsFetcher
+from src.lyrics import cache as lyric_cache
+from src.lyrics.candidates import CandidateSearch
+from src.lyrics.fetcher import CHANGED, NOT_FOUND, LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
 from src.ui.overlay import LyricsOverlay
+from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow, provider_name
 from src.ui.tray import SystemTray
 from src.ui.hotkeys import HotkeyManager
@@ -40,6 +43,8 @@ class AppController(QObject):
         # 코어 컴포넌트
         self._sync = SyncEngine()
         self._fetcher = LyricsFetcher(config.lyrics)
+        self._candidates = CandidateSearch(self)   # 가사 직접 고르기용
+        self._picker: LyricsPicker | None = None
         self._translator = LyricsTranslator(config.translation)
 
         # UI
@@ -70,6 +75,7 @@ class AppController(QObject):
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
         self._fetcher.fetch_failed.connect(self._on_fetch_failed)
+        self._fetcher.refetched.connect(self._on_refetched)
         # 오버레이 드래그 이동/리사이즈 완료 → 설정 창 스핀박스 동기화
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
         # 번역 완료 → 오버레이 발음/번역 라벨 반영
@@ -182,6 +188,7 @@ class AppController(QObject):
         self._sync.load_plain(text)
         plain_lines = [l.strip() for l in text.splitlines() if l.strip()]
         self._overlay.load_plain_lyrics(plain_lines)
+        self._overlay.set_offset(0)   # 싱크가 없는 가사에는 오프셋이 적용되지 않음
         self._request_translation(plain_lines)
         self._main_window.set_status(tr("status_plain", source=source))
 
@@ -213,6 +220,15 @@ class AppController(QObject):
             return
         self._main_window.set_status(tr("status_not_found"))
         self._overlay.set_no_lyrics()
+
+    def _on_refetched(self, track_id: str, outcome: str):
+        """재검색 완료 — 가사가 바뀌었으면 이전 가사에 맞춘 오프셋을 지움"""
+        if outcome == CHANGED:
+            self._forget_offset(track_id)
+        elif outcome == NOT_FOUND and not self._sync.has_lyrics():
+            self._on_fetch_failed(track_id)
+        title = self._track_for(track_id).title
+        self._main_window.refresh_library(tr(f"lib_refetch_{outcome}", title=title))
 
     def _tick(self):
         """100ms마다 위치를 읽어 가사 상태를 갱신"""
@@ -326,18 +342,55 @@ class AppController(QObject):
 
     def delete_cache_entry(self, track_id: str):
         """특정 트랙 캐시 항목 삭제"""
-        from src.lyrics import cache as lyric_cache
         lyric_cache.delete(track_id)
 
     def force_refetch_track(self, track_id: str):
-        """캐시 삭제 후 현재 트랙이면 즉시 재검색"""
-        from src.lyrics import cache as lyric_cache
-        lyric_cache.delete(track_id)
-        if track_id == self._current_track_id and self._current_track:
-            self._sync.clear()
+        """가사를 다시 검색 (재생 중이 아닌 곡 포함). 새 가사를 찾을 때까지 기존 가사를 유지"""
+        track = self._track_for(track_id)
+        if track_id == self._current_track_id and not self._sync.has_lyrics():
             self._overlay.set_searching()
-            self._fetcher.fetch_async(self._current_track)
-            self._main_window.set_status(tr("status_fetching"))
+        self._fetcher.refetch_async(track)
+        self._main_window.refresh_library(tr("lib_refetching", title=track.title))
+
+    def open_lyrics_picker(self, track_id: str | None = None):
+        """가사를 직접 고르는 창 열기. 곡을 지정하지 않으면 재생 중인 곡"""
+        track_id = track_id or self._current_track_id
+        if not track_id:
+            return
+        if self._picker:
+            self._picker.close()
+        picker = LyricsPicker(self._candidates, self._track_for(track_id),
+                              self._cfg.lyrics.source_priority, self._main_window)
+        picker.picked.connect(self.use_lyrics)
+        picker.finished.connect(lambda _result: self._on_picker_closed(picker))
+        self._picker = picker
+        picker.show()
+
+    def _on_picker_closed(self, picker: LyricsPicker):
+        """닫힌 창을 정리"""
+        if self._picker is picker:
+            self._picker = None
+        picker.deleteLater()
+
+    def use_lyrics(self, track_id: str, lyrics: dict):
+        """사용자가 고른 가사를 저장하고, 재생 중인 곡이면 바로 표시"""
+        source, lrc_text, plain_text = lyrics["source"], lyrics["lrc_text"], lyrics["plain_text"]
+        if lyric_cache.replace(track_id, source, lrc_text, plain_text, chosen=True):
+            self._forget_offset(track_id)
+        self._fetcher.announce(track_id, source, lrc_text, plain_text)
+        title = self._track_for(track_id).title
+        self._main_window.refresh_library(tr("picker_saved", title=title))
+
+    def _track_for(self, track_id: str) -> TrackInfo:
+        """재생 중인 곡이면 그 정보를, 아니면 저장된 식별자로 만든 정보를 반환"""
+        if track_id == self._current_track_id and self._current_track:
+            return self._current_track
+        return TrackInfo.from_track_id(track_id)
+
+    def _forget_offset(self, track_id: str):
+        """가사가 바뀐 곡의 싱크 오프셋을 기본값으로 되돌림"""
+        if self._cfg.track_offsets.pop(track_id, None) is not None:
+            save_config(self._cfg)
 
     def show_main_window(self):
         self._main_window.show()

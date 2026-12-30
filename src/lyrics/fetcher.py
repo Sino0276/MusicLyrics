@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, Signal
 from src.media.base import TrackInfo
 from src.config import LyricsConfig
 from src.lyrics import cache as lyric_cache
-from src.lyrics.lrc_parser import LrcLine, parse_lrc
+from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
 from src.lyrics.matching import TrackMatcher
 from src.lyrics.normalizer import (
     normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
@@ -26,6 +26,11 @@ from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
 _WARM_UPS = {"netease": netease.warm_up, "lrclib": lrclib.warm_up, "musixmatch": musixmatch.warm_up}
 _LAST_RANK = 1000   # 다른 모든 결과보다 뒤에 두는 순위
 
+# 재검색 결과
+CHANGED = "changed"       # 새 가사로 바꿈
+SAME = "same"             # 저장된 가사와 같음
+NOT_FOUND = "not_found"   # 찾지 못해 저장된 가사를 그대로 둠
+
 
 class LyricsFetcher(QObject):
     """멀티소스 가사 패처 — 결과를 Qt Signal로 전달"""
@@ -33,6 +38,7 @@ class LyricsFetcher(QObject):
     lyrics_ready = Signal(str, list, str)   # track_id, [LrcLine], source
     plain_ready = Signal(str, str, str)     # track_id, plain_text, source
     fetch_failed = Signal(str)              # track_id
+    refetched = Signal(str, str)            # track_id, 재검색 결과. 찾은 가사는 위 신호로 이어서 전달
 
     def __init__(self, cfg: LyricsConfig, parent=None):
         super().__init__(parent)
@@ -54,6 +60,11 @@ class LyricsFetcher(QObject):
         future = self._executor.submit(self._fetch_blocking, track)
         future.add_done_callback(lambda f: self._on_done(track.track_id(), f))
 
+    def refetch_async(self, track: TrackInfo) -> None:
+        """저장된 가사를 두고 다시 검색. 새 가사를 찾았을 때만 바꿈"""
+        future = self._executor.submit(self._refetch_blocking, track)
+        future.add_done_callback(lambda f: self._on_refetched(track.track_id(), f))
+
     def shutdown(self):
         self._executor.shutdown(wait=False)
 
@@ -62,8 +73,6 @@ class LyricsFetcher(QObject):
     def _fetch_blocking(self, track: TrackInfo) -> tuple:
         """캐시 → 로컬 → 온라인 순서로 시도"""
         track_id = track.track_id()
-        artist = normalize_artist(track.artist)
-        title = normalize_title(track.title)
 
         # 캐시 히트 (실패 캐시는 TTL 만료 시 None 반환해 재시도)
         cached = lyric_cache.get(track_id)
@@ -72,24 +81,44 @@ class LyricsFetcher(QObject):
                 return track_id, None, None, "none"
             return track_id, cached.get("lrc_text"), cached.get("plain_text"), cached["source"]
 
-        # 로컬 LRC 파일 탐색
-        if self._cfg.use_local_folder and self._cfg.local_folder:
-            result = self._try_local(artist, title)
-            if result:
-                lrc_text, plain_text = result
-                lyric_cache.put(track_id, "local", lrc_text, plain_text)
-                return track_id, lrc_text, plain_text, "local"
-
-        found = self.search_online(artist, title, track)
-        if found:
-            source, result = found
-            lrc_text, plain_text = result.get("lrc_text"), result.get("plain_text")
-            lyric_cache.put(track_id, source, lrc_text, plain_text)
-            return track_id, lrc_text, plain_text, source
-
         # 실패 결과도 캐시에 저장 (10분 TTL 후 재시도 허용)
-        lyric_cache.put(track_id, "none", None, None)
-        return track_id, None, None, "none"
+        source, lrc_text, plain_text = self._search(track) or ("none", None, None)
+        lyric_cache.put(track_id, source, lrc_text, plain_text)
+        # 검색하는 사이 사용자가 가사를 직접 골랐으면 그 가사를 사용
+        saved = lyric_cache.get(track_id)
+        if saved and saved["chosen"]:
+            source, lrc_text, plain_text = saved["source"], saved["lrc_text"], saved["plain_text"]
+        return track_id, lrc_text, plain_text, source
+
+    def _refetch_blocking(self, track: TrackInfo) -> tuple[str, Optional[tuple]]:
+        """다시 검색해 저장된 가사를 바꿈. (재검색 결과, 찾은 가사) 반환"""
+        track_id = track.track_id()
+        before = lyric_cache.get(track_id)
+        found = self._search(track)
+        if found and not (sync_quality(found[1] or "") or (found[2] or "").strip()):
+            found = None   # 읽을 수 없는 가사로 바꾸지 않음
+        now = lyric_cache.get(track_id)
+        if now and now["chosen"] and now != before:
+            return SAME, None   # 검색하는 사이 사용자가 직접 고른 가사를 유지
+        if not found:
+            if now is None:
+                lyric_cache.put(track_id, "none", None, None)
+            return NOT_FOUND, None
+        return CHANGED if lyric_cache.replace(track_id, *found) else SAME, found
+
+    def _search(self, track: TrackInfo) -> Optional[tuple[str, Optional[str], Optional[str]]]:
+        """로컬 폴더 → 온라인 순서로 검색. (소스, 싱크 가사, 일반 가사) 또는 None"""
+        artist = normalize_artist(track.artist)
+        title = normalize_title(track.title)
+        if self._cfg.use_local_folder and self._cfg.local_folder:
+            local = self._try_local(artist, title)
+            if local:
+                return "local", *local
+        found = self.search_online(artist, title, track)
+        if not found:
+            return None
+        source, result = found
+        return source, result.get("lrc_text"), result.get("plain_text")
 
     def search_online(self, artist: str, title: str, track: TrackInfo,
                       fallbacks: bool = True) -> Optional[tuple[str, dict]]:
@@ -197,12 +226,26 @@ class LyricsFetcher(QObject):
         """스레드 풀 콜백 — Qt Signal 발행 (크로스스레드 안전). 어떤 경우든 결과를 알림"""
         try:
             _, lrc_text, plain_text, source = future.result()
-            lines = parse_lrc(lrc_text) if lrc_text else []
         except Exception:
             # 예상하지 못한 오류 — "검색 중"에 머물지 않도록 실패로 알림
             self.fetch_failed.emit(track_id)
             return
+        self.announce(track_id, source, lrc_text, plain_text)
 
+    def _on_refetched(self, track_id: str, future):
+        """재검색이 끝났음을 알리고, 찾은 가사가 있으면 이어서 전달"""
+        try:
+            outcome, found = future.result()
+        except Exception:
+            outcome, found = NOT_FOUND, None
+        self.refetched.emit(track_id, outcome)
+        if found:
+            self.announce(track_id, *found)
+
+    def announce(self, track_id: str, source: str,
+                 lrc_text: Optional[str], plain_text: Optional[str]) -> None:
+        """가사를 형식에 맞는 신호로 전달. 읽을 수 있는 가사가 없으면 실패로 알림"""
+        lines = parse_lrc(lrc_text) if lrc_text else []
         if lines:
             self.lyrics_ready.emit(track_id, lines, source)
         elif plain_text:

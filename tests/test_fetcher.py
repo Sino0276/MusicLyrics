@@ -152,6 +152,38 @@ class NotificationTest(FetcherCase):
             self.assertEqual(self._fetch(), "fetch_failed")
         self.assertIsNone(cache.get("a::곡"))   # 다음에 다시 검색할 수 있어야 함
 
+    def _refetch(self) -> list:
+        """재검색이 보낸 알림"""
+        record(log := [], "refetched", self.fetcher.refetched)
+        self.log.clear()
+        self.fetcher.refetch_async(TrackInfo("곡", ARTIST))
+        self.assertTrue(wait_until(lambda: log and (log[0][2] == "not_found" or self.log)))
+        return [log[0][2], *(e[0] for e in self.log)]
+
+    def test_refetch_keeps_lyrics_until_new_ones_are_found(self):
+        """재검색에 실패하면 저장된 가사가 사라지던 문제"""
+        cache.put("a::곡", "lrclib", "[00:01.00]이전", None)
+        self.assertEqual(self._refetch(), ["not_found"])
+        with mock.patch.object(self.fetcher, "search_online", side_effect=RuntimeError):
+            self.assertEqual(self._refetch(), ["not_found"])
+        self.assertEqual(cache.get("a::곡")["lrc_text"], "[00:01.00]이전")
+        self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]새"))}
+        self.assertEqual(self._refetch(), ["changed", "lyrics_ready"])
+        self.assertEqual(cache.get("a::곡")["source"], "netease")
+        self.assertEqual(self._refetch(), ["same", "lyrics_ready"])
+
+    def test_lyrics_chosen_during_search_win(self):
+        """검색하는 사이 직접 고른 가사를 자동 검색 결과가 덮지 않음"""
+        def choose_meanwhile(*_args):
+            cache.replace("a::곡", "netease", "[00:01.00]고른 가사", None, chosen=True)
+            return "lrclib", synced("[00:01.00]자동")
+        with mock.patch.object(self.fetcher, "search_online", side_effect=choose_meanwhile):
+            result = self.fetcher._fetch_blocking(TrackInfo("곡", ARTIST))
+            self.assertEqual(result[1], "[00:01.00]고른 가사")
+            cache.delete("a::곡")
+            self.assertEqual(self.fetcher._refetch_blocking(TrackInfo("곡", ARTIST)), ("same", None))
+        self.assertTrue(cache.get("a::곡")["chosen"])
+
     def test_unreadable_synced_lyrics(self):
         """시각을 하나도 읽지 못하면 싱크 없는 가사나 실패로 처리"""
         cache.put("a::곡", "lrclib", "[ti:x]", "가사")

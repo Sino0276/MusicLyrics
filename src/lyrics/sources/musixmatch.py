@@ -26,6 +26,25 @@ def warm_up() -> None:
     _synced.provider(_load)
 
 
+def _search(provider, artist: str, title: str) -> list[Candidate]:
+    """곡 검색 (가사는 포함되지 않음)"""
+    query = [("q", f"{artist} {title}".strip()), ("page_size", "5"), ("page", "1")]
+    body = provider._get("track.search", query).json()["message"]["body"]
+    tracks = [item["track"] for item in body["track_list"]] if isinstance(body, dict) else []
+    return [Candidate([t["track_name"]], [t["artist_name"]], t.get("track_length") or 0, data=t["track_id"])
+            for t in tracks]
+
+
+def list_candidates(artist: str, title: str) -> list[Candidate]:
+    """사용자가 직접 고를 후보. 요청할 수 없으면 예외"""
+    return _search(_synced.provider(_load), artist, title)
+
+
+def load_lyrics(candidate: Candidate) -> Optional[dict]:
+    """고른 후보의 가사"""
+    return _synced.to_result(_synced.provider(_load).get_lrc_by_id(candidate.data), "musixmatch")
+
+
 def fetch(artist: str, title: str, matcher: TrackMatcher) -> Optional[dict]:
     """Musixmatch에서 싱크 가사 조회. 미설치/타임아웃/실패 시 None."""
     try:
@@ -33,15 +52,9 @@ def fetch(artist: str, title: str, matcher: TrackMatcher) -> Optional[dict]:
     except ImportError:
         return None
 
-    def _search() -> list[Candidate]:
-        query = [("q", f"{artist} {title}".strip()), ("page_size", "5"), ("page", "1")]
-        body = provider._get("track.search", query).json()["message"]["body"]
-        tracks = [item["track"] for item in body["track_list"]] if isinstance(body, dict) else []
-        return [Candidate([t["track_name"]], [t["artist_name"]], t.get("track_length") or 0, data=t["track_id"])
-                for t in tracks]
-
     def _get_lrc(chosen: Candidate) -> Optional[str]:
         lyrics = provider.get_lrc_by_id(chosen.data)
         return lyrics.synced if lyrics else None
 
-    return _synced.fetch_synced(_search, _get_lrc, matcher, "musixmatch")
+    return _synced.fetch_synced(
+        lambda: _search(provider, artist, title), _get_lrc, matcher, "musixmatch")

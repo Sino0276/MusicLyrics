@@ -20,6 +20,32 @@ def warm_up() -> None:
     _SESSION.head("https://lrclib.net/", timeout=5)
 
 
+def list_candidates(artist: str, title: str) -> list[Candidate]:
+    """사용자가 직접 고를 후보 (가사 포함). 두 방식 모두 실패하면 예외"""
+    searches = [{"q": f"{artist} {title}".strip()}]
+    if title:
+        searches.append({"track_name": title})
+    requests_ = [run_in_background(
+        lambda params=params: _SESSION.get(f"{_BASE}/search", params=params, timeout=_TIMEOUT))
+        for params in searches]
+    found, errors = [], []
+    for request in requests_:
+        try:
+            response = request.result()
+            response.raise_for_status()
+            found += _to_candidates(response.json())
+        except Exception as e:
+            errors.append(e)
+    if len(errors) == len(searches):
+        raise errors[0]
+    return found
+
+
+def load_lyrics(candidate: Candidate) -> Optional[dict]:
+    """후보의 가사. 검색 응답에 이미 들어 있음"""
+    return candidate.data
+
+
 class LrclibSearch:
     """한 곡에 대한 LRCLIB 검색. 여러 폴백이 같은 요청을 하면 응답을 공유"""
 
@@ -69,20 +95,21 @@ class LrclibSearch:
         try:
             resp = self._request("/search", params).result()
             resp.raise_for_status()
-            items = resp.json()
+            candidates = _to_candidates(resp.json())
         except Exception:
             return None
-        candidates = []
-        for item in items:
-            result = _to_result(item)
-            if result:
-                candidates.append(Candidate(
-                    [item.get("trackName") or ""], [item.get("artistName") or ""],
-                    item.get("duration") or 0, sync_quality(result["lrc_text"] or ""), result))
         chosen = self._matcher.choose(candidates)
         if chosen is None:
             return None
         return chosen.data if self._matcher.accepts_lyrics(chosen, _lines(chosen.data)) else None
+
+
+def _to_candidates(items: list[dict]) -> list[Candidate]:
+    """검색 응답 → 후보. 가사가 없는 등록본은 제외"""
+    results = [(item, _to_result(item)) for item in items]
+    return [Candidate([item.get("trackName") or ""], [item.get("artistName") or ""],
+                      item.get("duration") or 0, sync_quality(result["lrc_text"] or ""), result)
+            for item, result in results if result]
 
 
 def _to_result(item: dict) -> Optional[dict]:

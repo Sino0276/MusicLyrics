@@ -130,6 +130,15 @@ class SkippingTest(TranslatorCase):
         # 이미 요청한 첫 곡의 번역은 버리지 않고 저장
         self.assertTrue(wait_until(lambda: cache.get_translation("a::첫 곡", "ko")))
 
+    def test_replaced_lyrics_discard_old_translation(self):
+        """번역을 기다리는 사이 같은 곡의 가사를 바꾸면, 이전 가사의 번역을 쓰거나 저장하지 않음"""
+        new = ["さしすせそ", "たちつてと"]
+        self.translator._latest_lyrics = ("a::곡", new)
+        self.translator._translate_online(
+            "a::곡", ["あいうえお", "かきくけこ"], [None, None], "ja", "ko", TranslationConfig())
+        self.assertEqual(self._shown("곡"), [])
+        self.assertIsNone(cache.get_translation("a::곡", "ko"))
+
     def test_skipped_songs_are_not_translated(self):
         """기다리는 사이 지나간 곡은 번역하지 않아 사용량을 아낌"""
         busy = threading.Event()

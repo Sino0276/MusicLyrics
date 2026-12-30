@@ -168,6 +168,12 @@ class MainWindow(QMainWindow):
         vl.addWidget(self._lbl_status)
         hl.addWidget(info, 1)
 
+        # 재생 중인 곡의 가사가 틀렸을 때 직접 고르는 버튼 (곡이 있을 때만 표시)
+        self._btn_pick = QPushButton(tr("picker_open"))
+        self._btn_pick.clicked.connect(self._on_pick_clicked)
+        self._btn_pick.hide()
+        hl.addWidget(self._btn_pick)
+
         # "no_track" 상태인지 추적 (재번역 시 덮어쓰기 방지)
         self._has_track = False
 
@@ -512,6 +518,7 @@ class MainWindow(QMainWindow):
         # 사이드바 툴팁
         for page_id, btn in self._nav_btns.items():
             btn.setToolTip(tr(f"nav_{page_id}"))
+        self._btn_pick.setText(tr("picker_open"))
 
         # Now Playing 패널 (트랙 없을 때만 no_track 표시)
         if not self._has_track:
@@ -549,6 +556,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # 이벤트 핸들러
     # ------------------------------------------------------------------
+
+    def _on_pick_clicked(self):
+        """재생 중인 곡의 가사 고르기 창 열기"""
+        if self._ctrl:
+            self._ctrl.open_lyrics_picker()
 
     def _on_startup_toggled(self, enabled: bool):
         self._cfg.launch_on_startup = enabled
@@ -653,6 +665,7 @@ class MainWindow(QMainWindow):
 
     def update_now_playing(self, track: TrackInfo):
         self._has_track = True
+        self._btn_pick.show()
         self._lbl_title.setText(track.title)
         self._lbl_artist.setText(track.artist)
         self._lbl_status.setText(tr("status_fetching"))
@@ -664,6 +677,7 @@ class MainWindow(QMainWindow):
     def clear_now_playing(self, status: str):
         """표시할 곡이 없을 때 상단 패널을 비우고 사유 표시"""
         self._has_track = False
+        self._btn_pick.hide()
         self._lbl_title.setText(tr("no_track"))
         self._lbl_artist.setText("")
         self._lbl_status.setText(status)
@@ -680,6 +694,12 @@ class MainWindow(QMainWindow):
 
     def set_status(self, msg: str):
         self._lbl_status.setText(msg)
+
+    def refresh_library(self, message: str):
+        """저장된 가사가 바뀌었을 때 목록을 갱신하고 결과를 안내"""
+        self._page_library.show_message(message)
+        if self._current_page_id() == "library":
+            self._page_library.refresh()
 
     def set_thumbnail(self, data: bytes):
         self._album_art.set_image(data)

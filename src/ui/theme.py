@@ -131,6 +131,11 @@ QPushButton:pressed {{
     background-color: #79b8ff;
 }}
 
+#primaryBtn:disabled {{
+    background-color: {BORDER};
+    color: {TEXT_SECONDARY};
+}}
+
 /* 스크롤바 */
 QScrollBar:vertical {{
     background: {BG_DARK};

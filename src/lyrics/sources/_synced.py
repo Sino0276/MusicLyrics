@@ -9,7 +9,7 @@ from typing import Callable, Optional
 
 from requests.adapters import HTTPAdapter
 
-from src.lyrics.lrc_parser import parse_lrc
+from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
 
 _MAX_TRIES = 3   # 고른 곡에 싱크 가사가 없을 때 다음 후보까지 확인할 횟수
@@ -29,6 +29,15 @@ def provider(load: Callable[[], object]):
             # 곡 사이에 서버가 끊은 연결을 다시 쓰다 실패하면 새로 접속해 한 번 더 시도
             created.session.mount("https://", HTTPAdapter(max_retries=1))
         return copy.copy(_providers[load])
+
+
+def to_result(lyrics, source_name: str) -> Optional[dict]:
+    """syncedlyrics의 가사 → 결과. 읽을 수 있는 가사가 없으면 None"""
+    lrc = lyrics.synced if lyrics and sync_quality(lyrics.synced or "") else None
+    plain = lyrics.unsynced if lyrics else None
+    if not lrc and not (plain or "").strip():
+        return None
+    return {"lrc_text": lrc, "plain_text": plain, "source": source_name}
 
 
 def fetch_synced(

@@ -163,6 +163,13 @@ class TrackMatcher:
         """받아들일 수 있는 후보를 잘 맞는 순서로 정렬"""
         return sorted(filter(self.accepts, candidates), key=self._rank, reverse=True)
 
+    def sort_all(self, candidates: Iterable[Candidate]) -> list[Candidate]:
+        """걸러내지 않고 정렬만 함 (사용자가 직접 고를 때). 가수만 같은 다른 곡이 앞서지 않게 제목부터 비교"""
+        def _title_first(candidate: Candidate) -> tuple:
+            artist, title, *rest = self._rank(candidate)
+            return title, artist, *rest
+        return sorted(candidates, key=_title_first, reverse=True)
+
     def accepts(self, candidate: Candidate) -> bool:
         """후보가 재생 중인 곡인지. 가수와 제목이 뒤바뀐 등록본도 가수가 확인되면 허용"""
         if self.artist_matches(candidate):
