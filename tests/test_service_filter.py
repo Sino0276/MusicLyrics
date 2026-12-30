@@ -51,6 +51,49 @@ class ServiceFilterTest(unittest.TestCase):
         self.windows = [youtube_music("New")]
         self.assertEqual(self._decide("New"), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
 
+    def _after_grace(self, title):
+        """기다리는 시간이 지난 뒤의 판정"""
+        self.assertEqual(self._decide(title)[0], Decision.PENDING)
+        self.now += 3.1
+        return self._decide(title)
+
+    def test_youtube_hover_preview_is_blocked(self):
+        """유튜브 목록에 마우스를 올려 재생된 미리 보기는 창 제목에 이름이 없어 곡으로 잡혔음"""
+        for home in ("(11) YouTube — Mozilla Firefox", youtube("검색어")):
+            with self.subTest(home):
+                self.filter = self._make()
+                self.windows = [IDLE, home]
+                self.assertEqual(self._after_grace("Preview"), (Decision.BLOCK, sf.YOUTUBE))
+                # 유튜브 뮤직에서 곡을 재생하는 중에도 마찬가지
+                self.windows = [youtube_music("Song A"), home]
+                self._decide("Song A")
+                self.assertEqual(self._after_grace("Preview 2"), (Decision.BLOCK, sf.YOUTUBE))
+        self.filter = self._make([sf.YOUTUBE_MUSIC, sf.YOUTUBE])   # 유튜브를 허용했으면 표시
+        self.windows = [IDLE, home]
+        self.assertEqual(self._after_grace("Preview"), (Decision.ALLOW, sf.YOUTUBE))
+
+    def test_background_tab_after_music(self):
+        """유튜브 뮤직을 확인한 적이 있으면, 유튜브 뮤직이 쉬는 동안 다른 탭의 재생은 차단"""
+        self.windows = [youtube_music("Song A")]
+        self._decide("Song A")
+        self.windows = [IDLE]
+        self.assertEqual(self._after_grace("Bg"), (Decision.BLOCK, sf.OTHER))
+
+    def test_late_window_title_is_corrected(self):
+        """창 제목이 늦게 바뀐 곡도 제목이 나오면 바로 허용"""
+        self.windows = [youtube_music("Song A"), youtube("Vid")]
+        self._decide("Song A")
+        self.assertEqual(self._after_grace("Song B")[0], Decision.BLOCK)
+        self.windows[0] = youtube_music("Song B")
+        self.assertEqual(self._decide("Song B"), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+
+    def test_unmatched_music_title_is_still_allowed(self):
+        """유튜브 뮤직 창에 모르는 제목이 있으면 표기만 다른 같은 곡일 수 있으므로 허용"""
+        self.windows = [youtube_music("Song A"), youtube("Vid")]
+        self._decide("Song A")
+        self.windows[0] = youtube_music("Song B (표기 다름)")
+        self.assertEqual(self._after_grace("Song-B"), (Decision.ALLOW, sf.UNKNOWN))
+
     def test_other_apps(self):
         self.assertEqual(self._decide("Bg"), (Decision.BLOCK, sf.OTHER))   # 유튜브 뮤직 창 없음
         self.assertEqual(self._decide("s", app_id="SpotifyAB.SpotifyMusic_z!Spotify"),

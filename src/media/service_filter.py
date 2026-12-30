@@ -29,6 +29,11 @@ _BROWSER_APP_ID = re.compile(
 )
 _BROWSER_WINDOW_CLASSES = {"MozillaWindowClass", "Chrome_WidgetWin_1"}
 
+# 곡명 없이 서비스와 브라우저 이름만 남은 유튜브 뮤직 창 제목 (재생하지 않을 때의 모습)
+_IDLE_MUSIC_TITLE = re.compile(
+    r"(youtube music|mozilla firefox|google chrome|microsoft edge|naver whale|whale|brave|opera|vivaldi"
+    r"|[\W\d_])+")
+
 # 곡 전환 직후에는 창 제목이 늦게 바뀌므로 이 시간만큼 기다린 뒤 실패로 판정
 _GRACE_SEC = 3.0
 # 기억해 둘 판정 개수 상한
@@ -117,6 +122,10 @@ class ServiceFilter:
             self._unknown_since = {key: now}
         if now - self._unknown_since[key] < _GRACE_SEC:
             return Decision.PENDING, UNKNOWN
+        service = self._other_than_music()
+        if service != UNKNOWN:
+            # 창 제목이 늦게 바뀐 경우에 바로잡을 수 있도록 이 판정은 기억하지 않음
+            return (Decision.ALLOW if service in self._allowed else Decision.BLOCK), service
         # 구분 실패 → 가사가 안 나오는 것보다 보여 주는 쪽을 택함
         return Decision.ALLOW, UNKNOWN
 
@@ -145,6 +154,25 @@ class ServiceFilter:
         if not music_windows:
             return self._remember(key, OTHER)
         return UNKNOWN
+
+    def _other_than_music(self) -> str:
+        """확인되지 않은 재생이 유튜브 뮤직이 아닌 것이 분명하면 그 서비스, 아니면 UNKNOWN.
+
+        유튜브의 미리 보기(목록에서 마우스를 올리면 재생)나 다른 탭의 영상은 창 제목에 이름이 없다.
+        유튜브 뮤직 창이 비어 있거나 다른 곡을 표시 중이면 유튜브 뮤직의 재생이 아니라고 본다.
+        다만 유튜브 뮤직의 창 제목 형식이 바뀌어도 비어 보일 수 있으므로, 이번 실행에서
+        곡명을 확인한 적이 있거나 유튜브 창이 떠 있을 때만 그렇게 판단한다.
+        """
+        windows = [_normalize(t) for t in self._window_titles()]
+        songs = [_normalize(title) for (_, title, _), service in self._remembered.items()
+                 if service == YOUTUBE_MUSIC]
+        for window in windows:
+            if ("youtube music" in window and not _IDLE_MUSIC_TITLE.fullmatch(window)
+                    and not any(song in window for song in songs)):
+                return UNKNOWN   # 모르는 곡을 재생 중 — 지금 판별하려는 곡일 수 있음
+        if any("youtube" in w and "youtube music" not in w for w in windows):
+            return YOUTUBE
+        return OTHER if songs else UNKNOWN
 
     def _remember(self, key: tuple, service: str) -> str:
         """판정을 저장 (오래된 것부터 제거)"""

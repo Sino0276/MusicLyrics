@@ -104,7 +104,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 ### 핵심 설계 결정
 
 - **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함
-- **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**
+- **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**. 단, 유튜브 뮤직 창이 비어 있거나 이미 확인한 다른 곡을 표시 중이고, 유튜브 창이 떠 있거나 이번 실행에서 유튜브 뮤직을 확인한 적이 있으면 유튜브 뮤직이 아니라고 보고 허용 목록을 따름(유튜브 미리 보기 등)
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
