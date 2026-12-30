@@ -228,7 +228,7 @@ class LyricsFetcher(QObject):
         sources = [s for s in priority
                    if s in searches and (s != "genius" or self._cfg.genius_api_key)]
 
-        race = SearchRace()
+        race = SearchRace(track)
         for rank, source in enumerate(sources):
             race.start(source, source, rank, searches[source])
         singer = self._roman_singer(track, artist)

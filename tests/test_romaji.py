@@ -49,7 +49,7 @@ class RomajiTest(unittest.TestCase):
 class RaceTest(unittest.TestCase):
     def _choose(self, *plans) -> tuple[str, float]:
         """순위 순서로 (소스, 응답까지 초, 가사)를 시작해 (고른 소스, 걸린 시간)"""
-        race, started = SearchRace(), time.monotonic()
+        race, started = SearchRace(TrackInfo("曲", "歌手")), time.monotonic()
         for rank, (source, delay, lines) in enumerate(plans):
             race.start(source, source, rank, lambda d=delay, l=lines: time.sleep(d) or (
                 l and {"lrc_text": lrc(l), "plain_text": None}))

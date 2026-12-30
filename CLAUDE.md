@@ -119,6 +119,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원. `reset_offset`은 저장한 값을 지워 기본 오프셋으로 되돌림
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 단, 가수까지 확인한 결과(`TrackMatcher.is_verified` → 결과의 `verified`)가 소스 순서보다 먼저이고, 제목만 같은 결과뿐이면 1.5초까지 나머지 소스를 기다림. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only/추정한 곡명)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
+- **서버끼리 대조하기**: 한 번 보여 준 가사는 바꾸지 않음(사용자 결정). 가수를 확인하지 못한 싱크 가사는 `SearchRace._confirmed`가 다른 가사와 비교: 서로 다른 서버의 가사가 같으면(곡 길이를 알 때만) 나머지를 기다리지 않고, 가수까지 확인한 싱크 없는 가사와 다른 노래면 싱크 없는 가사를 고름. 한글 제목(커버 제외)인데 일본어 가사면 가수를 확인한 한국어 가사를 1.5초까지 기다림
 - **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리. 가수를 확인하지 못한 후보는 다른 언어로 부른 버전 표시(`Russian ver.` 등, `matching._TRANSLATED`)가 있거나 가사가 러시아어면 거절
 - **한글로 적힌 외국 가수**: 서버는 `아도`로 Ado를 찾지 못하므로, 가수만 한글이고 제목에는 한글이 없는 곡(커버 제외)은 로마자 이름으로도 동시에 검색(`LyricsFetcher._roman_singer`)
 - **영상 제목 속 곡명**: 따옴표·홍보 문구·커버 표시가 섞인 제목은 `song_guess.guess_songs`가 곡명을 추정하고, 첫 검색이 실패했을 때만 lrclib과 NetEase에서 다시 검색. 추정한 곡명은 짧고 흔해 동명이곡이 많으므로 판정은 더 엄격한 `GuessMatcher`를 사용. 새 제목 형태는 정규화 규칙(`normalizer.py`, 모든 곡의 첫 검색이 바뀜)보다 여기에 추가하고 `tests/test_song_guess.py`에 사례를 넣을 것
