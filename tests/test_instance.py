@@ -3,9 +3,11 @@ import subprocess
 import sys
 import unittest
 import uuid
+from unittest import mock
 
 from PySide6.QtTest import QTest
 
+import main
 from src.instance import InstanceServer, acquire_instance_lock
 from tests.support import qt_app
 
@@ -53,6 +55,19 @@ class InstanceTest(unittest.TestCase):
 
     def test_second_launch_opens_window(self):
         self.assertEqual(self._ask("show_running_instance"), (["show"], "True"))
+
+    def test_quit_option_does_not_start(self):
+        """설치 프로그램이 쓰는 --quit: 실행 중인 앱만 끝내고 결과를 종료 코드로 알림"""
+        for done, code in ((True, 0), (False, 1)):
+            with self.subTest(done), mock.patch.object(main, "QApplication"), mock.patch.object(main, "app_icon"), \
+                    mock.patch.object(main, "_use_own_taskbar_icon"), mock.patch.object(main.log, "setup"), \
+                    mock.patch.object(main, "quit_running_instance", return_value=done), \
+                    mock.patch.object(main, "acquire_instance_lock") as lock, \
+                    mock.patch.object(main.sys, "argv", ["LyricsOverlay.exe", "--quit"]):
+                with self.assertRaises(SystemExit) as end:
+                    main.main()
+                self.assertEqual(end.exception.code, code)
+                lock.assert_not_called()
 
     def test_restart_asks_to_quit(self):
         self.assertEqual(self._ask("quit_running_instance"), (["quit"], "True"))

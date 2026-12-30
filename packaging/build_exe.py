@@ -1,11 +1,14 @@
-"""배포용 실행 파일 만들기: python packaging/build_exe.py [--out 폴더]
+"""배포용 실행 파일 만들기: python packaging/build_exe.py [--out 폴더] [--installer]
 
 Python이 없는 PC에서도 실행되는 폴더를 만들고 zip으로 묶는다. (필요: pip install pyinstaller)
 pykakasi는 GPL이라 넣지 않는다. 없으면 드문 한자의 읽기만 빠진다.
+--installer를 붙이면 설치 파일도 만든다. (필요: winget install JRSoftware.InnoSetup)
 """
 import argparse
+import os
 import re
 import shutil
+import subprocess
 import tomllib
 from importlib.metadata import distribution, requires
 from pathlib import Path
@@ -57,10 +60,31 @@ def _write_licenses(folder: Path, packages: list[str]) -> None:
     (folder / "README.txt").write_text("\n".join(lines), encoding="utf-8")
 
 
+def _find_inno_setup() -> Path:
+    """설치 파일을 만드는 Inno Setup의 명령줄 도구. 현재 사용자용과 모든 사용자용 설치를 모두 확인"""
+    folders = [Path(os.environ["LOCALAPPDATA"], "Programs"), Path(os.environ["ProgramFiles(x86)"])]
+    for folder in folders:
+        compiler = folder / "Inno Setup 6" / "ISCC.exe"
+        if compiler.exists():
+            return compiler
+    raise SystemExit("Inno Setup 6이 없습니다: winget install JRSoftware.InnoSetup")
+
+
+def _build_installer(compiler: Path, out: Path, version: str) -> Path:
+    """만들어 둔 실행 파일 폴더로 설치 파일을 만듦"""
+    name = f"{NAME}-{version}-setup"
+    subprocess.run([compiler, "/Qp", f"/DVersion={version}", f"/DSourceDir={out / NAME}",
+                    f"/O{out}", f"/F{name}", ROOT / "packaging" / "installer.iss"], check=True)
+    return out / f"{name}.exe"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
-    out = parser.parse_args().out.resolve()
+    parser.add_argument("--installer", action="store_true")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    compiler = _find_inno_setup() if args.installer else None
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
     options = ["--noconfirm", "--clean", "--windowed", "--name", NAME,
@@ -77,8 +101,11 @@ def main() -> None:
     for leftover in (out / NAME / "_internal").glob("pykakasi*"):
         shutil.rmtree(leftover)   # 코드는 빠졌지만 버전 정보만 남음
     _write_licenses(out / NAME / "licenses", _bundled_packages(project))
-    archive = shutil.make_archive(str(out / f"{NAME}-{project['version']}-windows"), "zip", out, NAME)
-    print(f"완료: {archive} ({Path(archive).stat().st_size / 2**20:.0f}MB)")
+    made = [Path(shutil.make_archive(str(out / f"{NAME}-{project['version']}-windows"), "zip", out, NAME))]
+    if compiler:
+        made.append(_build_installer(compiler, out, project["version"]))
+    for file in made:
+        print(f"완료: {file} ({file.stat().st_size / 2**20:.0f}MB)")
 
 
 if __name__ == "__main__":

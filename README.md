@@ -126,7 +126,7 @@ src/
 │   └── sources/             # lrclib · musixmatch · netease · genius · azlyrics
 ├── sync/                    # 재생 위치 → 가사 라인 매핑 엔진
 └── ui/                      # 오버레이 · 메인 윈도우 · 트레이 · 단축키
-packaging/                   # 배포용 실행 파일(build_exe.py)과 앱 아이콘(make_icon.py) 만들기
+packaging/                   # 실행 파일·설치 파일(build_exe.py)과 앱 아이콘(make_icon.py) 만들기
 ```
 
 자세한 아키텍처와 신호 흐름은 [`CLAUDE.md`](CLAUDE.md)를 참고하세요.

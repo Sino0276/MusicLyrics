@@ -26,6 +26,9 @@ python -m unittest
 # 배포용 실행 파일(zip) 만들기 (약 2분, 필요: pip install pyinstaller)
 python packaging/build_exe.py
 
+# 설치 파일까지 만들기 (약 3분, 필요: winget install JRSoftware.InnoSetup)
+python packaging/build_exe.py --installer
+
 # 코어 모듈 빠른 검증 (UI 없이)
 python -c "from src.config import AppConfig; from src.sync.engine import SyncEngine; print('OK')"
 
@@ -169,6 +172,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
 - **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. pykakasi는 GPL이라 제외(없어도 동작해야 함). 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `main.py` 두 곳
+- **설치 파일**: `packaging/installer.iss`(Inno Setup 6, UTF-8 BOM 필요). 관리자 권한 없이 `%LOCALAPPDATA%\Programs\LyricsOverlay`에 설치. `AppId`를 바꾸면 기존 설치를 덮어쓰지 못하므로 바꾸지 말 것. 파일을 바꾸거나 지우기 전에 설치된 앱을 `--quit`으로 실행해 실행 중인 앱이 설정을 저장하고 끝나게 함(어느 폴더의 앱이든 끝남). 제거할 때 자동 실행은 그 폴더의 앱을 가리킬 때만 지우고, `~/.lyrics_overlay`는 남김
 - **로마자 표기**: `kana_romaji.py`의 표로 직접 변환. pykakasi는 드문 한자의 읽기에만 쓰므로 실행 파일에서도 로마자가 나옴
 - **앱 아이콘**: `packaging/app_icon.svg`(16~24px는 `app_icon_small.svg`)를 고친 뒤 `python packaging/make_icon.py`로 `src/ui/icons/app.ico`를 다시 만들 것. 코드에서는 `theme.app_icon()` 사용
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것

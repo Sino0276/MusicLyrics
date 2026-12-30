@@ -38,6 +38,9 @@ def main():
     app.setApplicationName("Lyrics Overlay")
     app.setApplicationVersion("0.1.0")
 
+    # --quit: 설치 프로그램이 파일을 바꾸거나 지우기 전에, 실행 중인 앱이 설정을 저장하고 끝나게 함
+    if "--quit" in sys.argv:
+        sys.exit(0 if quit_running_instance() else 1)
     # --restart: 기존 앱이 설정을 저장하고 끝난 뒤에 설정을 읽어 시작
     restarting = "--restart" in sys.argv
     if restarting and not quit_running_instance():
