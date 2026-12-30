@@ -2,7 +2,7 @@
 
 온라인 소스를 동시에 병렬 요청하고, 응답들 중 싱크(LRC) 가사를 1순위로 선택한다.
 싱크 가사가 여럿이면 source_priority 순서로, 하나도 없으면 plain 가사를 사용한다.
-실패한 검색도 캐시에 저장해 재시도를 줄인다.
+가사가 없는 곡도 캐시에 저장해 재시도를 줄인다. 서버가 답하지 못한 검색은 저장하지 않는다.
 """
 import logging
 import time
@@ -15,6 +15,7 @@ from PySide6.QtCore import QObject, Signal
 from src.media.base import TrackInfo
 from src.config import LyricsConfig
 from src.lyrics import cache as lyric_cache
+from src.lyrics.availability import SourceUnavailable, first_found
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
 from src.lyrics.matching import GuessMatcher, TrackMatcher, same_lyrics
@@ -38,6 +39,7 @@ _DURATION_WAIT_SEC = 10        # 저장된 가사를 다시 확인할 때 곡 �
 CHANGED = "changed"       # 새 가사로 바꿈
 SAME = "same"             # 저장된 가사와 같음
 NOT_FOUND = "not_found"   # 찾지 못해 저장된 가사를 그대로 둠
+UNAVAILABLE = "unavailable"   # 서버가 답하지 못함
 
 
 class LyricsFetcher(QObject):
@@ -46,6 +48,7 @@ class LyricsFetcher(QObject):
     lyrics_ready = Signal(str, list, str)   # track_id, [LrcLine], source
     plain_ready = Signal(str, str, str)     # track_id, plain_text, source
     fetch_failed = Signal(str)              # track_id
+    fetch_interrupted = Signal(str)         # track_id. 서버가 답하지 못해 가사가 있는지 알 수 없음
     refetched = Signal(str, str)            # track_id, 재검색 결과. 찾은 가사는 위 신호로 이어서 전달
 
     def __init__(self, cfg: LyricsConfig, parent=None):
@@ -96,8 +99,11 @@ class LyricsFetcher(QObject):
                 return
         elif not before["plain_text"] or not lyric_cache.is_recheck_due(track_id, _RECHECK_SEC):
             return
+        try:
+            found = self.search_online(normalize_artist(track.artist), normalize_title(track.title), track)
+        except SourceUnavailable:
+            return   # 확인하지 못했으므로 다음에 재생할 때 다시 시도
         lyric_cache.mark_checked(track_id)
-        found = self.search_online(normalize_artist(track.artist), normalize_title(track.title), track)
         lrc_text = found[1].get("lrc_text") if found else None
         if not lrc_text or not sync_quality(lrc_text) or lyric_cache.get(track_id) != before:
             return   # 찾지 못했거나, 검색하는 사이 가사가 바뀜
@@ -144,7 +150,7 @@ class LyricsFetcher(QObject):
                 return track_id, None, None, "none"
             return track_id, cached.get("lrc_text"), cached.get("plain_text"), cached["source"]
 
-        # 실패 결과도 캐시에 저장 (10분 TTL 후 재시도 허용)
+        # 가사가 없다는 결과도 캐시에 저장 (10분 TTL 후 재시도 허용). 서버가 답하지 못하면 예외로 끝나 저장하지 않음
         source, lrc_text, plain_text = self._search(track) or ("none", None, None)
         lyric_cache.put(track_id, source, lrc_text, plain_text)
         # 검색하는 사이 사용자가 가사를 직접 골랐으면 그 가사를 사용
@@ -157,7 +163,10 @@ class LyricsFetcher(QObject):
         """다시 검색해 저장된 가사를 바꿈. (재검색 결과, 찾은 가사) 반환"""
         track_id = track.track_id()
         before = lyric_cache.get(track_id)
-        found = self._search(track)
+        try:
+            found = self._search(track)
+        except SourceUnavailable:
+            return UNAVAILABLE, None
         if found and not (sync_quality(found[1] or "") or (found[2] or "").strip()):
             found = None   # 읽을 수 없는 가사로 바꾸지 않음
         now = lyric_cache.get(track_id)
@@ -187,6 +196,7 @@ class LyricsFetcher(QObject):
                       fallbacks: bool = True) -> Optional[tuple[str, dict]]:
         """온라인 소스를 동시에 검색해 (소스, 결과) 반환. 없으면 None.
 
+        찾지 못했는데 답하지 못한 서버가 있으면 SourceUnavailable.
         순위: 설정한 소스 순서 → 제목 속 정보로 재검색 → azlyrics. 싱크 가사를 우선하고,
         얼마나 기다릴지는 SearchRace가 정한다. fallbacks=False면 주어진 검색어로만 찾는다.
         """
@@ -227,8 +237,12 @@ class LyricsFetcher(QObject):
                 race.start("azlyrics", "azlyrics", _LAST_RANK, lambda: azlyrics.fetch(artist, title))
 
             choice = race.choice()
-            if choice or not race.wait():
+            if choice:
                 return choice
+            if not race.wait():
+                if race.interrupted:
+                    raise SourceUnavailable()
+                return None
 
     @staticmethod
     def _fallback_searches(track: TrackInfo, artist: str, title: str,
@@ -243,8 +257,9 @@ class LyricsFetcher(QObject):
             # 커버곡 제목에 박힌 원곡 정보로 재검색 (버추얼 유튜버 커버 등)
             #   예: "무희 (vaundy) / 아오쿠모 린 cover" → 아티스트=vaundy, 곡명=무희
             # 아티스트가 한글 음차라 불일치할 때는 곡명만으로 검색
-            return (search.fetch(normalize_artist(cover_src[0]), cover_src[1], "", track.duration)
-                    or search.search_by_title(cover_src[1]))
+            return first_found(
+                lambda: search.fetch(normalize_artist(cover_src[0]), cover_src[1], "", track.duration),
+                lambda: search.search_by_title(cover_src[1]))
 
         def _by_embedded_artist():
             # 제목이 "아티스트 - 곡명" 형식 (YouTube 채널명이 artist로 잡히는 경우)
@@ -314,6 +329,9 @@ class LyricsFetcher(QObject):
         """스레드 풀 콜백 — Qt Signal 발행 (크로스스레드 안전). 어떤 경우든 결과를 알림"""
         try:
             _, lrc_text, plain_text, source = future.result()
+        except SourceUnavailable:
+            self.fetch_interrupted.emit(track_id)
+            return
         except Exception:
             log.exception("가사 검색 오류")
             # 예상하지 못한 오류 — "검색 중"에 머물지 않도록 실패로 알림

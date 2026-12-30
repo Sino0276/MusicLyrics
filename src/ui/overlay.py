@@ -220,6 +220,10 @@ class LyricsOverlay(QWidget):
         """가사 없음 상태 표시. hint는 아래에 작게 덧붙일 안내"""
         self.lyrics_view.show_message(tr("lyrics_not_found"), "error", hint)
 
+    def set_unavailable(self, message: str, hint: str):
+        """서버에 연결하지 못해 다시 찾기를 기다리는 상태 표시"""
+        self.lyrics_view.show_message(message, "muted", hint)
+
     def reload_config(self):
         """설정을 되돌렸을 때 위치, 크기, 투명도, 클릭 투과를 다시 적용 (모양은 apply_style)"""
         self.set_size(self._cfg.width, self._cfg.height)

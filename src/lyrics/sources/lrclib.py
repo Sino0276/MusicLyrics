@@ -8,6 +8,7 @@ from typing import Optional
 import requests
 
 from src.log import describe
+from src.lyrics.availability import SourceUnavailable, first_found, raise_if_temporary
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
 from src.lyrics.race import run_in_background
@@ -65,6 +66,7 @@ class LrclibSearch:
         """
         싱크 가사(LRC) 우선 반환. 없으면 plain_text.
         반환값: {"lrc_text": str|None, "plain_text": str|None, "source": "lrclib"}
+        서버가 답하지 못하면 SourceUnavailable (아래 검색들도 같음)
         """
         params = {"artist_name": artist, "track_name": title}
         if album:
@@ -77,13 +79,15 @@ class LrclibSearch:
             if resp.status_code == 404:
                 # 아티스트 메타 불일치 대비 제목만으로도 검색. 대부분 필요하므로 함께 요청해 둠
                 self._request("/search", {"track_name": title})
-                return (self._search({"artist_name": artist, "track_name": title})
-                        or self.search_by_title(title))
+                return first_found(lambda: self._search({"artist_name": artist, "track_name": title}),
+                                   lambda: self.search_by_title(title))
             resp.raise_for_status()
             found = _to_candidates([resp.json()])
             return self._in_japanese(found[0], found, self._matcher).data if found else None
         except Exception as e:
-            log.warning("lrclib 조회 실패: %s", describe(e))
+            if not isinstance(e, SourceUnavailable):   # 위 검색의 실패는 이미 기록됨
+                log.warning("lrclib 조회 실패: %s", describe(e))
+            raise_if_temporary(e)
             return None
 
     def search_by_title(self, title: str) -> Optional[dict]:
@@ -92,8 +96,10 @@ class LrclibSearch:
 
     def search_guess(self, artist: str, title: str, by_title: bool, matcher: TrackMatcher) -> Optional[dict]:
         """추정한 가수와 곡명으로 검색. by_title이면 제목만으로도 확인"""
-        found = self._search({"artist_name": artist, "track_name": title}, matcher)
-        return found or (self._search({"track_name": title}, matcher) if by_title else None)
+        queries = [{"artist_name": artist, "track_name": title}]
+        if by_title:
+            queries.append({"track_name": title})
+        return first_found(*(lambda q=query: self._search(q, matcher) for query in queries))
 
     def _request(self, path: str, params: dict) -> Future:
         """요청 시작. 이미 보낸 요청이면 그 응답을 사용"""
@@ -112,6 +118,7 @@ class LrclibSearch:
             candidates = _to_candidates(resp.json())
         except Exception as e:
             log.warning("lrclib 검색 실패: %s", describe(e))
+            raise_if_temporary(e)
             return None
         matcher = matcher or self._matcher
         chosen = matcher.choose(candidates)

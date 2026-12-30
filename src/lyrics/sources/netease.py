@@ -35,7 +35,9 @@ def warm_up() -> None:
 def _search(provider, artist: str, title: str) -> list[Candidate]:
     """곡 검색 (가사는 포함되지 않음)"""
     params = {"limit": _LIMIT, "type": 1, "offset": 0, "s": f"{artist} {title}".strip()}
-    body = provider.session.get(provider.API_ENDPOINT_METADATA, params=params).json()
+    response = provider.session.get(provider.API_ENDPOINT_METADATA, params=params)
+    response.raise_for_status()
+    body = response.json()
     if body.get("code", 200) != 200:
         raise PermissionError("NetEase 요청 거부")
     return [_to_candidate(s) for s in (body.get("result") or {}).get("songs") or []]
@@ -52,7 +54,7 @@ def load_lyrics(candidate: Candidate) -> Optional[dict]:
 
 
 def fetch(artist: str, title: str, matcher: TrackMatcher) -> Optional[dict]:
-    """NetEase에서 싱크 가사 조회. 미설치/타임아웃/실패 시 None."""
+    """NetEase에서 싱크 가사 조회. 미설치이거나 맞는 곡이 없으면 None"""
     try:
         provider = _synced.provider(_load)
     except ImportError:

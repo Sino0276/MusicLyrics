@@ -5,6 +5,7 @@ from unittest import mock
 
 from src.config import LyricsConfig
 from src.lyrics import cache, fetcher as fetcher_module
+from src.lyrics.availability import SourceUnavailable
 from src.lyrics.fetcher import LyricsFetcher
 from src.lyrics.matching import RULES_VERSION
 from src.lyrics.normalizer import extract_cover_source
@@ -43,7 +44,10 @@ RACES = [
     ("모두 실패한 뒤에만 azlyrics", {"azlyrics": (.2, plain("z")), "netease": (.3, None)},
      ("azlyrics", "z"), .5, 1.0, ()),
     ("오류는 실패로 처리", {"netease": (.1, RuntimeError), "lrclib": (.1, RuntimeError)}, None, .1, .8, ()),
-    ("응답이 없으면 10초에 포기", {"netease": (14, None)}, None, 9.9, 10.7, ()),
+    ("응답이 없으면 10초에 포기", {"netease": (14, None)}, "답 없음", 9.9, 10.7, ()),
+    ("서버가 답하지 못해도 다른 결과를 사용", {"netease": (0, SourceUnavailable), "lrclib": (.1, synced("l"))},
+     ("lrclib", "l"), .1, .8, ()),
+    ("하나라도 답하지 못하면 가사가 없다고 하지 않음", {"musixmatch": (.1, SourceUnavailable)}, "답 없음", .1, .8, ()),
 ]
 
 
@@ -59,8 +63,8 @@ class FakeSources:
             self.called.setdefault(title, []).append(source)
             delay, result = self.plans.get(title, {}).get(source, (0, None))
             time.sleep(delay)
-            if result is RuntimeError:
-                raise RuntimeError
+            if isinstance(result, type):
+                raise result
             return result
         return _fetch
 
@@ -102,7 +106,10 @@ class SearchOnlineTest(FetcherCase):
         """(결과, 걸린 시간)"""
         self.sources.plans[title] = plan
         started = time.monotonic()
-        found = self.fetcher.search_online(ARTIST, title, TrackInfo(title, ARTIST))
+        try:
+            found = self.fetcher.search_online(ARTIST, title, TrackInfo(title, ARTIST))
+        except SourceUnavailable:
+            return "답 없음", time.monotonic() - started
         elapsed = time.monotonic() - started
         return found and (found[0], found[1]["lrc_text"] or found[1]["plain_text"]), elapsed
 
@@ -153,7 +160,7 @@ class NotificationTest(FetcherCase):
     def setUp(self):
         super().setUp()
         self.log = []
-        for name in ("lyrics_ready", "plain_ready", "fetch_failed"):
+        for name in ("lyrics_ready", "plain_ready", "fetch_failed", "fetch_interrupted"):
             record(self.log, name, getattr(self.fetcher, name))
 
     def _fetch(self, title="곡") -> str:
@@ -171,6 +178,19 @@ class NotificationTest(FetcherCase):
     def test_not_found(self):
         self.assertEqual(self._fetch(), "fetch_failed")
         self.assertEqual(cache.get("a::곡")["source"], "none")
+
+    def test_unavailable_is_not_saved_as_missing(self):
+        """서버가 답하지 못하면 "가사 없음"으로 저장하지 않아, 서버가 돌아오면 바로 찾음"""
+        self.sources.plans["곡"] = {"lrclib": (0, SourceUnavailable)}
+        self.assertEqual(self._fetch(), "fetch_interrupted")
+        self.assertIsNone(cache.get("a::곡"))
+        record(log := [], "refetched", self.fetcher.refetched)
+        self.fetcher.refetch_async(TrackInfo("곡", ARTIST))
+        self.assertTrue(wait_until(lambda: log))
+        self.assertEqual(log[0][2], "unavailable")
+        self.assertIsNone(cache.get("a::곡"))
+        self.sources.plans["곡"] = {"lrclib": (0, synced("[00:01.00]a"))}
+        self.assertEqual(self._fetch(), "lyrics_ready")
 
     def test_unexpected_error(self):
         """예상하지 못한 오류로 끝나도 "검색 중"에 머물지 않음"""
@@ -267,6 +287,8 @@ class NotificationTest(FetcherCase):
     def test_review_not_finished_keeps_lyrics(self):
         """찾지 못하거나 로마자 표기라 비교할 수 없으면 가사를 두고 일주일 뒤에 다시 확인"""
         romanized = synced("[00:01.00]cheoeum jeojangdoen noraeui gasa")
+        self.assertEqual(self._review(SourceUnavailable), (self.OLD, True))
+        self.assertTrue(cache.is_review_due("a::곡", 7 * 86400))   # 확인하지 못했으면 다음 재생 때 다시 확인
         for found in (None, plain("싱크 없는 가사"), romanized):
             with self.subTest(found=found):
                 self.assertEqual(self._review(found), (self.OLD, True))

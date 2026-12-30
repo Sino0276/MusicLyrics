@@ -8,6 +8,7 @@ import requests
 
 from src.config import LyricsConfig
 from src.lyrics import cache, fetcher as fetcher_module
+from src.lyrics.availability import SourceUnavailable
 from src.lyrics.fetcher import LyricsFetcher
 from src.lyrics.matching import TrackMatcher
 from src.lyrics.sources import azlyrics, genius
@@ -32,7 +33,9 @@ class FakeServers:
         self.netease: dict = {}
         self.netease_lyrics: dict = {}
         self.musixmatch: list = []
+        self.musixmatch_status = 200
         self.lrclib_down = False
+        self.lrclib_status = 200
 
     def get(self, _session, url, params=None, **_kwargs):
         response = requests.Response()
@@ -41,7 +44,9 @@ class FakeServers:
         if "lrclib" in url:
             if self.lrclib_down:
                 raise requests.ConnectionError()
-            if url.endswith("/get"):
+            if self.lrclib_status != 200:
+                response.status_code, body = self.lrclib_status, {}
+            elif url.endswith("/get"):
                 response.status_code, body = 404, {}
             else:
                 body = self.lrclib
@@ -56,7 +61,8 @@ class FakeServers:
                 content = {"track_list": self.musixmatch}
             else:
                 content = {"subtitle": {"subtitle_body": ENGLISH}}
-            body = {"message": {"header": {"status_code": 200}, "body": content}}
+            status = 200 if "token.get" in url else self.musixmatch_status
+            body = {"message": {"header": {"status_code": status}, "body": content}}
         response._content = json.dumps(body).encode()
         return response
 
@@ -110,7 +116,29 @@ class SearchTest(ServerCase):
 
     def test_netease_request_denied(self):
         self.servers.netease = {"code": 405, "msg": "x"}
+        with self.assertRaises(SourceUnavailable):
+            self._search("A", "B")
+        self.servers.lrclib = [lrclib_item("A", "B", ENGLISH)]
+        self.assertEqual(self._search("A", "B"), ("lrclib", ENGLISH))
+
+    def test_no_answer_is_not_missing_lyrics(self):
+        """거절·서버 오류·연결 끊김만 구분하고, 기다려도 같은 오류는 가사 없음으로 처리"""
+        for status in (403, 429, 503):
+            with self.subTest(status), self.assertRaises(SourceUnavailable):
+                self.servers.lrclib_status = status
+                self._search("A", "B")
+            self.assertIsNone(cache.get("a::b"))
+        self.servers.lrclib_status = 400
         self.assertEqual(self._search("A", "B"), ("none", None))
+        cache.clear_all()
+        self.servers.lrclib_status, self.servers.lrclib_down = 200, True
+        with self.assertRaises(SourceUnavailable):
+            self._search("A", "B")
+
+    def test_musixmatch_request_denied(self):
+        self.servers.musixmatch_status = 401
+        with self.assertRaises(SourceUnavailable):
+            self._search("A", "B")
 
     def test_musixmatch(self):
         other = {"track": {"track_id": 1, "track_name": "Song", "artist_name": "Other", "track_length": 100}}

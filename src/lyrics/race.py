@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Callable, Hashable, Optional
 
+from src.lyrics.availability import SourceUnavailable
 from src.lyrics.lrc_parser import parse_lrc
 from src.lyrics.romaji import is_japanese_version, is_romaji
 
@@ -68,13 +69,14 @@ class SearchRace:
         self._arrived: queue.Queue = queue.Queue()
         self._pending: dict[Hashable, _Entry] = {}
         self._done: dict[Hashable, _Entry] = {}
+        self.interrupted = False   # 답을 받지 못한 검색이 있어, 찾지 못했어도 가사가 없다고 할 수 없음
 
     def start(self, key: Hashable, source: str, rank: int,
               search: Callable[[], Optional[dict]]) -> None:
         """검색 시작. 결과는 {"lrc_text", "plain_text"} 또는 None"""
         self._pending[key] = _Entry(source, rank, time.monotonic())
         run_in_background(search).add_done_callback(
-            lambda f: self._arrived.put((key, None if f.exception() else f.result())))
+            lambda f: self._arrived.put((key, f.exception(), None if f.exception() else f.result())))
 
     def is_pending(self, *keys: Hashable) -> bool:
         """주어진 검색 중 아직 끝나지 않은 것이 있는지"""
@@ -89,10 +91,13 @@ class SearchRace:
         if not self._pending:
             return False
         try:
-            key, result = self._arrived.get(timeout=_CHECK_SEC)
+            key, error, result = self._arrived.get(timeout=_CHECK_SEC)
         except queue.Empty:
-            self._pending = {k: e for k, e in self._pending.items() if e.age() < GIVE_UP}
+            waiting = {k: e for k, e in self._pending.items() if e.age() < GIVE_UP}
+            self.interrupted |= len(waiting) < len(self._pending)
+            self._pending = waiting
         else:
+            self.interrupted |= isinstance(error, SourceUnavailable)
             entry = self._pending.pop(key, None)
             if entry:
                 entry.result = result

@@ -5,6 +5,7 @@ import requests
 from typing import Optional
 
 from src.log import describe
+from src.lyrics.availability import raise_if_temporary
 from src.lyrics.matching import Candidate, TrackMatcher
 
 log = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ def fetch(artist: str, title: str, api_key: str, matcher: TrackMatcher) -> Optio
         hits = resp.json().get("response", {}).get("hits", [])
     except Exception as e:
         log.warning("genius 검색 실패: %s", describe(e))
+        raise_if_temporary(e)
         return None
 
     chosen = matcher.choose(
@@ -86,4 +88,5 @@ def _scrape_lyrics(session: requests.Session, url: str) -> Optional[str]:
         return "\n".join(parts).strip()
     except Exception as e:
         log.warning("genius 가사 읽기 실패: %s", describe(e))
+        raise_if_temporary(e)
         return None

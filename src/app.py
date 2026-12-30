@@ -21,7 +21,7 @@ from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
 from src.lyrics import cache as lyric_cache
 from src.lyrics.candidates import CandidateSearch
-from src.lyrics.fetcher import CHANGED, NOT_FOUND, LyricsFetcher
+from src.lyrics.fetcher import CHANGED, NOT_FOUND, UNAVAILABLE, LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
@@ -40,6 +40,8 @@ _logger = logging.getLogger(__name__)
 
 # 곡이 끝나기 이만큼 전에 다음 곡 검색을 준비 (초)
 _PREPARE_BEFORE_END_SEC = 20
+# 서버가 답하지 못했을 때 다시 찾기까지의 시간 (초). 거절한 서버에 부담을 주지 않게 점점 늘리고, 마지막 값을 되풀이
+_RETRY_SEC = (30, 60, 120, 300)
 
 
 class AppController(QObject):
@@ -84,6 +86,13 @@ class AppController(QObject):
         self._save_timer.timeout.connect(self._save)
         self._history = SettingsHistory(config)   # 설정 되돌리기
 
+        # 서버가 답하지 못한 곡을 잠시 뒤 다시 검색
+        self._is_playing = True
+        self._retries = 0   # 이 곡을 다시 찾은 횟수
+        self._retry_timer = QTimer()
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._retry_fetch)
+
         self._wire_signals()
 
     def _wire_signals(self):
@@ -95,6 +104,7 @@ class AppController(QObject):
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
         self._fetcher.fetch_failed.connect(self._on_fetch_failed)
+        self._fetcher.fetch_interrupted.connect(self._on_fetch_interrupted)
         self._fetcher.refetched.connect(self._on_refetched)
         # 오버레이 드래그 이동/리사이즈 완료 → 설정 창 스핀박스 동기화
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
@@ -118,6 +128,7 @@ class AppController(QObject):
 
     def quit(self):
         self._tick_timer.stop()
+        self._retry_timer.stop()
         self._hotkeys.unregister_all()
         self._fetcher.shutdown()
         self._translator.shutdown()
@@ -146,6 +157,7 @@ class AppController(QObject):
         self._current_track = track
         self._current_lines = []
         self._next_prepared = False
+        self._stop_retrying()
         self._sync.clear()
 
         self._overlay.set_track(track.title, track.artist)
@@ -161,12 +173,14 @@ class AppController(QObject):
 
     def _start_fetch(self, track: TrackInfo):
         """가사 검색 시작 — 오버레이 표시 상태에서만 호출"""
+        self._retry_timer.stop()   # 지금 찾으므로 예약한 검색은 필요 없음
         self._overlay.set_searching()
         self._main_window.show_lyrics_message(tr("status_fetching"), "muted")
         self._fetcher.fetch_async(track)
         self._main_window.set_status(tr("status_fetching"))
 
     def _on_playback_changed(self, is_playing: bool):
+        self._is_playing = is_playing
         self._overlay.set_paused(not is_playing)
 
     def _on_service_changed(self, service: str):
@@ -185,6 +199,7 @@ class AppController(QObject):
         self._current_track_id = None
         self._current_track = None
         self._current_lines = []
+        self._stop_retrying()
         self._sync.clear()
         self._overlay.set_idle()
         self._main_window.set_service_warning(False)
@@ -262,12 +277,41 @@ class AppController(QObject):
         self._overlay.set_no_lyrics(hint)
         self._main_window.show_lyrics_message(tr("lyrics_not_found"), "error", hint)
 
+    def _on_fetch_interrupted(self, track_id: str):
+        """서버가 답하지 못함 — 가사가 없다고 하지 않고 잠시 뒤 다시 검색"""
+        if track_id != self._current_track_id or self._sync.has_lyrics():
+            return
+        message, hint = tr("lyrics_unavailable"), tr("lyrics_unavailable_hint")
+        self._main_window.set_status(message)
+        self._overlay.set_unavailable(message, hint)
+        self._main_window.show_lyrics_message(message, "muted", hint)
+        self._retry_timer.start(_RETRY_SEC[min(self._retries, len(_RETRY_SEC) - 1)] * 1000)
+
+    def _retry_fetch(self):
+        """답을 받지 못한 곡을 다시 검색. 화면의 안내는 결과가 나올 때까지 그대로 둠"""
+        if self._current_track is None or self._sync.has_lyrics():
+            return
+        if not self._overlay.isVisible():
+            return   # 오버레이를 다시 켤 때 검색함
+        if not self._is_playing:
+            self._retry_timer.start()   # 멈춰 둔 동안에는 요청하지 않음
+            return
+        self._retries += 1
+        self._fetcher.fetch_async(self._current_track)
+
+    def _stop_retrying(self):
+        """곡이 바뀌거나 멈추면 예약한 검색을 취소"""
+        self._retry_timer.stop()
+        self._retries = 0
+
     def _on_refetched(self, track_id: str, outcome: str):
         """재검색 완료 — 가사가 바뀌었으면 이전 가사에 맞춘 오프셋을 지움"""
         if outcome == CHANGED:
             self._forget_offset(track_id)
         elif outcome == NOT_FOUND and not self._sync.has_lyrics():
             self._on_fetch_failed(track_id)
+        elif outcome == UNAVAILABLE:
+            self._on_fetch_interrupted(track_id)
         self._report(track_id, f"lib_refetch_{outcome}", f"notice_refetch_{outcome}")
 
     def _report(self, track_id: str, library_key: str, notice_key: str):

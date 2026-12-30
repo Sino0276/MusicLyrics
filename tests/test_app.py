@@ -57,6 +57,7 @@ class AppCase(CacheCase):
 
     @staticmethod
     def _close(app: AppController):
+        app._retry_timer.stop()
         app._save_timer.stop()   # 끝난 검사의 설정이 나중에 저장되지 않게 함
         app._translator.shutdown()
         app._overlay.hide()
@@ -345,6 +346,58 @@ class AppTest(AppCase):
         self.app._on_lyrics_ready(track_id, [LrcLine(0, "가사")], "lrclib")
         self.assertFalse(any("Ctrl+Alt+P" in text for text in self._overlay_texts()))
 
+    def test_searches_again_when_servers_do_not_answer(self):
+        """서버가 답하지 못하면 안내하고, 점점 간격을 늘려 다시 검색. 곡이 바뀌면 취소"""
+        track = self._play("곡")
+        timer, fetch = self.app._retry_timer, self.fetcher.fetch_async
+        for seconds in (30, 60, 120, 300, 300):
+            fetch.reset_mock()
+            self.app._on_fetch_interrupted(track.track_id())
+            self.assertEqual((timer.isActive(), timer.interval()), (True, seconds * 1000))
+            self.assertIn(tr("lyrics_unavailable"), self.overlay.lyrics_view.message())
+            timer.stop()
+            self.app._retry_fetch()
+            fetch.assert_called_once_with(track)
+        self.app._on_fetch_interrupted(track.track_id())
+        self._play("다음 곡")
+        self.assertFalse(timer.isActive())
+        self.app._on_fetch_interrupted(track.track_id())   # 지난 곡의 늦은 결과
+        self.assertFalse(timer.isActive())
+        self.app._on_fetch_interrupted("가수::다음 곡")
+        self.assertEqual(timer.interval(), 30_000)
+
+    def test_does_not_search_again_when_not_needed(self):
+        """멈춰 둔 동안에는 미루고, 오버레이를 껐거나 가사를 직접 골랐으면 하지 않음"""
+        track = self._play("곡")
+        timer, fetch = self.app._retry_timer, self.fetcher.fetch_async
+        self.app._on_fetch_interrupted(track.track_id())
+        timer.stop()
+        fetch.reset_mock()
+        self.app._on_playback_changed(False)
+        self.app._retry_fetch()
+        self.assertTrue(timer.isActive())
+        self.app._on_playback_changed(True)
+        timer.stop()
+        self.overlay.hide()
+        self.app._retry_fetch()
+        self.overlay.show()
+        self.app._on_lyrics_ready(track.track_id(), [LrcLine(0, "가사")], "netease")
+        self.app._retry_fetch()
+        self.app._on_fetch_interrupted(track.track_id())   # 고른 뒤에 도착한 결과가 가사를 가리지 않음
+        self.assertFalse(timer.isActive())
+        self.assertNotIn(tr("lyrics_unavailable"), self.overlay.lyrics_view.message() or "")
+        fetch.assert_not_called()
+
+    def test_refetch_without_answer(self):
+        """재검색에서 서버가 답하지 못하면 가사가 없는 곡만 다시 찾음"""
+        track = self._play("곡")
+        self.app._on_refetched(track.track_id(), "unavailable")
+        self.assertTrue(self.app._retry_timer.isActive())
+        self._play("다른 곡")
+        self.app._on_lyrics_ready("가수::다른 곡", [LrcLine(0, "가사")], "netease")
+        self.app._on_refetched("가수::다른 곡", "unavailable")
+        self.assertFalse(self.app._retry_timer.isActive())
+
     def test_results_are_shown_without_main_window(self):
         track_id = self._play("곡").track_id()
         self.app.use_lyrics(track_id, {"lrc_text": "[00:01.00]x", "plain_text": None, "source": "netease"})
@@ -456,6 +509,8 @@ class WindowNotOpenedTest(AppCase):
             "번역 없는 다음 곡": lambda: (self._lyrics("가", True), self.app._on_thumbnail(png()), self._lyrics("나")),
             "싱크 없는 가사": lambda: self.app._on_plain_ready(self._play("다").track_id(), "첫 줄\n둘째 줄", "genius"),
             "가사 없음": lambda: (self._lyrics("가"), self.app._on_fetch_failed(self._play("라").track_id())),
+            "서버가 답하지 않음": lambda: (
+                self._lyrics("가"), self.app._on_fetch_interrupted(self._play("라").track_id())),
             "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
             "구분 실패": lambda: (self.app._on_service_changed("unknown"), self._lyrics("가")),
             "트레이에서 테마 변경": lambda: (

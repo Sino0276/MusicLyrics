@@ -11,6 +11,7 @@ from typing import Callable, Optional
 from requests.adapters import HTTPAdapter
 
 from src.log import describe
+from src.lyrics.availability import raise_if_temporary
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, TrackMatcher
 
@@ -50,7 +51,7 @@ def fetch_synced(
     matcher: TrackMatcher,
     source_name: str,
 ) -> Optional[dict]:
-    """후보 검색 → 선택 → 싱크(LRC) 가사 받기. 실패/맞는 곡 없음은 None."""
+    """후보 검색 → 선택 → 싱크(LRC) 가사 받기. 맞는 곡이 없으면 None, 서버가 답하지 못하면 SourceUnavailable"""
     try:
         for candidate in matcher.ranked(search())[:_MAX_TRIES]:
             lrc = get_lrc(candidate)
@@ -60,4 +61,5 @@ def fetch_synced(
                 return {"lrc_text": lrc, "plain_text": None, "source": source_name}
     except Exception as e:
         log.warning("%s 검색 실패: %s", source_name, describe(e))
+        raise_if_temporary(e)
     return None

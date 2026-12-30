@@ -61,6 +61,7 @@ src/
 │   ├── translators/         # 번역 서비스 (deepl, claude, google) — 선택한 서비스부터 PROVIDERS 순서로 자동 전환
 │   ├── fetcher.py           # LyricsFetcher: ThreadPoolExecutor로 비동기 패치
 │   ├── candidates.py        # CandidateSearch: 가사 직접 고르기용 후보 검색 (버리지 않고 정렬만)
+│   ├── availability.py      # SourceUnavailable: 서버가 답하지 못한 검색을 "가사 없음"과 구분
 │   ├── race.py              # SearchRace: 동시 검색 결과 중 무엇을 언제 보여 줄지 결정 (대기 시간 상수)
 │   └── sources/
 │       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, 연결 재사용)
@@ -105,6 +106,7 @@ LyricsFetcher(ThreadPool)
   lyrics_ready   →  SyncEngine.load_lrc   (싱크 가사)
   plain_ready    →  SyncEngine.load_plain  (plain 가사)
   fetch_failed   →  Overlay.set_no_lyrics
+  fetch_interrupted → Overlay.set_unavailable, 잠시 뒤 다시 검색
 
 QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Overlay.update_state
 ```
@@ -122,6 +124,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외
 - **옛 가사 다시 확인**: 엉뚱한 곡을 받아들이던 판정 규칙을 고치면 `matching.RULES_VERSION`을 올릴 것. 이전 버전으로 저장한 싱크 가사는 재생할 때 배경에서 다시 검색해 **다른 노래의 가사였을 때만** 교체(`LyricsFetcher._recheck`, `same_lyrics`). 같은 노래면 번역과 오프셋을 유지하도록 그대로 두고 다시 확인하지 않음. 찾지 못했거나 새 가사만 로마자·영어라 비교할 수 없으면 그대로 두고 7일 뒤 재시도. 곡 길이를 모르면 확인하지 않음
 - **일본어 가사를 로마자보다 우선**: 고른 가사가 로마자면(`romaji.is_romaji`) 같은 노래의 일본어 가사를 lrclib에서 더 찾고(`LrclibSearch._in_japanese`, 최대 2초), 다른 소스의 일본어 가사도 기다림(`race.py`). 같은 노래인지는 가나 부분의 소리로 확인하므로 가수·제목 표기가 달라도 되지만, 곡 길이는 로마자 가사만큼 맞아야 함. 로마자로 저장된 곡은 재생할 때 확인하고(이후 7일마다) 일본어 가사를 찾으면 교체(`_recheck`)
+- **서버가 답하지 못한 검색**: 소스는 연결 끊김·거절(403, 429, 5xx 등)이면 None 대신 `raise_if_temporary(e)`로 `SourceUnavailable`을 일으키고, 검색을 이어서 시도할 때는 `or` 대신 `first_found`를 쓸 것. 다른 소스에서도 찾지 못했으면 "가사 없음"으로 저장하지 않고, 재생 중이면 30초·1분·2분·5분(이후 5분마다) 뒤 다시 검색(`AppController._retry_fetch`). azlyrics는 자주 막히는 최후 수단이라 제외
 - **서버 요청 제한**: lrclib과 NetEase는 짧은 시간에 수십 번 요청하면 거절함(429 등). 저장된 곡 전체를 한꺼번에 다시 검색하지 말 것
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
