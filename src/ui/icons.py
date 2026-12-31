@@ -25,6 +25,12 @@ GLYPHS = {
     "close": "\uE711",
     "grip": "\uE76F",
     "log": "\uE8A5",
+    "overlay": "\uE7B3",
+    "lock": "\uE72E",
+    "offset": "\uE916",
+    "quit": "\uE7E8",
+    "submenu": "\uE76C",
+    "check": "\uE73E",
 }
 
 

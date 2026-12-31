@@ -68,8 +68,6 @@
   "hk_offset_plus": "同期オフセット +100ms",
   "hk_offset_minus": "同期オフセット -100ms",
   "hk_offset_reset": "同期オフセットをリセット",
-  "tray_toggle_overlay": "オーバーレイ表示切替",
-  "tray_click_through": "位置のロック/解除",
   "tray_open_settings": "設定を開く",
   "tray_quit": "終了",
   "lyrics_not_found": "歌詞が見つかりません",

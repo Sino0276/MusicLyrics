@@ -15,6 +15,7 @@ COLUMN_WIDTH = 720     # 이름과 버튼이 멀어지지 않도록 창을 넓�
 _ROW_HEIGHT = 48
 _HINT_ROW_HEIGHT = 56   # 설명이 있는 줄
 _ROW_PADDING = 16
+TOGGLE_SIZE = QSize(40, 24)
 _TOGGLE_MS = 160
 _SHADE_HEIGHT = 24
 
@@ -170,13 +171,26 @@ def leave_undo_to_window(page: QWidget):
             widget.installEventFilter(guard)
 
 
+def paint_toggle(p: QPainter, area: QRectF, position: float, checked: bool, pressed: bool = False):
+    """스위치 그림 (메뉴와 함께 사용). position은 손잡이의 위치 (0: 꺼짐, 1: 켜짐)"""
+    colors = theme.colors()
+    track = QColor(colors.accent if checked else colors.dim)
+    p.setPen(Qt.NoPen)
+    p.setBrush(track)
+    p.drawRoundedRect(area, 12, 12)
+    # 강조색이 흰색에 가까우면 손잡이가 묻히므로 바탕색으로 칠함
+    p.setBrush(QColor("white" if theme.contrast("#ffffff", track.name()) > 1.3 else colors.background))
+    grow = 4 if pressed else 0   # 누르는 순간 손잡이가 길어져 반응을 알림
+    p.drawRoundedRect(QRectF(area.x() + 4 + (16 - grow) * position, area.y() + 4, 16 + grow, 16), 8, 8)
+
+
 class ToggleSwitch(QAbstractButton):
     """켜고 끄는 스위치. Tab으로 옮겨 가 스페이스로도 바꿀 수 있음"""
 
     def __init__(self, checked: bool = False, parent=None):
         super().__init__(parent)
         self.setCheckable(True)
-        self.setFixedSize(40, 24)
+        self.setFixedSize(TOGGLE_SIZE)
         self.setCursor(Qt.PointingHandCursor)
         self._position = float(checked)   # 손잡이의 위치 (0: 꺼짐, 1: 켜짐)
         self._slide = QVariantAnimation(self)
@@ -215,21 +229,12 @@ class ToggleSwitch(QAbstractButton):
         return self.size()
 
     def paintEvent(self, _event):
-        colors = theme.colors()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        track = QColor(colors.accent if self.isChecked() else colors.dim)
-        p.setPen(Qt.NoPen)
-        p.setBrush(track)
-        p.drawRoundedRect(QRectF(self.rect()), 12, 12)
-        # 강조색이 흰색에 가까우면 손잡이가 묻히므로 바탕색으로 칠함
-        p.setBrush(QColor("white" if theme.contrast("#ffffff", track.name()) > 1.3 else colors.background))
-        grow = 4 if self.isDown() else 0   # 누르는 순간 손잡이가 길어져 반응을 알림
-        x = 4 + (16 - grow) * self._position
-        p.drawRoundedRect(QRectF(x, 4, 16 + grow, 16), 8, 8)
+        paint_toggle(p, QRectF(self.rect()), self._position, self.isChecked(), self.isDown())
         if self.hasFocus():
             p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(colors.text), 1.5))
+            p.setPen(QPen(QColor(theme.colors().text), 1.5))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75), 11.25, 11.25)
 
 

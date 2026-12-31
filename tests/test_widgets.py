@@ -11,7 +11,10 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from src.ui import theme
 from src.ui.icons import GLYPHS
-from src.ui.widgets import ColumnScroll, IconButton, LabeledButton, SectionCard, ToggleSwitch
+from src.ui.menu import PopupMenu
+from src.ui.widgets import (
+    TOGGLE_SIZE, ColumnScroll, IconButton, LabeledButton, SectionCard, ToggleSwitch,
+)
 from tests.support import qt_app
 
 
@@ -82,6 +85,27 @@ class WidgetsTest(unittest.TestCase):
         QTest.qWait(20)
         self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
         self.assertEqual(card.width(), before)
+
+
+class MenuTest(unittest.TestCase):
+    def test_items_fit(self):
+        """항목 높이는 40이고, 글자와 단축키·스위치가 겹치지 않음"""
+        qt_app()
+        menu, calls = PopupMenu(), []
+        self.addCleanup(menu.deleteLater)
+        text, shortcut = "아주 길게 적은 메뉴 항목의 이름을 끝까지 표시", "Ctrl+Alt+Shift+F12"
+        toggle = menu.add_toggle("lock", text, lambda: calls.append("toggle"), shortcut)
+        menu.addSeparator()
+        action = menu.add("choose", text, lambda: calls.append("choose"), shortcut)
+        menu.ensurePolished()
+        area = menu.actionGeometry(toggle)
+        self.assertEqual([menu.actionGeometry(a).height() for a in menu.actions()], [40, 8, 40])
+        used = 44 + menu.fontMetrics().horizontalAdvance(text) + menu.fontMetrics().horizontalAdvance(shortcut)
+        self.assertGreaterEqual(area.width(), used + TOGGLE_SIZE.width() + 2 * 12)
+        for item in (toggle, action):
+            item.trigger()
+        self.assertEqual(calls, ["toggle", "choose"])
+        self.assertFalse(menu.grab().isNull())
 
 
 class NoEmojiTest(unittest.TestCase):

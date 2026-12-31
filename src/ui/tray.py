@@ -3,12 +3,13 @@ from functools import partial
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QMenu, QProxyStyle, QStyle, QSystemTrayIcon
+from PySide6.QtWidgets import QSystemTrayIcon
 
 from src.config import HotkeyConfig, OverlayConfig, ThemeConfig
 from src.i18n import tr, I18n
 from src.ui import looks
 from src.ui.hotkeys import display_name
+from src.ui.menu import PopupMenu
 from src.ui.overlay_colors import OverlayColors
 from src.ui.theme import app_icon
 
@@ -42,22 +43,12 @@ def _theme_icon(theme: ThemeConfig) -> QIcon:
     return QIcon(px)
 
 
-class _ThemeMenuStyle(QProxyStyle):
-    """테마 메뉴의 아이콘 칸을 기본(16px)보다 크게 함"""
-
-    def pixelMetric(self, metric, option=None, widget=None):
-        if metric == QStyle.PM_SmallIconSize:
-            return _THEME_ICON_SIZE
-        return super().pixelMetric(metric, option, widget)
-
-
 class SystemTray(QSystemTrayIcon):
     def __init__(self, controller, hotkeys: HotkeyConfig, overlay: OverlayConfig, parent=None):
         super().__init__(app_icon(), parent)
         self._overlay_cfg = overlay
         self._ctrl = controller
         self._hotkeys = hotkeys
-        self._theme_style = _ThemeMenuStyle()   # 메뉴는 스타일을 소유하지 않으므로 보관
         self.setToolTip(tr("app_name"))
         self.rebuild_menu()
         self.activated.connect(self._on_activated)
@@ -67,46 +58,39 @@ class SystemTray(QSystemTrayIcon):
 
     def rebuild_menu(self):
         """트레이 컨텍스트 메뉴 생성 (언어나 단축키 변경 시 재호출)"""
-        menu = QMenu()
-
-        act_show = menu.addAction(tr("tray_toggle_overlay"))
-        act_show.triggered.connect(self._ctrl.toggle_overlay)
-
-        act_ct = menu.addAction(tr("tray_click_through"))
-        act_ct.triggered.connect(self._ctrl.toggle_click_through)
-
-        self._theme_menu = menu.addMenu(tr("tray_theme"))
-        self._theme_menu.setStyle(self._theme_style)
+        ctrl, keys = self._ctrl, self._hotkeys
+        menu = PopupMenu()
+        self._act_overlay = menu.add_toggle(
+            "overlay", tr("show_overlay"), self._toggle_overlay, display_name(keys.toggle_overlay))
+        self._act_lock = menu.add_toggle(
+            "lock", tr("click_through_mode"), ctrl.toggle_click_through, display_name(keys.lock_position))
+        self._theme_menu = menu.add_menu("themes", tr("tray_theme"))
+        menu.addSeparator()
+        # 재생 중인 곡이 있을 때만 사용할 수 있는 항목
+        self._track_actions = [
+            menu.add("choose", tr("picker_open"), ctrl.choose_current_lyrics, display_name(keys.choose_lyrics)),
+            menu.add("refresh", tr("tray_refetch"), ctrl.refetch_current),
+            menu.add("translate", tr("retranslate"), ctrl.retranslate_current),
+            menu.add("offset", tr("hk_offset_reset"), ctrl.reset_offset, display_name(keys.offset_reset)),
+        ]
+        menu.addSeparator()
+        menu.add("settings", tr("tray_open_settings"), ctrl.show_main_window)
+        menu.add("quit", tr("tray_quit"), ctrl.quit)
         self._fill_themes()
-        menu.aboutToShow.connect(self._fill_themes)
-
-        menu.addSeparator()
-
-        # 재생 중인 곡이 있을 때만 사용할 수 있는 항목. 탭 뒤의 글자는 오른쪽에 단축키로 표시됨
-        act_choose = menu.addAction(
-            f"{tr('picker_open')}\t{display_name(self._hotkeys.choose_lyrics)}")
-        act_choose.triggered.connect(lambda: self._ctrl.choose_current_lyrics())
-        act_refetch = menu.addAction(tr("tray_refetch"))
-        act_refetch.triggered.connect(lambda: self._ctrl.refetch_current())
-        act_retranslate = menu.addAction(tr("retranslate"))
-        act_retranslate.triggered.connect(lambda: self._ctrl.retranslate_current())
-        act_offset = menu.addAction(
-            f"{tr('hk_offset_reset')}\t{display_name(self._hotkeys.offset_reset)}")
-        act_offset.triggered.connect(lambda: self._ctrl.reset_offset())
-        self._track_actions = [act_choose, act_refetch, act_retranslate, act_offset]
-        menu.aboutToShow.connect(self._update_track_actions)
-
-        menu.addSeparator()
-
-        act_settings = menu.addAction(tr("tray_open_settings"))
-        act_settings.triggered.connect(self._ctrl.show_main_window)
-
-        menu.addSeparator()
-
-        act_quit = menu.addAction(tr("tray_quit"))
-        act_quit.triggered.connect(self._ctrl.quit)
-
+        menu.aboutToShow.connect(self._refresh)
         self.setContextMenu(menu)
+        self._menu = menu   # setContextMenu는 메뉴를 소유하지 않음
+
+    def _refresh(self):
+        """메뉴를 열 때 지금 상태를 반영"""
+        self._act_overlay.setChecked(self._ctrl.is_overlay_visible())
+        self._act_lock.setChecked(self._overlay_cfg.click_through)
+        self._fill_themes()
+        self._update_track_actions()
+
+    def _toggle_overlay(self):
+        """스위치에 보이는 상태를 반전. 일시정지로 잠시 숨은 동안에도 켜 둔 것으로 표시하므로 누르면 끔"""
+        self._ctrl.set_overlay_visible(not self._ctrl.is_overlay_visible())
 
     def _fill_themes(self):
         """테마 목록을 다시 만듦. 내 테마나 지금 쓰는 모양이 바뀌었을 수 있으므로 메뉴를 열 때마다 호출"""
@@ -115,11 +99,11 @@ class SystemTray(QSystemTrayIcon):
         for i, (item, chosen) in enumerate(zip(items, looks.selected(self._overlay_cfg, items))):
             if item.is_saved and not items[i - 1].is_saved:
                 self._theme_menu.addSeparator()
-            action = self._theme_menu.addAction(
-                _theme_icon(item.look.theme), item.title.replace("&", "&&"))   # &는 메뉴에서 밑줄 표시로 쓰임
+            action = self._theme_menu.add(
+                _theme_icon(item.look.theme), item.title.replace("&", "&&"),   # &는 메뉴에서 밑줄 표시로 쓰임
+                partial(self._ctrl.use_look, item))
             action.setCheckable(True)
             action.setChecked(chosen)
-            action.triggered.connect(partial(self._ctrl.use_look, item))
 
     def _update_track_actions(self):
         """메뉴를 열 때 재생 중인 곡이 있는지 반영"""

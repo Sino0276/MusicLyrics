@@ -68,8 +68,6 @@
   "hk_offset_plus": "싱크 오프셋 +100ms",
   "hk_offset_minus": "싱크 오프셋 -100ms",
   "hk_offset_reset": "싱크 오프셋 초기화",
-  "tray_toggle_overlay": "오버레이 표시/숨기기",
-  "tray_click_through": "위치 잠금/해제",
   "tray_open_settings": "설정 열기",
   "tray_quit": "종료",
   "lyrics_not_found": "가사를 찾을 수 없습니다",

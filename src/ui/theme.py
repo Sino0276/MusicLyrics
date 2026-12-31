@@ -142,19 +142,30 @@ def paint_title_bar(window: QWidget):
     if sys.platform != "win32":
         return
     c = colors()
+    _set_window_attribute(window, 20, int(not c.is_light))    # DWMWA_USE_IMMERSIVE_DARK_MODE
+    _set_window_attribute(window, 35, _bgr(c.sidebar))        # DWMWA_CAPTION_COLOR
+    _set_window_attribute(window, 36, _bgr(c.secondary))      # DWMWA_TEXT_COLOR
 
-    def _set(attribute: int, value: int):
-        data = ctypes.c_int(value)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            ctypes.c_void_p(int(window.winId())), attribute, ctypes.byref(data), ctypes.sizeof(data))
 
-    def _bgr(value: str) -> int:
-        color = QColor(value)
-        return color.red() | color.green() << 8 | color.blue() << 16
+def paint_popup(window: QWidget):
+    """메뉴처럼 제목 표시줄이 없는 창의 모서리를 둥글게 하고 테두리 색을 맞춤 (Windows 11. 그 전에는 각진 모서리)"""
+    if sys.platform != "win32":
+        return
+    _set_window_attribute(window, 33, 2)                      # DWMWA_WINDOW_CORNER_PREFERENCE: 둥글게
+    _set_window_attribute(window, 34, _bgr(colors().border))  # DWMWA_BORDER_COLOR
 
-    _set(20, int(not c.is_light))    # DWMWA_USE_IMMERSIVE_DARK_MODE
-    _set(35, _bgr(c.sidebar))        # DWMWA_CAPTION_COLOR
-    _set(36, _bgr(c.secondary))      # DWMWA_TEXT_COLOR
+
+def _set_window_attribute(window: QWidget, attribute: int, value: int):
+    """Windows가 그리는 창 모양을 바꿈. 지원하지 않는 버전에서는 아무 일도 하지 않음"""
+    data = ctypes.c_int(value)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(
+        ctypes.c_void_p(int(window.winId())), attribute, ctypes.byref(data), ctypes.sizeof(data))
+
+
+def _bgr(value: str) -> int:
+    """Windows의 색 표기"""
+    color = QColor(value)
+    return color.red() | color.green() << 8 | color.blue() << 16
 
 
 def stylesheet() -> str:

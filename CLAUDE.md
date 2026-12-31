@@ -102,6 +102,7 @@ src/
     ├── category_view.py     # CategoryView: 화면 제목 + 분류 탭 + 카드 (설정·테마 화면의 바탕)
     ├── undo_bar.py          # UndoBar: 자동 저장 안내와 되돌리기 버튼, 설정 항목이 있는 화면 표(_PLACES)
     ├── settings_page.py     # SettingsPage: 분류(일반·오버레이·재생 서비스·가사 검색·번역·단축키)별 설정
+    ├── menu.py              # PopupMenu: 관리 창과 같은 모양의 메뉴 (트레이·보관함 공용)
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
     ├── hotkeys.py           # HotkeyManager: Windows(RegisterHotKey)에 전역 단축키 등록·변경
     └── hotkey_card.py       # HotkeyCard: 설정에서 키를 눌러 단축키 바꾸기
@@ -172,7 +173,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음
 - **설정 되돌리기**: 설정·테마 화면에서만 Ctrl+Z / Ctrl+Y. 설정 항목을 추가하면 `undo_bar._PLACES`에 넣고(빠지면 테스트 실패), 바꿀 때 실행할 동작이 있으면 `AppController._apply_settings`에도 추가. 되돌린 뒤에는 두 화면을 새로 만들어 값을 표시
 - **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
-- **트레이 테마 아이콘**: `tray._theme_icon`이 현재 가사·나머지 글자·배경 색을 그림. 메뉴 아이콘은 스타일시트로 키울 수 없어 `_ThemeMenuStyle` 사용
+- **메뉴**: 트레이와 보관함의 메뉴는 `QMenu` 대신 `menu.PopupMenu` 사용. 항목 자리는 스타일시트, 모양은 `paintEvent`가 그림(항목 높이 40, 아이콘은 `GLYPHS` 이름). 켜고 끄는 항목은 `add_toggle`로 만들고 메뉴를 열 때(`SystemTray._refresh`) 상태를 맞춤
+- **트레이 테마 아이콘**: `tray._theme_icon`이 현재 가사·나머지 글자·배경 색을 그림.
 - **휠**: 숫자 칸·목록·막대가 있는 페이지는 다 만든 뒤 `ignore_wheel(page)` 호출. 휠로 페이지를 넘기다가 값이 바뀌는 것을 막음
 - **기본 글꼴**: 프리텐다드(OFL, `src/ui/fonts/`의 Regular·SemiBold·Bold)를 `fonts.install`이 읽음. 프리텐다드에는 한자가 없으므로 가나가 있는 글은 `fonts.for_text`(라벨은 `show_name`)로 일본어 글꼴을 써서 한 줄에 글꼴이 섞이지 않게 함. 힌팅을 켜면 작은 글자에서 `ㅡ`가 사라져 `크`가 `ㅋ`처럼 보이므로 켜지 말 것
 - **8의 배수(8포인트 그리드)**: 관리 창의 크기와 간격은 8의 배수, 좁은 곳은 4의 배수. 버튼과 입력칸은 높이 32, 설정 줄은 48(설명이 있으면 56, 구분선 1px 포함). 글자 크기는 12·14·16·20·24. 가사 줄 높이도 4의 배수로 올림. Qt의 기본 간격은 6이므로 새 배치에는 `setSpacing`을 적을 것. `tests/test_layout.py`가 모든 화면을 검사

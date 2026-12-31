@@ -493,6 +493,29 @@ class AppTest(AppCase):
         self.app._on_refetched(track_id, "not_found")
         self.notify.assert_called_once()
 
+    def test_tray_switches(self):
+        """트레이 메뉴의 스위치는 지금 상태를 보여 주고, 누르면 보이는 상태의 반대로 바뀜"""
+        tray, cfg = self.app._tray, self.config.overlay
+
+        def _states():
+            tray.contextMenu().aboutToShow.emit()
+            return tray._act_overlay.isChecked(), tray._act_lock.isChecked()
+        self.assertEqual(_states(), (True, False))
+        tray._act_lock.trigger()
+        self.assertTrue(cfg.click_through)
+        self.assertEqual(_states(), (True, True))
+        tray._act_overlay.trigger()
+        self.assertFalse(self.overlay.isVisible())
+        self.assertEqual(_states(), (False, True))
+        tray._act_overlay.trigger()
+        self.assertTrue(self.overlay.isVisible())
+        # 일시정지로 잠시 숨은 동안에는 켜짐으로 보이므로, 누르면 다시 재생해도 나타나지 않음
+        with mock.patch.object(self.app, "is_overlay_visible", return_value=True):
+            self.overlay.hide()
+            self.assertEqual(_states()[0], True)
+            tray._act_overlay.trigger()
+        self.assertFalse(self.app.is_overlay_visible())
+
     def test_tray_items_need_a_song(self):
         tray = self.app._tray
         for playing in (False, True):

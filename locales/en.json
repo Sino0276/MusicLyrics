@@ -68,8 +68,6 @@
   "hk_offset_plus": "Sync offset +100 ms",
   "hk_offset_minus": "Sync offset -100 ms",
   "hk_offset_reset": "Reset sync offset",
-  "tray_toggle_overlay": "Show/hide overlay",
-  "tray_click_through": "Lock/unlock position",
   "tray_open_settings": "Open settings",
   "tray_quit": "Quit",
   "lyrics_not_found": "Lyrics not found",

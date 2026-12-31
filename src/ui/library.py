@@ -2,12 +2,13 @@
 import datetime
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from src.i18n import tr
 from src.lyrics import cache as lyric_cache
 from src.media.base import TrackInfo
 from src.ui.lazy_list import LazyRowList
+from src.ui.menu import PopupMenu
 from src.ui.widgets import PAGE_MARGIN, IconButton, note, page_title, show_name, text_style
 
 _ROW_HEIGHT = 56
@@ -102,12 +103,12 @@ class LibraryPage(QWidget):
 
     def _open_menu(self):
         """목록 전체에 대한 동작"""
-        menu = QMenu(self)
+        menu = PopupMenu(parent=self)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        menu.addAction(tr("lib_refresh"), self.refresh)
+        menu.add("refresh", tr("lib_refresh"), self.refresh)
         menu.addSeparator()
-        menu.addAction(tr("lib_clear_failed"), self._on_clear_failed)
-        menu.addAction(tr("lib_clear_all"), self._on_clear_all)
+        menu.add("close", tr("lib_clear_failed"), self._on_clear_failed)
+        menu.add("delete", tr("lib_clear_all"), self._on_clear_all)
         corner = self._btn_more.mapToGlobal(QPoint(self._btn_more.width(), self._btn_more.height() + 4))
         menu.popup(corner - QPoint(menu.sizeHint().width(), 0))   # 누른 버튼의 오른쪽 끝에 맞춰 펼침
 
