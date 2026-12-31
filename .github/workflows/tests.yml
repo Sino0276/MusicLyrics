@@ -1,0 +1,41 @@
+# 코드를 깃허브에 올리거나 PR을 받으면 깨끗한 Windows에서 자동 테스트를 실행
+name: 테스트
+
+on:
+  push:
+    branches: ["**"]   # 배포용 태그를 올릴 때는 이미 검사한 코드이므로 제외
+  pull_request:
+  workflow_dispatch:   # 깃허브의 Actions 화면에서 직접 실행
+
+permissions:
+  contents: read
+
+# 이어서 올리면 이전 코드의 검사는 멈춤
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }}
+    # 이 저장소의 브랜치로 만든 PR은 올릴 때 이미 검사하므로, 다른 저장소에서 온 PR만 검사
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    env:
+      PYTHONIOENCODING: utf-8   # 실패한 테스트의 한글 설명이 깨지지 않게 함
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: 설치
+        run: python -m pip install -e .
+      - name: 자동 테스트
+        run: python -m unittest

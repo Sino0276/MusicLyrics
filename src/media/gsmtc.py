@@ -139,9 +139,9 @@ class GsmtcWorker(QObject):
     # 공개 API (메인 스레드에서 호출 가능)
     # ------------------------------------------------------------------
 
-    def get_position(self) -> float:
-        """재생 위치를 외삽해 초 단위로 반환 (스레드 안전)"""
-        return self._tracker.position()
+    def get_position(self, ago: float = 0.0) -> float:
+        """재생 위치를 외삽해 초 단위로 반환 (스레드 안전). ago가 있으면 그만큼 전의 위치"""
+        return self._tracker.position(ago)
 
     def set_allowed_services(self, services: Iterable[str]) -> None:
         """허용 서비스 변경 — 다음 판정 주기에 반영"""
@@ -495,9 +495,11 @@ class GsmtcWorker(QObject):
             return
         try:
             is_playing = (pb.playback_status == _PlaybackStatus.PLAYING)
+            rate = pb.playback_rate
         except Exception:
             return
         self._tracker.set_playing(is_playing)
+        self._tracker.set_rate(rate)
         self.playback_changed.emit(is_playing)
 
     @staticmethod

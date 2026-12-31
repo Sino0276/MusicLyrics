@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from src.media import gsmtc, rename, service_filter as sf
 from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
+from src.media.position import PositionTracker
 from src.media.service_filter import ServiceFilter
 from tests.support import qt_app, record, wait_until
 from tests.test_service_filter import FIREFOX, IDLE, browser_windows, youtube, youtube_music
@@ -29,6 +30,7 @@ class FakeSession:
     def __init__(self, title="A", status=PLAYING, pos=0.0, end=200.0, updated=None, app_id="SpotifyAB"):
         self.title, self.status, self.pos, self.end = title, status, pos, end
         self.updated = updated
+        self.rate = 1.0
         self.source_app_user_model_id = app_id
         self.reads = 0         # 곡 정보를 읽은 횟수
         self._handlers = []
@@ -43,7 +45,7 @@ class FakeSession:
         return SimpleNamespace(title=self.title, artist="x", album_title="", thumbnail=None)
 
     def get_playback_info(self):
-        return SimpleNamespace(playback_status=self.status)
+        return SimpleNamespace(playback_status=self.status, playback_rate=self.rate)
 
     def get_timeline_properties(self):
         return SimpleNamespace(position=timedelta(seconds=self.pos),
@@ -203,7 +205,7 @@ class SeekTest(GsmtcCase):
         session = FakeSession(pos=10, updated=now())
         worker, asked, failed = GsmtcWorker([sf.SPOTIFY]), [], []
         worker.seek_failed.connect(lambda: failed.append(1))
-        info = SimpleNamespace(playback_status=PLAYING, controls=SimpleNamespace(is_playback_position_enabled=can))
+        info = SimpleNamespace(playback_status=PLAYING, playback_rate=1.0, controls=SimpleNamespace(is_playback_position_enabled=can))
         session.get_playback_info = lambda: info
 
         async def _change(ticks):
@@ -290,6 +292,37 @@ class PositionTest(GsmtcCase):
         self.session.status = PLAYING
         self.worker._fetch_playback(self.session)
         self._assert_position(60)
+
+    def test_playback_speed(self):
+        """배속으로 들으면 가사가 15초마다 몇 초씩 밀렸다가 돌아왔음"""
+        clock = [100.0]
+        utc = now()
+        tracker = PositionTracker(lambda: clock[0], lambda: utc + timedelta(seconds=clock[0] - 100))
+        tracker.set_playing(True)
+        tracker.update(60, 200, utc)
+        clock[0] += 10
+        tracker.set_rate(1.5)                # 바꾸기 전까지는 보통 속도로 흐름
+        clock[0] += 10
+        self.assertAlmostEqual(tracker.position(), 85)
+        self.assertAlmostEqual(tracker.position(ago=0.2), 84.7)
+        tracker.update(90, 200, utc + timedelta(seconds=18))   # 2초 전의 위치를 이제 받음
+        self.assertAlmostEqual(tracker.position(), 93)
+        tracker.set_playing(False)
+        tracker.set_rate(0.0)                # 멈추면 0으로 알려 오는 플레이어가 있음
+        clock[0] += 5
+        self.assertAlmostEqual(tracker.position(ago=0.2), 93)
+        tracker.set_playing(True)
+        for rate in (0.0, None):             # 재생 중에 알려 주지 않으면 보통 속도
+            tracker.set_rate(rate)
+            clock[0] += 1
+        self.assertAlmostEqual(tracker.position(), 95)
+
+    def test_speed_comes_from_player(self):
+        self._start(pos=60)
+        self.session.rate = 2.0
+        self.worker._fetch_playback(self.session)
+        self.worker._tracker._position_ts -= 10
+        self._assert_position(80)
 
     def test_reconnect_to_same_track(self):
         self._start(pos=60)

@@ -630,8 +630,7 @@ class AppController(QObject):
         """재생 중 화면에서 줄을 두 번 눌렀을 때 — 처음 누른 순간(ago초 전)에 그 줄이 시작하도록 맞춤"""
         if self._can_change_offset():
             before = self._cfg.track_offsets.get(self._current_track_id)
-            position = self._gsmtc.get_position() - (ago if self._is_playing else 0.0)
-            self._change_sync(self._sync.offset_at(index, position))
+            self._change_sync(self._sync.offset_at(index, self._gsmtc.get_position(ago)))
             self._offset_before = before
             self._main_window.set_can_undo_sync(True)
 

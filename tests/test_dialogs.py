@@ -55,6 +55,21 @@ class SmallDialogTest(DialogCase):
                     self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
                 self.assertEqual(dialog.grab().toImage().pixelColor(2, 2).name(), theme.colors().background)
 
+    def test_color_of_unused_dialog_is_not_inherited(self):
+        """띄우지 않고 지운 창의 색이 같은 메모리에 생긴 다음 창에 남아, 가끔 다른 테스트가 실패했음"""
+        self.addCleanup(theme.use_theme, ThemeConfig())
+        self._open(ConfirmDialog("계속 열려 있는 창", "?", "네"))   # 다른 창이 남아 있을 때만 생김
+        wrong = 0
+        for _ in range(20):
+            theme.use_theme(PRESETS["green"])
+            ConfirmDialog("띄우지 않는 창", "?", "네")
+            theme.use_theme(PRESETS["pink"])
+            dialog = ConfirmDialog("다음 창", "?", "네")
+            dialog.setAttribute(Qt.WA_DontShowOnScreen)
+            dialog.show()
+            wrong += dialog.grab().toImage().pixelColor(2, 2).name() != theme.colors().background
+        self.assertEqual(wrong, 0)
+
     def test_name_is_required(self):
         dialog = self._open(TextDialog("저장", "이름", "저장", "내 테마 1"))
         typed = QInputMethodEvent()   # QTest.keyClicks는 한글을 입력하면 파이썬까지 종료됨

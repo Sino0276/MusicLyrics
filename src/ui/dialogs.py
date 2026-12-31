@@ -29,6 +29,8 @@ class AppDialog(QDialog):
     def apply_colors(self):
         """관리 창과 같은 테마 색을 적용"""
         self.setStyleSheet(theme.stylesheet())
+        # 한 번도 꾸미지 않은 창을 지우면 Qt가 그 색을 잊지 않아, 같은 메모리에 생긴 다음 창이 이전 색으로 보임
+        self.ensurePolished()
         theme.paint_title_bar(self)
 
     def bring_to_front(self):

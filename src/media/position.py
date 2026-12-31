@@ -38,20 +38,27 @@ class PositionTracker:
             self._position = 0.0
             self._position_ts = self._clock()
             self._is_playing = False
+            self._rate = 1.0                           # 재생 속도 (1.5배속이면 1.5)
             self._updated: Optional[datetime] = None   # 마지막으로 반영한 갱신 시각
             self._track_ts = self._clock()             # 곡이 바뀐 시각
             self._blank_ts: Optional[float] = None     # 무시한 빈 통지의 시각
 
-    def position(self) -> float:
-        """현재 재생 위치 추정값 (초)"""
+    def position(self, ago: float = 0.0) -> float:
+        """현재 재생 위치 추정값 (초). ago가 있으면 그만큼 전의 위치"""
         with self._lock:
-            return self._extrapolate()
+            return self._extrapolate() - (ago * self._rate if self._is_playing else 0.0)
 
     def set_playing(self, playing: bool) -> None:
         """재생/일시정지 전환 — 멈춰 있던 시간이 더해지지 않도록 기준점을 옮김"""
         with self._lock:
             self._set(self._extrapolate())
             self._is_playing = playing
+
+    def set_rate(self, rate: Optional[float]) -> None:
+        """재생 속도 변경. 알려 주지 않거나 멈춘 동안 0으로 알려 오면 보통 속도로 봄"""
+        with self._lock:
+            self._set(self._extrapolate())   # 지금까지는 이전 속도로 흐름
+            self._rate = rate if rate and rate > 0 else 1.0
 
     def track_changed(self) -> None:
         """같은 세션에서 곡이 바뀜. 직전에 무시한 빈 통지는 새 곡의 시작으로 처리"""
@@ -78,7 +85,7 @@ class PositionTracker:
             if not is_newer and pos < current:
                 return
             if self._is_playing:
-                pos += self._age(updated)
+                pos += self._age(updated) * self._rate
                 if end > 0:
                     pos = min(pos, end)
             self._set(pos)
@@ -91,7 +98,7 @@ class PositionTracker:
     def _extrapolate(self) -> float:
         if not self._is_playing:
             return self._position
-        return self._position + (self._clock() - self._position_ts)
+        return self._position + (self._clock() - self._position_ts) * self._rate
 
     def _set(self, pos: float) -> None:
         self._position = pos

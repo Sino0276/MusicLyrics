@@ -381,15 +381,12 @@ class AppTest(AppCase):
                          ("새 상태", False))
 
     def test_sync_uses_the_moment_of_the_first_press(self):
-        """두 번 누르는 데 걸린 시간만큼 싱크가 늦어지지 않게 함. 멈춰 있으면 위치가 그대로이므로 빼지 않음"""
+        """두 번 누르는 데 걸린 시간만큼 싱크가 늦어지지 않게 함"""
         track_id = self._play("곡").track_id()
         self.app._on_lyrics_ready(track_id, [LrcLine(1000, "줄")], "lrclib")
-        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=3.25))
-        for playing, offset in [(True, 2000), (False, 2200)]:
-            with self.subTest(playing=playing):
-                self.app._on_playback_changed(playing)
-                self.window.lyrics_view.line_double_clicked.emit(0, 0.2)
-                self.assertEqual(self.config.track_offsets[track_id], offset)
+        self.app._gsmtc = mock.Mock(get_position=lambda ago=0.0: 3.25 - ago)
+        self.window.lyrics_view.line_double_clicked.emit(0, 0.2)
+        self.assertEqual(self.config.track_offsets[track_id], 2000)
 
     def test_double_clicking_a_line_syncs_the_lyrics(self):
         """재생 중 화면에서 두 번 누른 줄이 지금 시작하도록 맞추고, 잘못 눌렀으면 되돌림"""

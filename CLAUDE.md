@@ -23,6 +23,8 @@ pip install -e .
 # 자동 테스트 (약 20초, 사용자 설정·캐시와 인터넷은 사용하지 않음). 일부만: python -m unittest tests.test_fetcher
 python -m unittest
 
+# 깃허브에 올리거나 PR을 받으면 같은 테스트를 깨끗한 Windows에서 자동 실행 (.github/workflows/tests.yml, Python 3.13과 3.14)
+
 # 배포용 실행 파일(zip) 만들기 (약 2분, 필요: pip install pyinstaller)
 python packaging/build_exe.py
 
@@ -138,7 +140,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 
 ### 핵심 설계 결정
 
-- **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함
+- **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함. 배속(`playback_rate`)이면 흐른 시간에 배속을 곱하고, 멈춘 동안 0으로 알려 오는 값은 무시
 - **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**. 단, 유튜브 뮤직 창이 비어 있거나 이미 확인한 다른 곡을 표시 중이고, 유튜브 창이 떠 있거나 이번 실행에서 유튜브 뮤직을 확인한 적이 있으면 유튜브 뮤직이 아니라고 보고 허용 목록을 따름(유튜브 미리 보기 등). 유튜브 뮤직은 재생 중에 곡명의 언어를 바꿔(`kaiju` → `怪獣`) 창 제목과 달라지기도 하므로, 창 제목으로 한 번 확인한 재생 세션은 그 프로세스에 유튜브 뮤직 창만 있는 동안(PWA) 계속 유튜브 뮤직으로 봄(`_is_music_session`)
 - **처음 보는 브라우저**: 앱 ID가 `_BROWSER_APP_ID`에 없어도 유튜브·유튜브 뮤직 창에 같은 제목이 있으면 그 서비스로 보고, 없으면 기타. Dia·Arc(`TheBrowserCompany`)는 창 종류가 알려지지 않아 창을 띄운 프로세스의 앱 ID로 찾음(`_packaged_windows`). 판별 결과는 앱 ID별로 한 번씩 `app.log`에 남음(제목은 남기지 않음). 일시정지 중이거나 판정을 기다리는 동안은 기록하지 않으므로, `unknown`은 재생 중에 끝내 구분하지 못했다는 뜻
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
@@ -193,7 +195,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **설정 되돌리기**: 설정·테마 화면에서만 Ctrl+Z / Ctrl+Y. 설정 항목을 추가하면 `undo_bar._PLACES`에 넣고(빠지면 테스트 실패), 바꿀 때 실행할 동작이 있으면 `AppController._apply_settings`에도 추가. 되돌린 뒤에는 두 화면을 새로 만들어 값을 표시
 - **백업**: 다시 만들기 어려운 것만 넣음(고른 가사, 싱크, 내 테마). 싱크를 맞춘 곡은 가사가 달라지면 어긋나므로 가사도 함께 넣음. API 키와 창 위치는 넣지 않음. 불러온 파일은 믿을 수 없으므로 `backup.read`에서 형식을 확인할 것. 자동으로 찾은 가사는 이 PC에서 직접 정한 가사를 덮지 않음
 - **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
-- **작은 창**: `QMessageBox`·`QInputDialog`·`QColorDialog` 대신 `dialogs.confirm`·`dialogs.ask_text`·`color_dialog.pick_color` 사용(폴더와 파일 고르기만 Windows 창). 버튼에는 "예" 대신 할 일을 적고, 지우는 일은 `danger=True`(빨간 버튼, Enter를 누르면 취소). 관리 창 없이 열 때는 부모를 None으로 하면 맨 앞에 표시. 테스트에서는 `src.ui.dialogs.confirm` 등을 대신함
+- **작은 창**: `QMessageBox`·`QInputDialog`·`QColorDialog` 대신 `dialogs.confirm`·`dialogs.ask_text`·`color_dialog.pick_color` 사용(폴더와 파일 고르기만 Windows 창). 버튼에는 "예" 대신 할 일을 적고, 지우는 일은 `danger=True`(빨간 버튼, Enter를 누르면 취소). 관리 창 없이 열 때는 부모를 None으로 하면 맨 앞에 표시. 테스트에서는 `src.ui.dialogs.confirm` 등을 대신함. 창을 만들 때의 `ensurePolished`를 빼면 띄우지 않고 지운 창의 색이 다음 창에 남음
 - **처음 실행 안내**: `welcome_done`이 False면 시작할 때 표시. 설정 파일이 있는데 이 항목이 없으면 기존 사용자이므로 표시하지 않음. 설정은 고르는 즉시 `AppController`로 적용. 옮겨 보는 단계에서만 오버레이의 잠금을 풀고, 넘어가거나 닫거나 앱을 끝내면 다시 잠금(`guide_moving`). 단계 추가는 `welcome._STEPS`
 - **접근성 이름**: 조작할 수 있는 위젯에는 모두 이름이 있어야 함(테스트로 확인). `SectionCard.add_row`는 이름과 식별자를 자동으로 넣음. 창의 버튼은 내용보다 뒤에 읽히게 함(`FormDialog.fit`)
 - **화면을 실제로 눌러 보기**: `.claude/skills/ui-check`의 시험용 앱과 agent-desktop을 사용. 사용자가 켜 둔 앱은 조작하지 말 것
