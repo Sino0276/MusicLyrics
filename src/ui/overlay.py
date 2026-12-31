@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from src.config import OverlayConfig
 from src.i18n import tr
 from src.sync.engine import LyricState
+from src.ui import fonts
 from src.ui.lyrics_view import LyricsStyle, LyricsView
 from src.ui.overlay_colors import OutlineEffect, OverlayColors, css
 
@@ -109,16 +110,18 @@ class LyricsOverlay(QWidget):
         self.lyrics_view.set_style(LyricsStyle.from_config(self._cfg))
         self._apply_label_style()
         for label in (self._lbl_track, self._lbl_offset):
-            font = QFont()
-            if self._cfg.font_family:
-                font.setFamilies([self._cfg.font_family, *font.families()])
-            label.setFont(font)
+            self._apply_label_font(label)
             label.setGraphicsEffect(OutlineEffect(colors.outline(), label) if colors.see_through else None)
         self.update()
 
+    def _apply_label_font(self, label: QLabel):
+        """직접 고른 글꼴이 없으면 표시 중인 글에 맞는 기본 글꼴"""
+        family = self._cfg.font_family
+        label.setFont(fonts.chosen(QFont(), family) if family else fonts.for_text(QFont(), label.text()))
+
     def _apply_label_style(self):
         """곡 이름과 오프셋 자리의 색"""
-        self._lbl_track.setStyleSheet(f"color: {css(self._colors.text(0.55))}; font-size: 11px;")
+        self._lbl_track.setStyleSheet(f"color: {css(self._colors.text(0.55))}; font-size: 12px;")
         self._style_offset(strong=self._offset_timer.isActive())
 
     # ── 가사 ─────────────────────────────────────────────────────────────
@@ -166,6 +169,7 @@ class LyricsOverlay(QWidget):
         """곡 이름 표시. 일시정지 중이면 표시를 덧붙임"""
         mark = tr("paused") if self._paused and self._track_name else ""
         self._lbl_track.setText("  ·  ".join(filter(None, (self._track_name, mark))))
+        self._apply_label_font(self._lbl_track)
 
     # ── 싱크 오프셋 표시 ─────────────────────────────────────────────────
 
@@ -197,7 +201,7 @@ class LyricsOverlay(QWidget):
         """오프셋 자리의 글자 모양. strong은 방금 조정했거나 안내할 때"""
         color = css(self._colors.highlight(1.0 if strong else 0.65))
         self._lbl_offset.setStyleSheet(
-            f"color: {color}; " + ("font-size: 14px; font-weight: bold;" if strong else "font-size: 11px;"))
+            f"color: {color}; " + ("font-size: 14px; font-weight: bold;" if strong else "font-size: 12px;"))
 
     def _offset_text(self) -> str:
         """오프셋을 초 단위와 방향으로 표현 (+는 가사가 늦게 나옴)"""

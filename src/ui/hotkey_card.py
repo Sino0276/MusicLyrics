@@ -27,7 +27,7 @@ class HotkeyButton(QPushButton):
         self._hotkey = hotkey
         self._capturing = False
         self.setObjectName("hotkeyBtn")
-        self.setMinimumWidth(132)
+        self.setMinimumWidth(136)
         self.clicked.connect(self._start)
         self._refresh()
 

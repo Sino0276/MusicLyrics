@@ -82,6 +82,7 @@ src/
 │   └── engine.py            # SyncEngine: bisect로 position → LyricState 매핑
 └── ui/
     ├── theme.py             # 관리 창의 색(WindowColors, 오버레이 테마에서 계산)과 스타일시트
+    ├── fonts.py             # 앱의 기본 글꼴(프리텐다드, fonts/ 폴더의 파일)과 일본어용 글꼴
     ├── icons.py             # 아이콘 목록(GLYPHS)과 그리기 (Windows 내장 아이콘 글꼴)
     ├── widgets.py           # 공용 부품: SectionCard, ToggleSwitch, IconButton, LabeledButton, AlbumArt, ColumnScroll, page_title, note, text_style, ignore_wheel 등
     ├── sidebar.py           # Sidebar: 왼쪽 메뉴와 그 아래의 MiniPlayer
@@ -173,6 +174,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
 - **트레이 테마 아이콘**: `tray._theme_icon`이 현재 가사·나머지 글자·배경 색을 그림. 메뉴 아이콘은 스타일시트로 키울 수 없어 `_ThemeMenuStyle` 사용
 - **휠**: 숫자 칸·목록·막대가 있는 페이지는 다 만든 뒤 `ignore_wheel(page)` 호출. 휠로 페이지를 넘기다가 값이 바뀌는 것을 막음
+- **기본 글꼴**: 프리텐다드(OFL, `src/ui/fonts/`의 Regular·SemiBold·Bold)를 `fonts.install`이 읽음. 프리텐다드에는 한자가 없으므로 가나가 있는 글은 `fonts.for_text`(라벨은 `show_name`)로 일본어 글꼴을 써서 한 줄에 글꼴이 섞이지 않게 함. 힌팅을 켜면 작은 글자에서 `ㅡ`가 사라져 `크`가 `ㅋ`처럼 보이므로 켜지 말 것
+- **8의 배수(8포인트 그리드)**: 관리 창의 크기와 간격은 8의 배수, 좁은 곳은 4의 배수. 버튼과 입력칸은 높이 32, 설정 줄은 48(설명이 있으면 56, 구분선 1px 포함). 글자 크기는 12·14·16·20·24. 가사 줄 높이도 4의 배수로 올림. Qt의 기본 간격은 6이므로 새 배치에는 `setSpacing`을 적을 것. `tests/test_layout.py`가 모든 화면을 검사
 - **글꼴 목록**: `FontCombo`가 처음 열 때 채움. 미리 채우면 앱 시작이 0.8초 느려졌음
 - **긴 목록**: 줄마다 위젯이 있는 목록은 `LazyRowList` 사용. 모두 만들면 435곡에서 글자를 칠 때마다 1.7초 멈췄음
 - **도움말**: 사용법이 바뀌면 `help_*` 문구(3개 언어)도 함께 고칠 것

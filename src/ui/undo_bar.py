@@ -82,7 +82,7 @@ class UndoBar(QWidget):
         self._button.setEnabled(False)
         self._button.clicked.connect(self.undo_clicked)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 10, 0, 14)
+        layout.setContentsMargins(0, 8, 0, 16)
         layout.addWidget(self._label, 1)
         layout.addWidget(self._button)
         self._timer = QTimer(self)

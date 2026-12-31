@@ -4,13 +4,14 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from src.i18n import tr
-from src.ui import theme
+from src.ui import fonts, theme
 from src.ui.lyrics_view import LyricsView
 from src.ui.widgets import PAGE_MARGIN, AlbumArt, LabeledButton, show_name, text_style
 
 _ART_RATIO = 0.32            # 화면 너비에서 앨범 그림이 차지하는 비율
 _ART_SIZES = (168, 280)      # 앨범 그림의 가장 작은 크기와 큰 크기
 _MINI_ART = 40
+_MINI_LINE = 20              # 제목과 가수 한 줄의 높이
 
 
 class NowPlayingPage(QWidget):
@@ -32,7 +33,7 @@ class NowPlayingPage(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(4)
         column.addWidget(self.art)
-        column.addSpacing(14)
+        column.addSpacing(12)   # 줄 사이 간격 4와 합쳐 16
         for label in (self.lbl_title, self.lbl_artist, self.lbl_status):
             label.setTextFormat(Qt.PlainText)
             label.setWordWrap(True)
@@ -45,7 +46,7 @@ class NowPlayingPage(QWidget):
         column.addStretch()
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, 16)
+        layout.setContentsMargins(PAGE_MARGIN, 24, PAGE_MARGIN, 16)
         layout.setSpacing(PAGE_MARGIN)
         layout.addWidget(self._info)
         layout.addWidget(lyrics_view, 1)
@@ -68,7 +69,7 @@ class NowPlayingPage(QWidget):
         """창이 넓으면 앨범 그림도 크게"""
         super().resizeEvent(event)
         smallest, largest = _ART_SIZES
-        side = max(smallest, min(largest, round(self.width() * _ART_RATIO)))
+        side = max(smallest, min(largest, round(self.width() * _ART_RATIO / 8) * 8))
         self.art.setFixedSize(side, side)
         self._info.setFixedWidth(side)
 
@@ -81,7 +82,7 @@ class MiniPlayer(QAbstractButton):
         self._title = self._detail = ""
         self.setFixedHeight(_MINI_ART + 16)
         self.setCursor(Qt.PointingHandCursor)
-        self.art = AlbumArt(_MINI_ART, radius=6, parent=self)
+        self.art = AlbumArt(_MINI_ART, radius=8, parent=self)
         self.art.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.art.move(8, 8)
 
@@ -103,13 +104,13 @@ class MiniPlayer(QAbstractButton):
             p.setPen(Qt.NoPen)
             p.setBrush(fill)
             p.drawRoundedRect(QRectF(self.rect()), 8, 8)
-        x = _MINI_ART + 18
+        x = _MINI_ART + 16
         width = self.width() - x - 8
         font = QFont(self.font())
-        title_y = 9 if self._detail else (self.height() - 19) / 2
-        for text, color, size, y in ((self._title, colors.text, 13, title_y), (self._detail, colors.secondary, 12, 28)):
+        title_y = 8 if self._detail else (self.height() - _MINI_LINE) / 2
+        for text, color, size, y in ((self._title, colors.text, 14, title_y), (self._detail, colors.secondary, 12, 28)):
             font.setPixelSize(size)
-            p.setFont(font)
+            p.setFont(fonts.for_text(font, text))
             p.setPen(QColor(color))
-            p.drawText(QRectF(x, y, width, 19), Qt.AlignLeft | Qt.AlignVCenter,
+            p.drawText(QRectF(x, y, width, _MINI_LINE), Qt.AlignLeft | Qt.AlignVCenter,
                        p.fontMetrics().elidedText(text, Qt.ElideRight, width))

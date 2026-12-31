@@ -24,7 +24,7 @@ class HelpPage(QWidget):
         self._bodies: dict[str, QLabel] = {}
         scroll = ColumnScroll()
         column = scroll.column
-        column.setContentsMargins(PAGE_MARGIN, 24, PAGE_MARGIN, 28)
+        column.setContentsMargins(PAGE_MARGIN, 24, PAGE_MARGIN, 32)
         column.addWidget(page_title(tr("nav_help")))
         for topic in _TOPICS:
             section = QVBoxLayout()
@@ -43,6 +43,7 @@ class HelpPage(QWidget):
         column.addStretch()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         layout.addWidget(scroll)
         self.refresh()
 
@@ -52,4 +53,4 @@ class HelpPage(QWidget):
                  for action, hotkey in asdict(self._hotkeys).items()}
         for topic, body in self._bodies.items():
             text = html.escape(tr(f"help_{topic}_body", **names)).replace("\n", "<br>")
-            body.setText(f'<div style="line-height: 150%">{text}</div>')
+            body.setText(f'<div style="line-height: 24px">{text}</div>')

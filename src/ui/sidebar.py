@@ -9,7 +9,7 @@ from src.ui.icons import paint_icon
 from src.ui.now_playing import MiniPlayer
 
 _WIDTH = 192
-_BUTTON_HEIGHT = 36
+_BUTTON_HEIGHT = 40
 
 
 class NavButton(QAbstractButton):
@@ -34,7 +34,7 @@ class NavButton(QAbstractButton):
             p.setPen(Qt.NoPen)
             p.setBrush(fill)
             p.drawRoundedRect(QRectF(self.rect()), 8, 8)
-        paint_icon(p, QRectF(10, 0, 20, self.height()), self._icon, colors.accent if chosen else colors.secondary)
+        paint_icon(p, QRectF(12, 0, 16, self.height()), self._icon, colors.accent if chosen else colors.secondary)
         p.setPen(QColor(colors.text if chosen or hovered else colors.secondary))
         p.drawText(self.rect().adjusted(40, 0, -8, 0), Qt.AlignLeft | Qt.AlignVCenter, self.text())
 
@@ -53,8 +53,8 @@ class Sidebar(QWidget):
         self.mini_player = MiniPlayer()
         self.mini_player.clicked.connect(lambda: self.page_chosen.emit("now_playing"))
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 12, 10, 10)
-        layout.setSpacing(2)
+        layout.setContentsMargins(8, 16, 8, 8)
+        layout.setSpacing(4)
         for page_id, button in self._buttons.items():
             button.clicked.connect(lambda _, chosen=page_id: self.page_chosen.emit(chosen))
             layout.addWidget(button)

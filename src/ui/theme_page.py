@@ -15,7 +15,7 @@ from src.i18n import I18n, tr
 from src.sync.engine import LyricState
 from src.ui.category_view import CategoryView
 from src.ui.lyrics_view import LyricsStyle, LyricsView
-from src.ui import looks, theme
+from src.ui import fonts, looks, theme
 from src.ui.overlay_colors import OUTLINE_OFFSETS, PRESETS, OverlayColors
 from src.ui.icons import paint_icon
 from src.ui.widgets import (
@@ -24,7 +24,7 @@ from src.ui.widgets import (
 
 _CATEGORIES = ("presets", "effects", "font", "colors")
 _PRESET_COLUMNS = 4
-_PRESET_SIZE = (116, 116)   # 창을 가장 작게 해도 네 칸이 들어가는 크기
+_PRESET_SIZE = (120, 120)   # 창을 가장 작게 해도 네 칸이 들어가는 크기
 _SWATCH = 16                # 색 버튼에 칠하는 동그라미의 크기
 _COLOR_FIELDS = ("highlight", "text", "background")
 _WEIGHTS = ("regular", "current", "bold")
@@ -38,7 +38,7 @@ _WRITING_SYSTEMS = {"ko": QFontDatabase.Korean, "ja": QFontDatabase.Japanese, "e
 def font_groups(language: str) -> tuple[list[str], list[str]]:
     """설치된 글꼴을 (화면 언어의 글자가 있는 글꼴, 나머지)로 나눔"""
     families = [f for f in QFontDatabase.families()
-                if not f.startswith("@") and not QFontDatabase.isPrivateFamily(f)]
+                if not f.startswith("@") and f != fonts.DEFAULT and not QFontDatabase.isPrivateFamily(f)]
     supported = set(QFontDatabase.families(_WRITING_SYSTEMS.get(language, QFontDatabase.Latin)))
     return [f for f in families if f in supported], [f for f in families if f not in supported]
 
@@ -118,7 +118,7 @@ class PresetButton(QPushButton):
         base_font = QFont(p.font())
         if self._look.font_family:
             p.setFont(QFont(self._look.font_family))
-        sample = self.rect().adjusted(4, 4, -4, -30)
+        sample = self.rect().adjusted(4, 4, -4, -32)
         paint_sample(p, sample, self._look, 13)
         p.setFont(base_font)
         colors = theme.colors()
@@ -148,7 +148,7 @@ class SaveLookButton(QPushButton):
         active = self.underMouse() or self.hasFocus()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        area = QRectF(self.rect()).adjusted(4, 4, -4, -30)
+        area = QRectF(self.rect()).adjusted(4, 4, -4, -32)
         fill = QColor(colors.text)
         fill.setAlphaF(0.16 if self.isDown() else 0.11 if active else 0.07)
         p.setPen(Qt.NoPen)
@@ -169,7 +169,7 @@ class _DeleteButton(IconButton):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 210 if self.underMouse() or self.hasFocus() else 130))
         p.drawEllipse(self.rect())
-        paint_icon(p, QRectF(self.rect()), "close", "#ffffff", 9)
+        paint_icon(p, QRectF(self.rect()), "close", "#ffffff", 8)
 
 
 class SavedThemeButton(PresetButton):
@@ -179,12 +179,12 @@ class SavedThemeButton(PresetButton):
 
     def __init__(self, title: str, look: SavedTheme, parent=None):
         super().__init__(title, look, parent)
-        self._btn_delete = _DeleteButton("close", tr("theme_delete"), 22, self)
+        self._btn_delete = _DeleteButton("close", tr("theme_delete"), 24, self)
         self._btn_delete.clicked.connect(self.delete_clicked)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._btn_delete.move(self.width() - 32, 10)
+        self._btn_delete.move(self.width() - 32, 8)
 
 
 class OverlayPreview(QWidget):
@@ -194,10 +194,11 @@ class OverlayPreview(QWidget):
         super().__init__(parent)
         self._cfg = cfg
         self._line = 1
-        self.setFixedHeight(130)
+        self.setFixedHeight(128)
         self._view = LyricsView()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(0)
         layout.addWidget(self._view)
         self._view.load([tr("theme_preview_line", n=n) for n in range(1, _PREVIEW_LINES + 1)])
         self._view.update_state(LyricState(line_index=self._line))
@@ -293,11 +294,11 @@ class ThemePage(CategoryView):
         page = QWidget()   # 그림이 이미 묶음처럼 보이므로 바탕을 한 겹 더 깔지 않음
         column = QVBoxLayout(page)
         column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(12)
+        column.setSpacing(16)
         box = QWidget()
         self._grid = QGridLayout(box)
         self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setSpacing(12)
+        self._grid.setSpacing(16)
         self._btn_save = SaveLookButton(tr("theme_save"))
         self._btn_save.clicked.connect(self._save_look)
         self._fill_grid()
@@ -353,13 +354,13 @@ class ThemePage(CategoryView):
         """글꼴과 굵기"""
         card = SectionCard()
         self._cmb_font = FontCombo(self._cfg.font_family)
-        self._cmb_font.setFixedWidth(240)
+        self._cmb_font.setFixedWidth(272)
         self._cmb_font.currentIndexChanged.connect(
             lambda _: self._set("font_family", self._cmb_font.currentData()))
         card.add_row(tr("theme_font"), self._cmb_font)
 
         self._cmb_weight = QComboBox()
-        self._cmb_weight.setFixedWidth(240)
+        self._cmb_weight.setFixedWidth(272)
         for weight in _WEIGHTS:
             self._cmb_weight.addItem(tr(f"theme_weight_{weight}"), weight)
         self._cmb_weight.currentIndexChanged.connect(
@@ -381,7 +382,7 @@ class ThemePage(CategoryView):
         self._sld_strength.setValue(self._cfg.animation_strength)
         self._sld_strength.setEnabled(self._cfg.line_animation)
         self._lbl_strength = QLabel(f"{self._sld_strength.value()} %")
-        self._lbl_strength.setFixedWidth(44)
+        self._lbl_strength.setFixedWidth(48)
         self._lbl_strength.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._sld_strength.valueChanged.connect(self._on_strength_changed)
         card.add_row(tr("theme_animation_strength"), self._sld_strength,

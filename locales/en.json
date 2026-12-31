@@ -173,7 +173,7 @@
   "help_problem_body": "If restarting the app does not help, check the error log. It never contains lyrics or API keys.",
   "theme_preview_line": "Lyrics preview {n}",
   "theme_font": "Font",
-  "theme_font_default": "Default font",
+  "theme_font_default": "Pretendard (default)",
   "theme_weight": "Weight",
   "theme_weight_regular": "All regular",
   "theme_weight_current": "Bold current line only",

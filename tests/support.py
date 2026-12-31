@@ -7,13 +7,18 @@ from PySide6.QtWidgets import QApplication
 
 from src.lyrics import cache
 from src.lyrics.sources import azlyrics, genius, lrclib, musixmatch, netease
+from src.ui import fonts
 
 SERVERS = [source.SERVER for source in (lrclib, netease, musixmatch, genius, azlyrics)]
 
 
 def qt_app() -> QApplication:
     """테스트 전체가 공유하는 Qt 앱"""
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance()
+    if not app:
+        app = QApplication([])
+        fonts.install(app)
+    return app
 
 
 def record(log: list, name: str, signal) -> None:

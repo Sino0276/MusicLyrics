@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QWidget
 
 from src.config import ThemeConfig
 from src.i18n import I18n
+from src.ui import fonts
 
 # 스타일시트에서 쓰는 그림 (화살표, 체크 표시)과 앱 아이콘
 _ICONS = (Path(__file__).parent / "icons").as_posix()
@@ -131,14 +132,9 @@ def use_theme(theme: ThemeConfig) -> bool:
     return _current != previous
 
 
-# 화면 언어에 맞는 글꼴. 한자는 언어마다 모양이 달라 순서가 중요함
-_CJK_FONTS = {"ja": ("Yu Gothic UI", "Malgun Gothic"), "ko": ("Malgun Gothic", "Yu Gothic UI")}
-
-
-def font_families(language: str) -> str:
-    """스타일시트의 글꼴 목록. 영문과 숫자는 Windows의 기본 글꼴"""
-    names = ("Segoe UI Variable Text", "Segoe UI", *_CJK_FONTS.get(language, _CJK_FONTS["ko"]))
-    return ", ".join(f"'{name}'" for name in names)
+def _font_families(language: str) -> str:
+    """스타일시트의 글꼴 목록"""
+    return ", ".join(f"'{name}'" for name in fonts.families(language))
 
 
 def paint_title_bar(window: QWidget):
@@ -166,6 +162,9 @@ def stylesheet() -> str:
 
     영역은 선 대신 바탕의 밝기로 나눈다. 테두리는 입력칸을 고르거나 단축키를 기다릴 때처럼
     지금 상태를 알릴 때만 쓴다.
+
+    크기와 간격은 8의 배수, 좁은 곳은 4의 배수. 테두리는 안쪽에 포함하므로 높이가 32인 칸은
+    min-height 30에 테두리 1씩이다.
     """
     c = colors()
     shade = "_on_light" if c.is_light else ""
@@ -175,8 +174,8 @@ def stylesheet() -> str:
 QWidget {{
     background-color: transparent;
     color: {c.text};
-    font-family: {font_families(I18n.instance().current_language())};
-    font-size: 13px;
+    font-family: {_font_families(I18n.instance().current_language())};
+    font-size: 14px;
 }}
 
 /* 창 배경 — 위의 QWidget 규칙보다 뒤에 있어야 적용됨 (색 고르기, 삭제 확인 창 포함) */
@@ -195,9 +194,9 @@ QToolTip {{
 
 /* 화면 제목 */
 #pageTitle {{
-    font-size: 22px;
+    font-size: 24px;
     font-weight: 600;
-    letter-spacing: -0.3px;
+    letter-spacing: -0.4px;
 }}
 #songTitle {{
     font-size: 20px;
@@ -210,7 +209,8 @@ QToolTip {{
     background-color: transparent;
     border: none;
     border-radius: 8px;
-    padding: 7px 12px;
+    min-height: 32px;
+    padding: 0 12px;
     color: {c.secondary};
 }}
 #categoryBtn:hover {{
@@ -228,7 +228,7 @@ QToolTip {{
 /* 설정 묶음 */
 #cardGroup {{
     background-color: {c.card};
-    border-radius: 10px;
+    border-radius: 12px;
 }}
 #rowLine {{
     background-color: {alpha(c.text, 0.07)};
@@ -238,8 +238,9 @@ QToolTip {{
 QLineEdit, QSpinBox, QComboBox {{
     background-color: {fill};
     border: 1px solid transparent;
-    border-radius: 7px;
-    padding: 6px 10px;
+    border-radius: 8px;
+    min-height: 30px;
+    padding: 0 11px;
     color: {c.text};
     selection-background-color: {c.accent};
     selection-color: {c.on_accent};
@@ -255,10 +256,17 @@ QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{
 }}
 QComboBox::drop-down {{
     border: none;
-    width: 28px;
+    width: 32px;
 }}
 QSpinBox {{
-    padding-right: 26px;
+    padding-right: 24px;
+    max-height: 30px;   /* 숫자 칸은 Qt가 위아래로 더 늘림 */
+}}
+QSpinBox > QLineEdit {{    /* 숫자 칸 안의 글자. 바깥 칸의 모양을 두 번 적용하지 않음 */
+    background-color: transparent;
+    border: none;
+    min-height: 0;
+    padding: 0;
 }}
 QSpinBox::up-button, QSpinBox::down-button {{
     subcontrol-origin: border;
@@ -268,11 +276,11 @@ QSpinBox::up-button, QSpinBox::down-button {{
 }}
 QSpinBox::up-button {{
     subcontrol-position: top right;
-    border-top-right-radius: 7px;
+    border-top-right-radius: 8px;
 }}
 QSpinBox::down-button {{
     subcontrol-position: bottom right;
-    border-bottom-right-radius: 7px;
+    border-bottom-right-radius: 8px;
 }}
 QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
     background-color: {fill};
@@ -281,8 +289,8 @@ QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {{
     background-color: {fill_pressed};
 }}
 QSpinBox::up-arrow, QSpinBox::down-arrow, QComboBox::down-arrow {{
-    width: 10px;
-    height: 10px;
+    width: 12px;
+    height: 12px;
 }}
 QSpinBox::up-arrow {{
     image: url("{_ICONS}/arrow_up{shade}.svg");
@@ -324,9 +332,12 @@ QCheckBox::indicator:checked {{
 QPushButton {{
     background-color: {fill};
     border: 1px solid transparent;
-    border-radius: 7px;
-    padding: 6px 14px;
+    border-radius: 8px;
+    padding: 0 15px;
     color: {c.text};
+}}
+.QPushButton, LabeledButton, HotkeyButton {{    /* 크기를 따로 정하는 버튼(아이콘, 테마 그림)은 제외 */
+    min-height: 30px;
 }}
 QPushButton:hover {{
     background-color: {fill_hover};
@@ -361,18 +372,18 @@ QPushButton:disabled {{
 QMenu {{
     background-color: {c.card};
     border: 1px solid {c.border};
-    padding: 5px;
+    padding: 4px;
 }}
 QMenu::item {{
-    padding: 7px 22px 7px 12px;
-    border-radius: 5px;
+    padding: 8px 24px 8px 12px;
+    border-radius: 4px;
 }}
 QMenu::item:selected {{
     background-color: {fill_hover};
 }}
 QMenu::separator {{
     height: 1px;
-    margin: 5px 8px;
+    margin: 4px 8px;
     background-color: {c.border};
 }}
 
@@ -383,8 +394,8 @@ QScrollBar:vertical {{
 }}
 QScrollBar::handle:vertical {{
     background: {alpha(c.text, 0.18)};
-    border-radius: 3px;
-    margin: 3px;
+    border-radius: 2px;
+    margin: 4px;
     min-height: 32px;
 }}
 QScrollBar::handle:vertical:hover {{
@@ -405,15 +416,15 @@ QListView, QPlainTextEdit {{
 }}
 #candidateList, #lyricsPreview {{
     background-color: {c.card};
-    border-radius: 10px;
-    padding: 6px;
+    border-radius: 12px;
+    padding: 8px;
 }}
 QSplitter::handle {{
     background: transparent;
-    width: 12px;
+    width: 16px;
 }}
 QListView::item {{
-    border-radius: 7px;
+    border-radius: 8px;
 }}
 QListView::item:hover {{
     background-color: {alpha(c.text, 0.05)};
@@ -449,7 +460,7 @@ QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled {{
 
 # text_style에서 고를 수 있는 글자색의 역할과 크기
 TONES = ("text", "secondary", "dim", "accent", "warning", "danger")
-TEXT_SIZES = (12, 13, 14, 16)
+TEXT_SIZES = (12, 14, 16)
 
 
 def _text_rules(c: WindowColors) -> str:
@@ -458,5 +469,5 @@ def _text_rules(c: WindowColors) -> str:
     rules += [f'*[textSize="{size}"] {{ font-size: {size}px; }}' for size in TEXT_SIZES]
     rules.append('*[strong="true"] { font-weight: 600; }')
     # 가나가 있는 제목은 한자까지 일본어 글꼴로 표시해 글자 모양이 섞이지 않게 함
-    rules.append(f'*[script="ja"] {{ font-family: {font_families("ja")}; }}')
+    rules.append(f'*[script="ja"] {{ font-family: {_font_families("ja")}; }}')
     return "\n".join(rules)

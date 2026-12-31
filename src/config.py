@@ -47,8 +47,8 @@ class SavedTheme:
 class OverlayConfig:
     x: int = 100
     y: int = 80
-    width: int = 620
-    height: int = 130
+    width: int = 624
+    height: int = 128
     font_size: int = 18
     opacity: float = 0.88
     click_through: bool = True

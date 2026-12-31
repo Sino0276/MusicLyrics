@@ -210,7 +210,7 @@ class LyricsViewTest(unittest.TestCase):
 
     def test_nothing_changes_outside_repainted_area(self):
         """움직일 때 다시 칠하는 띠 밖에서는 그림이 달라지지 않음 (달라지면 화면에 잔상이 남음)"""
-        self.view.load(["짧음" if i % 3 else "길게 이어지는 가사 한 줄 " * 3 for i in range(40)])
+        self.view.load([f"{i} 짧음" if i % 3 else f"{i} " + "길게 이어지는 가사 한 줄 " * 3 for i in range(40)])
         for theme in (ThemeConfig(), ThemeConfig(background_opacity=0)):
             self.view.set_style(LyricsStyle(theme=theme, fade=True))
             for index in (3, 4, 5, 12, 11, 30):

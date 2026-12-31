@@ -10,9 +10,9 @@ from src.media.base import TrackInfo
 from src.ui.lazy_list import LazyRowList
 from src.ui.widgets import PAGE_MARGIN, IconButton, note, page_title, show_name, text_style
 
-_ROW_HEIGHT = 54
+_ROW_HEIGHT = 56
 _ROW_PADDING = 12   # 줄의 안쪽 여백. 목록의 바깥 여백에서 이만큼 빼서 제목과 글자의 왼쪽 끝을 맞춤
-_ROW_END = 6
+_ROW_END = 8
 
 _SOURCE_NAMES = {
     "lrclib": "LRCLIB",
@@ -50,7 +50,7 @@ class LibraryPage(QWidget):
     def _build_ui(self):
         layout = QVBoxLayout()
         layout.setContentsMargins(PAGE_MARGIN, 24, PAGE_MARGIN, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(16)
 
         # 제목과 저장된 곡 수
         heading = QHBoxLayout()
@@ -62,7 +62,7 @@ class LibraryPage(QWidget):
 
         # 검색칸. 자주 쓰지 않고 되돌릴 수 없는 삭제는 메뉴 안에 둠
         toolbar = QHBoxLayout()
-        toolbar.setSpacing(6)
+        toolbar.setSpacing(8)
         self._search = QLineEdit()
         self._search.setPlaceholderText(tr("lib_search_placeholder"))
         self._search.setClearButtonEnabled(True)
@@ -90,7 +90,7 @@ class LibraryPage(QWidget):
         self._fit_list()
         page = QVBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
-        page.setSpacing(10)
+        page.setSpacing(8)
         page.addLayout(layout)
         page.addLayout(self._list_box, 1)
 
@@ -98,8 +98,7 @@ class LibraryPage(QWidget):
         """줄의 글자와 버튼을 위쪽 검색칸의 양 끝에 맞춤. 스크롤 막대가 생겨도 그대로"""
         bar = self._list.verticalScrollBar()
         taken = bar.sizeHint().width() if bar.maximum() > 0 else 0
-        edge = PAGE_MARGIN - self._list.spacing()
-        self._list_box.setContentsMargins(edge - _ROW_PADDING, 0, edge - _ROW_END - taken, 12)
+        self._list_box.setContentsMargins(PAGE_MARGIN - _ROW_PADDING, 0, PAGE_MARGIN - _ROW_END - taken, 16)
 
     def _open_menu(self):
         """목록 전체에 대한 동작"""
@@ -144,9 +143,9 @@ class LibraryPage(QWidget):
         layout.setSpacing(4)
 
         texts = QVBoxLayout()
-        texts.setSpacing(1)
+        texts.setSpacing(4)
         texts.addStretch()
-        for name, tone, size in ((track.title.title(), "accent" if playing else "text", 13),
+        for name, tone, size in ((track.title.title(), "accent" if playing else "text", 14),
                                  (track.artist.title(), "secondary", 12)):
             label = text_style(QLabel(), tone, size)
             label.setTextFormat(Qt.PlainText)
@@ -159,7 +158,7 @@ class LibraryPage(QWidget):
         layout.addWidget(text_style(QLabel(details), tone, 12))
         date = datetime.datetime.fromtimestamp(data["fetched_at"]).strftime("%m/%d")
         lbl_date = text_style(QLabel(date), "secondary", 12)
-        lbl_date.setFixedWidth(52)
+        lbl_date.setFixedWidth(56)
         lbl_date.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         layout.addWidget(lbl_date)
         layout.addSpacing(8)

@@ -12,6 +12,7 @@ from src.app import AppController
 from src.instance import (
     InstanceServer, acquire_instance_lock, exit_process, quit_running_instance, show_running_instance,
 )
+from src.ui import fonts
 from src.ui.theme import app_icon
 
 # 재시작할 때 기존 앱이 완전히 끝나기를 기다리는 시간 (ms)
@@ -55,6 +56,7 @@ def main():
     config = load_config()
     # UI 생성 전에 저장된 언어 적용
     I18n.instance().set_language(config.language)
+    fonts.install(app)
     controller = AppController(config)
     controller.start()
     server = InstanceServer(controller.quit, controller.show_main_window)  # 앱이 끝날 때까지 참조 유지

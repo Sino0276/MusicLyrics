@@ -54,6 +54,10 @@ def _write_licenses(folder: Path, packages: list[str]) -> None:
                 shutil.copy(dist.locate_file(file), target)
     # PySide6 패키지에는 LGPL 원문이 들어 있지 않아 따로 넣음
     shutil.copytree(ROOT / "packaging" / "licenses", folder, dirs_exist_ok=True)
+    fonts = folder / "Pretendard"
+    fonts.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "src/ui/fonts/LICENSE.txt", fonts)
+    lines.append("- Pretendard 1.3.9 (글꼴): OFL-1.1")
     lines += ["", "PySide6(Qt)는 LGPL v3(LGPL-3.0.txt)로 배포되며, _internal/PySide6 폴더의 파일을 바꿔 다른 버전을 쓸 수 있습니다.",
               "소스: https://code.qt.io/cgit/pyside/pyside-setup.git"]
     (folder / "README.txt").write_text("\n".join(lines), encoding="utf-8")
@@ -90,7 +94,8 @@ def main() -> None:
                "--icon", str(ROOT / "src/ui/icons/app.ico"), "--paths", str(ROOT),
                "--distpath", str(out), "--workpath", str(out / "work"), "--specpath", str(out / "work"),
                "--add-data", f"{ROOT / 'locales'}/*.json;locales",
-               "--add-data", f"{ROOT / 'src/ui/icons'}/*.*;src/ui/icons"]
+               "--add-data", f"{ROOT / 'src/ui/icons'}/*.*;src/ui/icons",
+               "--add-data", f"{ROOT / 'src/ui/fonts'}/*.*;src/ui/fonts"]
     for name in _EXCLUDED:
         options += ["--exclude-module", name]
     for name in _COLLECTED:

@@ -1,5 +1,4 @@
 """공용 커스텀 위젯"""
-import re
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
@@ -8,17 +7,17 @@ from PySide6.QtWidgets import (
     QScrollArea, QSlider, QStyle, QStyleOptionButton, QVBoxLayout, QWidget,
 )
 
-from src.ui import theme
+from src.ui import fonts, theme
 from src.ui.icons import paint_icon
 
-PAGE_MARGIN = 28       # 화면 가장자리의 여백. 제목, 탭, 묶음의 왼쪽 끝이 모두 여기에 맞음
+PAGE_MARGIN = 32       # 화면 가장자리의 여백. 제목, 탭, 묶음의 왼쪽 끝이 모두 여기에 맞음
 COLUMN_WIDTH = 720     # 이름과 버튼이 멀어지지 않도록 창을 넓혀도 이보다 넓어지지 않음
 _ROW_HEIGHT = 48
+_HINT_ROW_HEIGHT = 56   # 설명이 있는 줄
 _ROW_PADDING = 16
 _TOGGLE_MS = 160
-_SHADE_HEIGHT = 20
+_SHADE_HEIGHT = 24
 
-_KANA = re.compile("[\u3041-\u30ff]")
 
 
 def text_style(widget: QWidget, tone: str = "text", size: int | None = None, strong: bool = False):
@@ -34,7 +33,7 @@ def text_style(widget: QWidget, tone: str = "text", size: int | None = None, str
 def show_name(label: QLabel, name: str):
     """곡 제목이나 가수를 표시. 가나가 있으면 일본어 글꼴 사용"""
     label.setText(name)
-    script = "ja" if _KANA.search(name) else ""
+    script = "ja" if fonts.has_kana(name) else ""
     if (label.property("script") or "") != script:
         set_state(label, "script", script)
 
@@ -90,8 +89,8 @@ class ColumnScroll(QScrollArea):
         container = QWidget()
         container.setObjectName("scrollContent")
         self.column = QVBoxLayout(container)
-        self.column.setContentsMargins(PAGE_MARGIN, 16, PAGE_MARGIN, 28)
-        self.column.setSpacing(26)
+        self.column.setContentsMargins(PAGE_MARGIN, 16, PAGE_MARGIN, 32)
+        self.column.setSpacing(32)
         self.setWidget(container)
         self._shades = _EdgeShade(self, at_top=True), _EdgeShade(self, at_top=False)
         bar = self.verticalScrollBar()
@@ -222,16 +221,16 @@ class ToggleSwitch(QAbstractButton):
         track = QColor(colors.accent if self.isChecked() else colors.dim)
         p.setPen(Qt.NoPen)
         p.setBrush(track)
-        p.drawRoundedRect(QRectF(0, 1, 40, 22), 11, 11)
+        p.drawRoundedRect(QRectF(self.rect()), 12, 12)
         # 강조색이 흰색에 가까우면 손잡이가 묻히므로 바탕색으로 칠함
         p.setBrush(QColor("white" if theme.contrast("#ffffff", track.name()) > 1.3 else colors.background))
-        grow = 2 if self.isDown() else 0   # 누르는 순간 손잡이가 길어져 반응을 알림
-        x = 3 + (16 - grow) * self._position
-        p.drawRoundedRect(QRectF(x, 4, 16 + grow + 2, 16), 8, 8)
+        grow = 4 if self.isDown() else 0   # 누르는 순간 손잡이가 길어져 반응을 알림
+        x = 4 + (16 - grow) * self._position
+        p.drawRoundedRect(QRectF(x, 4, 16 + grow, 16), 8, 8)
         if self.hasFocus():
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(colors.text), 1.5))
-            p.drawRoundedRect(QRectF(0.75, 1.75, 38.5, 20.5), 10.25, 10.25)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75), 11.25, 11.25)
 
 
 class IconButton(QPushButton):
@@ -256,9 +255,9 @@ class IconButton(QPushButton):
             fill = QColor(colors.text)
             fill.setAlphaF(0.16 if self.isDown() else 0.09)
             p.setBrush(fill)
-            p.drawRoundedRect(area, 7, 7)
+            p.drawRoundedRect(area, 8, 8)
         color = colors.text if active else colors.secondary if self.isEnabled() else colors.dim
-        paint_icon(p, area, self._icon, color, 15)
+        paint_icon(p, area, self._icon, color, 16)
 
 
 class LabeledButton(QPushButton):
@@ -287,7 +286,7 @@ class LabeledButton(QPushButton):
         area = QRectF((self.width() - width) / 2, 0, width, self.height())
         enabled = self.isEnabled()
         paint_icon(p, QRectF(area.x(), 0, 16, self.height()), self._icon,
-                   colors.secondary if enabled else colors.dim, 14)
+                   colors.secondary if enabled else colors.dim)
         p.setPen(QColor(colors.text if enabled else colors.dim))
         p.drawText(area.adjusted(self._ICON_SPACE, 0, 1, 0), Qt.AlignLeft | Qt.AlignVCenter, self.text())
 
@@ -314,12 +313,14 @@ class SectionCard(QWidget):
         """왼쪽에 이름(과 작은 설명), 오른쪽에 조작할 것을 둔 한 줄"""
         row = self._new_row()
         texts = QVBoxLayout()
-        texts.setSpacing(2)
+        texts.setSpacing(4)
         name = QLabel(label)
         name.setBuddy(widget)
         texts.addWidget(name)
         if hint:
             texts.addWidget(note(hint))
+            row.setContentsMargins(_ROW_PADDING, 4, _ROW_PADDING, 4)   # 두 줄짜리도 정한 높이 안에 들어가게 함
+            row.parentWidget().setMinimumHeight(_HINT_ROW_HEIGHT - row.parentWidget().property("lineHeight"))
         row.addLayout(texts, 1)
         row.addSpacing(16)
         row.addWidget(widget)
@@ -341,18 +342,21 @@ class SectionCard(QWidget):
 
     def _new_row(self) -> QHBoxLayout:
         """앞 줄과 가는 선으로 나눈 새 줄"""
-        if self._rows.count():
+        line_height = 1 if self._rows.count() else 0
+        if line_height:
             line = QFrame()
             line.setObjectName("rowLine")
-            line.setFixedHeight(1)
+            line.setFixedHeight(line_height)
             inset = QHBoxLayout()
             inset.setContentsMargins(_ROW_PADDING, 0, 0, 0)
             inset.addWidget(line)
             self._rows.addLayout(inset)
         row = QWidget()
-        row.setMinimumHeight(_ROW_HEIGHT)
+        row.setMinimumHeight(_ROW_HEIGHT - line_height)   # 선까지 합쳐 8의 배수
+        row.setProperty("lineHeight", line_height)
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(_ROW_PADDING, 8, _ROW_PADDING, 8)
+        layout.setContentsMargins(_ROW_PADDING, 8 - line_height, _ROW_PADDING, 8)
+        layout.setSpacing(8)
         self._rows.addWidget(row)
         return layout
 

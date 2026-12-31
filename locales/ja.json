@@ -173,7 +173,7 @@
   "help_problem_body": "アプリを再起動しても直らない場合は、エラーログを確認してください。ログに歌詞やAPIキーは含まれません。",
   "theme_preview_line": "歌詞プレビュー {n}",
   "theme_font": "フォント",
-  "theme_font_default": "標準フォント",
+  "theme_font_default": "Pretendard (標準)",
   "theme_weight": "太さ",
   "theme_weight_regular": "すべて標準",
   "theme_weight_current": "現在の行だけ太字",

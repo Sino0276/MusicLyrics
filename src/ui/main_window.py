@@ -46,8 +46,8 @@ class MainWindow(QMainWindow):
         self._service_warning = False   # 유튜브 뮤직 구분 실패 표시 (페이지를 다시 만들어도 유지)
 
         self.setWindowTitle(tr("app_title"))
-        self.setMinimumSize(780, 540)
-        self.resize(960, 660)
+        self.setMinimumSize(784, 544)
+        self.resize(960, 672)
         self.apply_overlay_style()
 
         self._build_ui()

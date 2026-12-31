@@ -43,7 +43,7 @@ class LazyRowList(QListView):
         self._model = _RowModel(row_height, self)
         self.setModel(self._model)
         self.setUniformItemSizes(True)
-        self.setSpacing(2)
+        self.setSpacing(0)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.verticalScrollBar().setSingleStep(row_height // 2)
         self.verticalScrollBar().valueChanged.connect(self._update_widgets)

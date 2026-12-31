@@ -149,4 +149,6 @@ Python 3.14 · PySide6 · winrt(GSMTC) · requests · beautifulsoup4 · syncedly
 
 ## 라이선스
 
+글꼴은 길형진의 [프리텐다드](https://github.com/orioncactus/pretendard)를 사용합니다([SIL Open Font License 1.1](src/ui/fonts/LICENSE.txt)).
+
 개인 프로젝트입니다. 가사 데이터의 저작권은 각 제공처 및 원저작자에게 있으며, 본 앱은 개인적 용도로만 사용하시기 바랍니다.

@@ -26,9 +26,9 @@ _CATEGORIES = ("general", "overlay", "services", "lyrics", "translation", "hotke
 
 # 오버레이 크기 입력칸의 상한. 드래그로 키운 크기가 잘리지 않도록 모니터보다 넉넉하게 둠
 _MAX_OVERLAY_SIZE = 9999
-_FIELD_WIDTH = 240   # 오른쪽 입력칸의 너비
+_FIELD_WIDTH = 272   # 오른쪽 입력칸의 너비
 _NUMBER_WIDTH = 120
-_SOURCE_HEIGHT = 36  # 소스 목록 한 줄의 높이
+_SOURCE_HEIGHT = 40  # 소스 목록 한 줄의 높이
 
 _LANGUAGES = {"ko": "한국어", "en": "English", "ja": "日本語"}
 
@@ -276,7 +276,7 @@ class SettingsPage(CategoryView):
             item.setSizeHint(QSize(0, _SOURCE_HEIGHT))
             self._lst_priority.addItem(item)
         # 스크롤하지 않고 순서를 모두 볼 수 있게 함
-        self._lst_priority.setFixedHeight(_SOURCE_HEIGHT * self._lst_priority.count() + 4)
+        self._lst_priority.setFixedHeight(_SOURCE_HEIGHT * self._lst_priority.count())
         self._lst_priority.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)   # 카드가 남는 높이를 차지하지 않게
         self._lst_priority.model().rowsMoved.connect(self._on_priority_reordered)
         sources.add_widget(self._lst_priority)
@@ -294,6 +294,7 @@ class SettingsPage(CategoryView):
         folder = QWidget()
         folder_layout = QHBoxLayout(folder)
         folder_layout.setContentsMargins(0, 0, 0, 0)
+        folder_layout.setSpacing(8)
         folder_layout.addWidget(self._edit_folder, 1)
         folder_layout.addWidget(btn_browse)
         local.add_widget(folder)

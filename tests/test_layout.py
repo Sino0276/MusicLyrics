@@ -1,0 +1,127 @@
+"""글꼴과 배치 규칙 — 프리텐다드가 실제로 쓰이고, 크기와 간격이 8의 배수(좁은 곳은 4)인지"""
+from PySide6.QtGui import QFont, QRawFont
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QAbstractSpinBox, QComboBox, QLabel, QLineEdit, QPushButton, QStackedWidget, QWidget,
+)
+
+from src.config import AppConfig, OverlayConfig
+from src.i18n import I18n
+from src.lyrics import cache
+from src.ui import fonts
+from src.ui.lyrics_view import LyricsView
+from src.ui.main_window import MainWindow
+from src.ui.overlay import LyricsOverlay
+from src.ui.widgets import COLUMN_WIDTH, PAGE_MARGIN, ToggleSwitch
+from tests.support import CacheCase, qt_app
+
+
+def used_font(font: QFont) -> str:
+    """실제로 그릴 때 쓰는 첫 번째 글꼴"""
+    return QRawFont.fromFont(font).familyName()
+
+
+class FontTest(CacheCase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(I18n.instance().set_language, "ko")
+
+    def test_default_font_is_bundled(self):
+        self.assertEqual(used_font(qt_app().font()), "Pretendard")
+        for weight in (QFont.Normal, QFont.DemiBold, QFont.Bold):   # 없는 굵기는 번지게 흉내 내므로 모두 넣어 둠
+            font = QFont(qt_app().font())
+            font.setWeight(weight)
+            self.assertEqual(QRawFont.fromFont(font).weight(), weight)
+        self.assertEqual(MainWindow(AppConfig()).lyrics_view.font().hintingPreference(), QFont.PreferNoHinting)
+        self.assertTrue((fonts._FILES / "LICENSE.txt").exists())   # 글꼴과 함께 배포해야 함
+
+    def test_japanese_does_not_mix_fonts(self):
+        """프리텐다드에는 한자가 없으므로 일본어는 가나까지 일본어 글꼴로 표시"""
+        view = LyricsView()
+        self.addCleanup(view.deleteLater)
+        view.load(["夜の観覧車", "東京"])
+        self.assertEqual({font.families()[0] for font in view._line_fonts[:2]}, {"Yu Gothic UI"})
+        view.load(["새벽 산책", "Paper Lanterns"])
+        self.assertEqual({font.families()[0] for font in view._line_fonts}, {"Pretendard"})
+
+        overlay = LyricsOverlay(OverlayConfig())
+        self.addCleanup(overlay.deleteLater)
+        for title, family in (("夜の観覧車", "Yu Gothic UI"), ("새벽 산책", "Pretendard")):
+            overlay.set_track(title, "가수")
+            self.assertEqual(overlay._lbl_track.font().families()[0], family)
+
+    def test_follows_window_language(self):
+        I18n.instance().set_language("ja")
+        self.assertEqual(qt_app().font().families()[0], "Yu Gothic UI")
+        I18n.instance().set_language("en")
+        self.assertEqual(qt_app().font().families()[0], "Pretendard")
+
+
+class GridTest(CacheCase):
+    def setUp(self):
+        super().setUp()
+        cache.put("가수::곡", "lrclib", "x", None)
+        self.window = MainWindow(AppConfig())
+        self.window.show()
+        self.addCleanup(self.window.deleteLater)
+
+    def _views(self):
+        """모든 화면과 분류를 차례로 보여 줌"""
+        for page_id, page in self.window._pages.items():
+            self.window._switch_page(page_id)
+            for name in getattr(page, "_names", [None]):
+                if name:
+                    page.show_category(name)
+                QTest.qWait(1)
+                yield f"{page_id} {name or ''}", page
+
+    def _shown(self, page, *kinds):
+        for kind in kinds:
+            for widget in page.findChildren(kind):
+                inside_spin_box = isinstance(widget.parent(), QAbstractSpinBox)
+                if widget.isVisible() and not inside_spin_box:
+                    yield widget
+
+    def test_control_heights(self):
+        for name, page in self._views():
+            for widget in self._shown(page, QPushButton, QLineEdit, QComboBox, QAbstractSpinBox, ToggleSwitch):
+                with self.subTest(name, widget=f"{type(widget).__name__} {widget.accessibleName()}"):
+                    self.assertEqual(widget.height() % 8, 0, widget.height())
+
+    def test_card_heights(self):
+        """설명이 한 줄인 줄까지 합친 묶음의 높이. 여러 줄 설명과 소스 목록이 있는 묶음은 제외"""
+        self.window._switch_page("settings")
+        for name, count in (("general", 1), ("overlay", 3), ("hotkeys", 1)):
+            self.window._page_settings.show_category(name)
+            QTest.qWait(1)
+            cards = self.window._page_settings._stack.currentWidget().findChildren(QWidget, "cardGroup")
+            self.assertEqual((len(cards), [card.height() % 8 for card in cards]), (count, [0] * count), name)
+
+    def _layouts(self, layout):
+        """배치와 그 안에 든 배치"""
+        yield layout
+        for index in range(layout.count()):
+            if inner := layout.itemAt(index).layout():
+                yield from self._layouts(inner)
+
+    def test_spacing(self):
+        """직접 정한 여백과 간격은 4의 배수 (구분선만큼 줄인 위쪽 여백은 제외)"""
+        for name, page in self._views():
+            for widget in (page, *page.findChildren(QWidget)):
+                if not widget.layout() or not widget.isVisible() or isinstance(
+                        widget, (QComboBox, QAbstractSpinBox, QStackedWidget)):
+                    continue
+                for layout in self._layouts(widget.layout()):
+                    margins = layout.contentsMargins()
+                    values = margins.left(), margins.right(), margins.bottom(), max(0, layout.spacing())
+                    with self.subTest(name, widget=type(widget).__name__, values=values):
+                        self.assertFalse([value for value in values if value % 4])
+
+    def test_left_edges_line_up(self):
+        """제목과 내용의 왼쪽 끝이 모든 화면에서 같음"""
+        self.assertEqual((PAGE_MARGIN % 8, COLUMN_WIDTH % 8), (0, 0))
+        for name, page in self._views():
+            title = page.findChild(QLabel, "pageTitle")
+            if title:
+                with self.subTest(name):
+                    self.assertEqual(title.mapTo(page, title.rect().topLeft()).x(), PAGE_MARGIN)

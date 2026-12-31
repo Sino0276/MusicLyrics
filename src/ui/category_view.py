@@ -18,11 +18,11 @@ class CategoryView(QWidget):
 
         self._tabs = QHBoxLayout()
         self._tabs.setContentsMargins(0, 0, 0, 0)
-        self._tabs.setSpacing(2)
+        self._tabs.setSpacing(4)
         self._tabs.addStretch()
         self._header = QVBoxLayout()
         self._header.setContentsMargins(PAGE_MARGIN, 24, PAGE_MARGIN, 8)
-        self._header.setSpacing(14)
+        self._header.setSpacing(16)
         self._header.addWidget(page_title(title))
         self._header.addLayout(self._tabs)
         layout = QVBoxLayout(self)

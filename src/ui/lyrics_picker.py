@@ -12,11 +12,11 @@ from src.lyrics.candidates import (
 )
 from src.lyrics.lrc_parser import parse_lrc
 from src.media.base import TrackInfo
-from src.ui import theme
+from src.ui import fonts, theme
 from src.ui.library import source_name
 from src.ui.widgets import show_name, text_style
 
-_ROW_HEIGHT = 52
+_ROW_HEIGHT = 56
 
 
 def format_time(seconds: float) -> str:
@@ -46,15 +46,15 @@ class _CandidateDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
         colors = theme.colors()
-        area = option.rect.adjusted(12, 7, -12, -7)
+        area = option.rect.adjusted(12, 8, -12, -8)
         title, _, details = index.data().partition("\n")
         painter.save()
         font = QFont(option.font)
-        for text, color, size, y in ((title, colors.text, 13, 0), (details, colors.secondary, 12, 20)):
+        for text, color, size, y in ((title, colors.text, 14, 0), (details, colors.secondary, 12, 20)):
             font.setPixelSize(size)
-            painter.setFont(font)
+            painter.setFont(fonts.for_text(font, text))
             painter.setPen(QColor(color))
-            line = QRect(area.x(), area.y() + y, area.width(), 18)
+            line = QRect(area.x(), area.y() + y, area.width(), 20)
             painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
                              painter.fontMetrics().elidedText(text, Qt.ElideRight, line.width()))
         painter.restore()
@@ -110,11 +110,11 @@ class LyricsPicker(QDialog):
         self.setWindowTitle(tr("picker_title"))
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
         self.apply_colors()   # 창 종류를 바꾸면 창이 새로 만들어지므로 그 뒤에 칠함
-        self.resize(860, 560)
+        self.resize(864, 560)
         self._move_to_cursor_screen()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(14)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
 
         lbl_title = QLabel()
         lbl_title.setObjectName("songTitle")
@@ -126,7 +126,7 @@ class LyricsPicker(QDialog):
             label.setWordWrap(True)
             show_name(label, text)
         names = QVBoxLayout()
-        names.setSpacing(2)
+        names.setSpacing(4)
         names.addWidget(lbl_title)
         names.addWidget(lbl_artist)
         layout.addLayout(names)
@@ -156,10 +156,10 @@ class LyricsPicker(QDialog):
         self._preview.setPlaceholderText(tr("picker_preview_hint"))
         self._preview.setObjectName("lyricsPreview")
         splitter = QSplitter()
-        splitter.setHandleWidth(12)
+        splitter.setHandleWidth(16)
         splitter.addWidget(self._list)
         splitter.addWidget(self._preview)
-        splitter.setSizes([430, 390])
+        splitter.setSizes([416, 384])
         splitter.setChildrenCollapsible(False)
         layout.addWidget(splitter, 1)
 

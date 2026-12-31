@@ -1,4 +1,4 @@
-"""가사 표시 위젯 — 오버레이, Now Playing 화면, 테마 미리 보기가 함께 사용.
+"""가사 표시 위젯 — 오버레이, 재생 중 화면, 테마 미리 보기가 함께 사용.
 
 - 전체 가사를 그리고 현재 줄을 가운데로 따라감
 - 줄이 바뀌면 스크롤·색·크기를 함께 움직임 (LyricsStyle.motion이 0이면 바로 바꿈)
@@ -23,10 +23,11 @@ from PySide6.QtWidgets import QPushButton, QWidget
 from src.config import OverlayConfig, ThemeConfig
 from src.i18n import tr
 from src.sync.engine import LyricState
+from src.ui import fonts
 from src.ui.overlay_colors import OutlineEffect, OverlayColors, css, draw_outlined
 
 _EDGE = 8           # 첫 줄 위와 마지막 줄 아래의 여백
-_SIDE = 6           # 좌우 여백. 강하게 움직일 때 커진 글자가 잘리지 않게 함
+_SIDE = 8           # 좌우 여백. 강하게 움직일 때 커진 글자가 잘리지 않게 함
 _LINE_PAD = 4       # 줄 위아래의 여백
 _WHEEL_STEP = 60    # 마우스 휠 한 칸에 넘기는 높이
 _FADE_RATIO = 0.25  # 위아래 끝에서 흐리게 할 높이 (위젯 높이에 대한 비율)
@@ -111,7 +112,7 @@ class LyricsView(QWidget):
         self._animation.valueChanged.connect(self._on_frame)
 
         self._btn_back = QPushButton(self)
-        self._btn_back.setFixedSize(100, 26)
+        self._btn_back.setFixedSize(96, 24)
         self._btn_back.setCursor(Qt.PointingHandCursor)
         self._btn_back.clicked.connect(self.resume_tracking)
         self._btn_back.hide()
@@ -138,15 +139,18 @@ class LyricsView(QWidget):
             f"QPushButton {{"
             f"  background: {css(colors.highlight(0.15))}; color: {css(colors.highlight())};"
             f"  border: 1px solid {css(colors.highlight(0.4))}; border-radius: 12px;"
-            f"  font-size: 11px; padding: 0 14px;"
+            f"  font-size: 12px; min-height: 0; padding: 0 8px;"
             f"}}"
             f"QPushButton:hover {{ background: {css(colors.highlight(0.30))}; }}")
         self._relayout()
 
-    def _font(self, size: float, bold: bool = False) -> QFont:
+    def _font(self, size: float, bold: bool = False, text: str = "") -> QFont:
+        """직접 고른 글꼴이 없으면 기본 글꼴. 표시할 글(text)이 일본어면 일본어 글꼴"""
         font = QFont(self.font())
         if self._style.font_family:
-            font.setFamilies([self._style.font_family, *font.families()])
+            font = fonts.chosen(font, self._style.font_family)
+        else:
+            font = fonts.for_text(font, text)
         font.setPointSizeF(size)
         font.setBold(bold)
         return font
@@ -155,7 +159,9 @@ class LyricsView(QWidget):
         """현재 줄, 나머지 줄, 발음, 번역의 글꼴"""
         size, weight = self._style.font_size, self._style.font_weight
         everything = weight == "bold"
-        return (self._font(size, weight != "regular"), self._font(size, everything),
+        # 한자만 있는 줄도 앞뒤 줄과 같은 글꼴로 보이도록 가사 전체로 정함
+        text = "".join(line.text for line in self._lines)
+        return (self._font(size, weight != "regular", text), self._font(size, everything, text),
                 self._font(max(9, size - 4), everything), self._font(max(9, size - 3), everything))
 
     # ── 내용 ─────────────────────────────────────────────────────────────
@@ -303,7 +309,7 @@ class LyricsView(QWidget):
         for line in self._lines:
             line.top = top
             sizes = _size(main, line.text or " "), _size(pron, line.pron), _size(trans, line.trans)
-            line.text_height, line.pron_height, line.trans_height = (size.height() for size in sizes)
+            line.text_height, line.pron_height, line.trans_height = (ceil(size.height() / 4) * 4 for size in sizes)
             line.width = max(size.width() for size in sizes)
             top += line.height
         self._content_height = top + _EDGE

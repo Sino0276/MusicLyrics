@@ -33,4 +33,4 @@ include = ["src*", "locales"]
 
 [tool.setuptools.package-data]
 locales = ["*.json"]
-"src.ui" = ["icons/*.svg", "icons/*.ico"]
+"src.ui" = ["icons/*.svg", "icons/*.ico", "fonts/*.otf", "fonts/LICENSE.txt"]
