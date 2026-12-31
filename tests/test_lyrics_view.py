@@ -30,6 +30,23 @@ class LyricsViewTest(unittest.TestCase):
         QApplication.sendEvent(self.view, QWheelEvent(
             point, point, QPoint(), QPoint(0, delta), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
 
+    def test_pointing_at_lines(self):
+        """누를 수 있는 가사만 가리키는 줄을 표시하고 손 모양으로 바꿈. 넘겨 본 상태에서 누르면 현재 줄로 돌아감"""
+        view, pressed = self.view, []
+        view.line_pressed.connect(pressed.append)
+        for pick, expected in [(False, []), (True, [6])]:
+            with self.subTest(pick=pick):
+                view.load([f"가사 {i}" for i in range(50)], pick_lines=pick)
+                self._wheel()
+                line = view._lines[6]
+                view._point_at(line.top + 2 - view._scroll)
+                self.assertEqual(view._pointed_line(), 6 if pick else -1)
+                self.assertEqual(view.cursor().shape(), Qt.PointingHandCursor if pick else Qt.ArrowCursor)
+                QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(100, round(line.top + 8 - view._scroll)))
+                self.assertEqual((pressed, view._tracking), (expected, pick))
+        view.load(["다음 곡"])
+        self.assertEqual(view.cursor().shape(), Qt.ArrowCursor)
+
     def _assert_settled(self, index):
         """현재 줄만 강조되고 화면 안에 모두 보임"""
         view, line = self.view, self.view._lines[index]

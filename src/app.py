@@ -8,7 +8,7 @@
 import logging
 import os
 
-from PySide6.QtCore import QObject, QThread, QTimer
+from PySide6.QtCore import QObject, QRect, QThread, QTimer
 from PySide6.QtWidgets import QApplication
 
 from src import log
@@ -26,7 +26,7 @@ from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
 from src.ui import looks, theme
-from src.ui.overlay import LyricsOverlay
+from src.ui.overlay import LyricsOverlay, offset_text
 from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow
 from src.ui.main_window_host import MainWindowHost
@@ -62,6 +62,7 @@ class AppController(QObject):
         self._candidates = CandidateSearch(self)   # 가사 직접 고르기용
         self._picker: LyricsPicker | None = None
         self._welcome: WelcomeDialog | None = None
+        self._offset_before: int | None = None   # 줄을 눌러 싱크를 맞추기 전에 이 곡에 저장돼 있던 값
         self._hidden_before_guide = False   # 옮겨 보기 전에 오버레이가 꺼져 있었는지
         self._translator = LyricsTranslator(config.translation)
 
@@ -232,7 +233,7 @@ class AppController(QObject):
         self._overlay.set_offset(offset)
         # UI 언어와 다른 언어의 가사면 발음+번역 비동기 요청
         texts = [getattr(l, "text", str(l)) for l in lines]
-        self._main_window.load_lyrics(texts)
+        self._main_window.load_lyrics(texts, synced=True)
         self._request_translation(texts)
         self._main_window.set_status(tr("status_synced", source=source))
 
@@ -242,7 +243,7 @@ class AppController(QObject):
         self._sync.load_plain(text)
         plain_lines = [l.strip() for l in text.splitlines() if l.strip()]
         self._overlay.load_plain_lyrics(plain_lines)
-        self._main_window.load_lyrics(plain_lines)
+        self._main_window.load_lyrics(plain_lines, synced=False)
         self._overlay.set_offset(0)   # 싱크가 없는 가사에는 오프셋이 적용되지 않음
         if self._duration() > 0:
             self._overlay.flash_message(tr("notice_plain"))
@@ -436,7 +437,7 @@ class AppController(QObject):
             self._main_window.show_undo_message(tr(empty))
             return
         self._apply_settings(paths)
-        self._history.absorb()   # 화면 밖 좌표 보정처럼 반영하면서 바뀐 값
+        self._history.absorb()   # 반영하면서 바뀐 값
         place = place_of(paths)
         self._main_window.show_restored_setting(place)
         self._main_window.set_can_undo(self._history.can_undo())
@@ -535,6 +536,30 @@ class AppController(QObject):
             self._forget_offset(self._current_track_id)
             self._apply_offset(self._cfg.lyrics.default_offset_ms)
 
+    def sync_to_line(self, index: int):
+        """재생 중 화면에서 줄을 눌렀을 때 — 그 줄이 지금 시작하도록 맞춤"""
+        if self._can_change_offset():
+            before = self._cfg.track_offsets.get(self._current_track_id)
+            self._change_sync(self._sync.offset_at(index, self._gsmtc.get_position()))
+            self._offset_before = before
+            self._main_window.set_can_undo_sync(True)
+
+    def undo_sync(self):
+        """줄을 잘못 눌렀을 때 — 누르기 전의 오프셋으로 되돌림"""
+        if self._can_change_offset():
+            self._change_sync(self._offset_before)
+
+    def _change_sync(self, offset_ms: int | None):
+        """현재 곡의 오프셋을 정해 저장하고 바로 보여 줌. None이면 맞춘 값을 지움"""
+        if offset_ms is None:
+            self._forget_offset(self._current_track_id)
+            offset_ms = self._cfg.lyrics.default_offset_ms
+        else:
+            self._cfg.track_offsets[self._current_track_id] = offset_ms
+            self._save()
+        self._apply_offset(offset_ms)
+        self._tick()
+
     def _can_change_offset(self) -> bool:
         """현재 트랙의 오프셋을 바꿀 수 있는지. 싱크 정보가 없는 가사면 이유를 안내"""
         if not self._current_track_id:
@@ -545,7 +570,9 @@ class AppController(QObject):
         return True
 
     def _apply_offset(self, offset_ms: int):
-        """재생 중인 가사에 오프셋을 적용하고 오버레이에 표시"""
+        """재생 중인 가사에 오프셋을 적용하고 화면에 표시. 줄을 누른 뒤 따로 바꿨으면 되돌리기를 감춤"""
+        self._main_window.set_status(offset_text(offset_ms))
+        self._main_window.set_can_undo_sync(False)
         self._sync.set_offset(offset_ms)
         self._overlay.set_offset(offset_ms, flash=True)
 
@@ -562,6 +589,10 @@ class AppController(QObject):
     def overlay_screen(self) -> int:
         """설정 화면용 — 오버레이가 있는 모니터 번호"""
         return self._overlay.screen_index()
+
+    def overlay_area(self) -> QRect:
+        """처음 실행 안내용 — 오버레이가 화면에서 실제로 차지하는 자리"""
+        return self._overlay.geometry()
 
     def move_overlay_to_screen(self, index: int):
         """설정에서 호출 — 오버레이를 고른 모니터로 이동"""

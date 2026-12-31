@@ -21,12 +21,21 @@ MIN_H = 80
 _OFFSET_FLASH_MS = 1800   # 오프셋 조정 직후 강조 표시 시간
 _NOTICE_MS = 3500         # 안내 문구 표시 시간
 _MIN_GRAB_ALPHA = 40       # 잠금을 푼 동안 배경의 최소 불투명도 (0~255)
+_MIN_VISIBLE = 40          # 일부러 화면 끝에 걸쳐 둔 창으로 보려면 가로세로로 보여야 하는 크기
+_SCREEN_SETTLE_MS = 500    # 화면 구성이 바뀔 때 Windows가 창을 옮기는 것이 끝나기를 기다리는 시간
+
+
+def offset_text(offset_ms: int) -> str:
+    """오프셋을 초 단위와 방향으로 표현 (+는 가사가 늦게 나옴)"""
+    if offset_ms == 0:
+        return tr("offset_zero")
+    return tr("offset_later" if offset_ms > 0 else "offset_earlier", sec=f"{offset_ms / 1000:+g}")
 
 
 class LyricsOverlay(QWidget):
     """반투명 프레임리스 가사 오버레이"""
 
-    # 창에서 직접 조작(드래그/리사이즈/더블클릭)한 뒤 발생 → 설정 창이 sync_state() 호출
+    # 창에서 직접 조작(드래그/리사이즈/더블클릭)했거나 화면 구성이 바뀌어 옮긴 뒤 발생 → 설정 창이 sync_state() 호출
     geometry_changed = Signal()
 
     def __init__(self, cfg: OverlayConfig, parent=None):
@@ -43,6 +52,14 @@ class LyricsOverlay(QWidget):
         self._drag_pos: QPoint | None = None
         self._resize_start_global: QPoint | None = None
         self._resize_start_size: QSize | None = None
+        self._pressed_geometry = QRect()
+
+        self._was_whole = False   # 정한 자리에서 창이 잘리지 않고 다 보인 적이 있는지
+        self._screen_timer = QTimer(self)
+        self._screen_timer.setSingleShot(True)
+        self._screen_timer.setInterval(_SCREEN_SETTLE_MS)
+        self._screen_timer.timeout.connect(self._on_screens_changed)
+        self._watch_screens()
 
         self.setMouseTracking(True)
         self._setup_window()
@@ -193,7 +210,7 @@ class LyricsOverlay(QWidget):
         """적용 중인 오프셋 표시. flash=True면 잠시 강조 (방금 조정한 경우)"""
         self._offset_ms = offset_ms
         if flash:
-            self.flash_message(self._offset_text(), _OFFSET_FLASH_MS)
+            self.flash_message(offset_text(offset_ms), _OFFSET_FLASH_MS)
         elif not self._offset_timer.isActive():   # 표시 중인 안내는 끝난 뒤에 되돌림
             self._show_offset_steady()
 
@@ -209,7 +226,7 @@ class LyricsOverlay(QWidget):
     def _show_offset_steady(self):
         """평상시 표시 — 오프셋이 0이면 숨김"""
         self._offset_timer.stop()
-        self._lbl_offset.setText(self._offset_text())
+        self._lbl_offset.setText(offset_text(self._offset_ms))
         self._style_offset(strong=False)
         self._lbl_offset.setVisible(self._offset_ms != 0)
 
@@ -218,13 +235,6 @@ class LyricsOverlay(QWidget):
         color = css(self._colors.highlight(1.0 if strong else 0.65))
         self._lbl_offset.setStyleSheet(
             f"color: {color}; " + ("font-size: 14px; font-weight: bold;" if strong else "font-size: 12px;"))
-
-    def _offset_text(self) -> str:
-        """오프셋을 초 단위와 방향으로 표현 (+는 가사가 늦게 나옴)"""
-        if self._offset_ms == 0:
-            return tr("offset_zero")
-        key = "offset_later" if self._offset_ms > 0 else "offset_earlier"
-        return tr(key, sec=f"{self._offset_ms / 1000:+g}")
 
     def _clear_offset(self):
         """곡이 바뀌거나 비워질 때 이전 곡의 오프셋 표시 제거"""
@@ -304,6 +314,7 @@ class LyricsOverlay(QWidget):
         pos = self.pos()
         self._cfg.x, self._cfg.y = pos.x(), pos.y()
         self._cfg.width, self._cfg.height = self.width(), self.height()
+        self._was_whole = self._fits(self.geometry())
 
     # ── 이벤트 ───────────────────────────────────────────────────────────
 
@@ -337,6 +348,7 @@ class LyricsOverlay(QWidget):
     def mousePressEvent(self, event):
         if self._click_through or event.button() != Qt.LeftButton:
             return
+        self._pressed_geometry = self.geometry()
         local = event.position().toPoint()
         if self._in_resize_zone(local):
             self._resize_start_global = event.globalPosition().toPoint()
@@ -373,35 +385,62 @@ class LyricsOverlay(QWidget):
         self._drag_pos = None
         self._resize_start_global = None
         self._resize_start_size = None
-        self.save_geometry_to_config()
-        self.geometry_changed.emit()
+        # 누르기만 했으면 저장하지 않음. 화면이 작아져 잠시 옮겨 둔 자리가 정한 자리를 덮어쓰지 않게 함
+        if self.geometry() != self._pressed_geometry:
+            self.save_geometry_to_config()
+            self.geometry_changed.emit()
 
     def mouseDoubleClickEvent(self, event):
         self.toggle_click_through()
         self.geometry_changed.emit()   # 설정 창의 토글도 함께 바뀌도록 알림
 
-    def _apply_position(self):
-        # 저장된 좌표가 현재 화면 밖이면(모니터 분리/해상도 변경 등) 보이는 위치로 보정
-        x, y = self._clamp_to_screen(self._cfg.x, self._cfg.y)
-        if (x, y) != (self._cfg.x, self._cfg.y):
-            self._cfg.x, self._cfg.y = x, y
-        self.move(x, y)
+    # ── 화면 구성 변경 ───────────────────────────────────────────────────
 
-    def _clamp_to_screen(self, x: int, y: int) -> tuple[int, int]:
-        """창이 충분히 보이도록 좌표를 가용 화면 영역 안으로 보정"""
-        w, h = self._cfg.width, self._cfg.height
-        rect = QRect(x, y, w, h)
-
-        # 창이 어떤 화면과도 충분히(가로/세로 각 40px 이상) 겹치면 그대로 둔다
+    def _watch_screens(self):
+        """모니터를 연결하거나 빼거나 해상도를 바꾸면 자리를 다시 확인"""
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(self._watch_screen)
+        for changed in (app.screenAdded, app.screenRemoved, app.primaryScreenChanged):
+            changed.connect(self._screen_timer.start)
         for screen in QGuiApplication.screens():
-            inter = screen.availableGeometry().intersected(rect)
-            if inter.width() >= 40 and inter.height() >= 40:
-                return x, y
+            self._watch_screen(screen)
 
-        # 겹치지 않으면 기본(주) 화면 안쪽으로 끌어온다
-        avail = QGuiApplication.primaryScreen().availableGeometry()
-        nx = min(max(x, avail.left()), avail.right() - w + 1)
-        ny = min(max(y, avail.top()), avail.bottom() - h + 1)
-        nx = max(nx, avail.left())
-        ny = max(ny, avail.top())
-        return nx, ny
+    def _watch_screen(self, screen):
+        screen.availableGeometryChanged.connect(self._screen_timer.start)
+
+    def _on_screens_changed(self):
+        """보이는 자리로 옮기거나, 정한 자리를 다시 쓸 수 있으면 돌아감. 끌어 옮기는 중이면 건드리지 않음"""
+        if self._drag_pos is not None or self._resize_start_global is not None:
+            return
+        before = self.geometry()
+        self.resize(self._cfg.width, self._cfg.height)
+        self._apply_position()
+        if self.geometry() != before:
+            self.geometry_changed.emit()
+
+    def _apply_position(self):
+        """정한 자리(설정의 x, y)로 이동. 보이지 않는 자리면 창만 옮기고 설정은 그대로 두어 나중에 돌아올 수 있게 함"""
+        wanted = QRect(self._cfg.x, self._cfg.y, self._cfg.width, self._cfg.height)
+        self._was_whole = self._was_whole or self._fits(wanted)
+        self.move(self._visible_place(wanted))
+
+    @staticmethod
+    def _fits(area: QRect) -> bool:
+        """한 화면 안에 잘리지 않고 들어가는지"""
+        return any(screen.availableGeometry().contains(area) for screen in QGuiApplication.screens())
+
+    def _visible_place(self, area: QRect) -> QPoint:
+        """창을 볼 수 있는 자리의 왼쪽 위. 일부러 화면 끝에 걸쳐 둔 창은 그대로 둠"""
+        def _shown(screen) -> QRect:
+            return screen.availableGeometry().intersected(area)
+
+        # 가장 많이 걸친 화면. 어디에도 걸치지 않으면 기본 화면
+        screen = max(QGuiApplication.screens(), key=lambda s: _shown(s).width() * _shown(s).height())
+        shown = _shown(screen)
+        if shown.isEmpty():
+            screen = QGuiApplication.primaryScreen()
+        elif shown == area or (not self._was_whole and min(shown.width(), shown.height()) >= _MIN_VISIBLE):
+            return area.topLeft()
+        room = screen.availableGeometry()
+        return QPoint(max(room.left(), min(area.x(), room.right() - area.width() + 1)),
+                      max(room.top(), min(area.y(), room.bottom() - area.height() + 1)))

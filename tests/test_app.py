@@ -330,6 +330,48 @@ class AppTest(AppCase):
         self.app.reset_offset()
         self.assertIn(tr("offset_unavailable"), self._overlay_texts())
 
+    def test_clicking_a_line_syncs_the_lyrics(self):
+        """재생 중 화면에서 누른 줄이 지금 시작하도록 맞추고, 잘못 눌렀으면 되돌림"""
+        view, page = self.window.lyrics_view, self.window._now_playing
+        view.resize(500, 400)
+        track_id = self._play("곡").track_id()
+        lines = [LrcLine(i * 1000, "" if i == 3 else f"줄 {i}") for i in range(9)]
+        self.app._on_lyrics_ready(track_id, lines, "lrclib")
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=2.55))
+        self.app._tick()
+
+        def _click(index):
+            line = view._lines[index]
+            QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(200, round(line.top + line.height / 2 - view._scroll)))
+
+        def _state():
+            return self.config.track_offsets.get(track_id), view._current, page.btn_undo_sync.isHidden()
+
+        self.assertEqual((_state(), page._lbl_sync_hint.isHidden()), ((None, 2, True), False))
+        _click(3)   # 글자가 없는 줄은 누를 수 없음
+        self.assertEqual(_state(), (None, 2, True))
+        _click(4)
+        self.assertEqual(_state(), (-1500, 4, False))
+        self.assertEqual(page.lbl_status.text(), tr("offset_earlier", sec="-1.5"))
+        page.btn_undo_sync.click()
+        self.assertEqual(_state(), (None, 2, True))
+        self.config.track_offsets[track_id] = 500   # 전에 맞춰 둔 값이 있으면 그 값으로 되돌림
+        _click(1)
+        page.btn_undo_sync.click()
+        self.assertEqual(_state()[0], 500)
+        # 누른 뒤 단축키로 바꾸면 화면의 값도 바뀌고, 되돌리기가 그 값을 덮지 않음
+        _click(1)
+        self.app.adjust_offset(100)
+        self.app._tick()
+        self.assertEqual(_state(), (1600, 0, True))
+        self.assertEqual(page.lbl_status.text(), tr("offset_later", sec="+1.6"))
+        # 가사를 바꾸거나 싱크가 없으면 되돌리기와 안내를 감추고, 눌러도 바뀌지 않음
+        _click(1)
+        self.app._on_plain_ready(track_id, "첫 줄\n둘째 줄", "genius")
+        _click(1)
+        self.assertEqual((_state()[0], page.btn_undo_sync.isHidden(), page._lbl_sync_hint.isHidden()),
+                         (1500, True, True))
+
     def test_choosing_for_another_song_keeps_the_screen(self):
         track_id = self._play("곡").track_id()
         self.app._on_lyrics_ready(track_id, [LrcLine(0, "재생 중")], "lrclib")

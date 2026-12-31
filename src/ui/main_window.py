@@ -85,6 +85,9 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._now_playing)
         self._now_playing.btn_pick.clicked.connect(self._on_pick_clicked)
         self._now_playing.btn_retranslate.clicked.connect(self._on_retranslate_clicked)
+        if self._ctrl:
+            self._now_playing.btn_undo_sync.clicked.connect(self._ctrl.undo_sync)
+            self.lyrics_view.line_pressed.connect(self._ctrl.sync_to_line)
         self._show_track()
         self._rebuild_pages()
         content_layout.addWidget(self._stack, 1)
@@ -308,6 +311,10 @@ class MainWindow(QMainWindow):
     def set_status(self, msg: str):
         self._status = msg
         self._show_track()
+
+    def set_can_undo_sync(self, enabled: bool):
+        """줄을 눌러 맞춘 싱크를 되돌릴 수 있는지"""
+        self._now_playing.btn_undo_sync.setVisible(enabled)
 
     def refresh_library(self, message: str):
         """저장된 가사가 바뀌었을 때 목록을 갱신하고 결과를 안내"""

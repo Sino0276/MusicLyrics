@@ -3,11 +3,13 @@
 설정은 고르는 즉시 적용되고, 도중에 닫아도 고른 값은 남는다. 단계를 추가하려면 _STEPS에 이름을 넣고
 _build_<이름>과 locales의 welcome_<이름>_title / welcome_<이름>_body를 만든다.
 """
-from PySide6.QtCore import QPointF, QRectF, Qt
+from typing import Callable
+
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QComboBox, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
-from src.config import AppConfig, OverlayConfig
+from src.config import AppConfig
 from src.i18n import LANGUAGES, I18n, tr
 from src.media.service_filter import SERVICES
 from src.ui import theme
@@ -52,16 +54,15 @@ class _StepDots(QWidget):
 class ScreenMap(QWidget):
     """모니터의 배치와 오버레이의 자리를 줄여 그린 그림. 오버레이를 어디에서 찾을지 알려 줌"""
 
-    def __init__(self, cfg: OverlayConfig):
+    def __init__(self, area: Callable[[], QRect]):
         super().__init__()
-        self._cfg = cfg
+        self._area = area   # 오버레이가 있는 자리를 알려 주는 함수
         self.setFixedHeight(_MAP_HEIGHT)
         self.setAccessibleName(tr("welcome_map"))
 
     def overlay_area(self) -> QRectF:
         """그림 안에서 오버레이의 자리"""
-        cfg = self._cfg
-        return self._shrink(QRectF(cfg.x, cfg.y, cfg.width, cfg.height))
+        return self._shrink(QRectF(self._area()))
 
     def _shrink(self, area: QRectF) -> QRectF:
         """화면의 좌표를 모든 모니터가 들어가는 크기로 줄임"""
@@ -153,7 +154,7 @@ class WelcomeDialog(FormDialog):
 
     def _build_move(self, column: QVBoxLayout):
         """오버레이가 있는 자리, 옮겼는지, 잠겨 있는지"""
-        self._map = ScreenMap(self._cfg.overlay)
+        self._map = ScreenMap(self._ctrl.overlay_area)
         self._lbl_move = text_style(QLabel(), "text")
         self._lbl_move.setWordWrap(True)
         card = SectionCard()

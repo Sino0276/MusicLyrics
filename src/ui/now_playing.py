@@ -27,6 +27,11 @@ class NowPlayingPage(QWidget):
         # 재생 중인 곡이 있을 때만 보이는 버튼
         self.btn_pick = LabeledButton("choose")
         self.btn_retranslate = LabeledButton("translate")
+        self.btn_undo_sync = LabeledButton("undo")   # 줄을 눌러 싱크를 맞춘 뒤에만 보임
+        self._lbl_sync_hint = text_style(QLabel(), "secondary", 12)
+        self._lbl_sync_hint.setWordWrap(True)
+        self._lbl_sync_hint.hide()
+        lyrics_view.pick_lines_changed.connect(self._on_pick_lines_changed)
 
         self._info = QWidget()
         column = QVBoxLayout(self._info)
@@ -39,10 +44,12 @@ class NowPlayingPage(QWidget):
             label.setWordWrap(True)
             column.addWidget(label)
         column.addSpacing(12)
-        for button in (self.btn_pick, self.btn_retranslate):
+        for button in (self.btn_pick, self.btn_retranslate, self.btn_undo_sync):
             button.hide()
             column.addWidget(button, 0, Qt.AlignLeft)
             column.addSpacing(4)
+        column.addSpacing(4)
+        column.addWidget(self._lbl_sync_hint)
         column.addStretch()
 
         layout = QHBoxLayout(self)
@@ -52,10 +59,17 @@ class NowPlayingPage(QWidget):
         layout.addWidget(lyrics_view, 1)
         self.retranslate()
 
+    def _on_pick_lines_changed(self, enabled: bool):
+        """가사가 바뀌었을 때. 이전 가사에 맞춘 싱크는 되돌릴 수 없게 함"""
+        self._lbl_sync_hint.setVisible(enabled)
+        self.btn_undo_sync.hide()
+
     def retranslate(self):
         """언어를 바꿨을 때 버튼 문구 갱신"""
         self.btn_pick.setText(tr("picker_open"))
         self.btn_retranslate.setText(tr("retranslate"))
+        self.btn_undo_sync.setText(tr("sync_undo"))
+        self._lbl_sync_hint.setText(tr("sync_hint"))
 
     def show_track(self, title: str, artist: str, playing: bool):
         """곡 정보 표시. playing이 False면 표시할 곡이 없는 상태"""

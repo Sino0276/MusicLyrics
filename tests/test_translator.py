@@ -216,6 +216,89 @@ class UpgradeTest(TranslatorCase):
         self.assertEqual([cache.translation_provider(f"a::{t}", "ko") for t in ("옛 곡", "새 곡")], ["google", None])
 
 
+class SharedLyricsTest(TranslatorCase):
+    """같은 가사가 다른 이름으로 이미 번역돼 있을 때"""
+    LINES = ["空", "", "海の向こう"]
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(translator_module, "pronounce_lines", lambda lines, *_: [None] * len(lines))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _save(name, provider, lrc="[00:01.00]空\n[00:02.00]\n[00:03.00]海の向こう", trans=("하늘", None, "바다 너머"),
+              plain=None):
+        """번역까지 저장된 다른 곡"""
+        cache.put(f"a::{name}", "lrclib", lrc, plain)
+        cache.put_translation(f"a::{name}", "ko", [[None, t] for t in trans], provider)
+
+    def _play(self, translator, ui_lang="ko"):
+        """(요청한 서비스, 마지막으로 보여 준 번역, 저장된 서비스)"""
+        self.calls.clear()
+        self.log.clear()
+        with mock.patch.object(translator_module, "run_in_background", lambda job: job()):
+            translator.translate_async(TRACK, self.LINES, ui_lang)
+            translator._pool.submit(lambda: None).result(20)
+        return self.calls, [t for _, t in self.log[-1][2]], cache.translation_provider(TRACK, ui_lang)
+
+    def test_uses_translation_of_same_lyrics(self):
+        """시각, 빈 줄, 싱크 여부가 달라도 가사가 같으면 요청하지 않음"""
+        for name, saved in [
+            ("같은 가사", {}),
+            ("시각만 다름", {"lrc": "[00:11.50]空\n[00:12.00]\n[00:13.00]海の向こう"}),
+            ("빈 줄이 없음", {"lrc": "[00:01.00]空\n[00:03.00]海の向こう", "trans": ("하늘", "바다 너머")}),
+            ("싱크 없는 가사", {"lrc": None, "plain": "空\n\n海の向こう", "trans": ("하늘", "바다 너머")}),
+        ]:
+            with self.subTest(name):
+                cache.clear_all()
+                self._save("다른 이름", "deepl", **saved)
+                self.assertEqual(self._play(self._make(deepl="d")), ([], ["하늘", None, "바다 너머"], "deepl"))
+
+    def test_ignores_different_lyrics(self):
+        for name, saved in [
+            ("한 줄이 다름", {"lrc": "[00:01.00]雲\n[00:02.00]\n[00:03.00]海の向こう"}),
+            ("줄이 더 있음", {"lrc": "[00:01.00]空\n[00:03.00]海の向こう\n[00:05.00]空", "trans": ("하늘", "바다 너머", "하늘")}),
+            ("번역과 줄 수가 다름", {"trans": ("하늘", "바다 너머")}),
+            ("번역이 비어 있음", {"trans": (None, None, None)}),
+        ]:
+            with self.subTest(name):
+                cache.clear_all()
+                self._save("다른 곡", "deepl", **saved)
+                self.assertEqual(self._play(self._make(deepl="d")), (["deepl"], ["deepl", None, "deepl"], "deepl"))
+        with self.subTest("다른 언어로 번역됨"):
+            cache.clear_all()
+            self._save("다른 이름", "deepl")
+            self.assertEqual(self._play(self._make(deepl="d"), "en")[0], ["deepl"])
+
+    def test_prefers_selected_service(self):
+        """선택한 서비스의 번역을 먼저 쓰고, Google 번역뿐이면 보여 준 뒤 선택한 서비스로 바꿈"""
+        self._save("구글", "google", trans=("G", None, "G"))
+        translator = self._make(deepl="d")
+        self.assertEqual(self._play(translator), (["deepl"], ["deepl", None, "deepl"], "deepl"))
+        self.assertEqual([t for _, t in self.log[0][2]], ["G", None, "G"])
+        cache.put_translation(TRACK, "ko", [], None)   # 번역이 없는 상태로 되돌림
+        self._save("딥엘", "deepl", trans=("D", None, "D"))
+        self._save("나중에 저장한 구글", "google", trans=("G", None, "G"))
+        self.assertEqual(self._play(translator), ([], ["D", None, "D"], "deepl"))
+
+    def test_replaces_only_google_translation(self):
+        """이 곡의 번역이 있으면 Google 번역만 바꿈"""
+        self._save("딥엘", "deepl", trans=("D", None, "D"))
+        for provider, shown in [("google", "D"), ("claude", "옛"), (None, "옛")]:
+            with self.subTest(provider):
+                cache.put_translation(TRACK, "ko", [[None, "옛"], [None, None], [None, "옛"]], provider)
+                self.assertEqual(self._play(self._make(deepl="d"))[:2], ([], [shown, None, shown]))
+
+    def test_retranslating_asks_again(self):
+        """사용자가 다시 번역을 누르면 다른 곡의 번역을 쓰지 않음"""
+        self._save("딥엘", "deepl")
+        translator = self._make(deepl="d")
+        with mock.patch.object(translator_module, "run_in_background", lambda job: job()):
+            translator.retranslate_async(TRACK, self.LINES, "ko")
+        self.assertEqual(self.calls, ["deepl"])
+
+
 class SkippingTest(TranslatorCase):
     """곡을 빨리 넘길 때"""
 

@@ -4,6 +4,7 @@
 결과가 오면 이어서 보낸다. 온라인 번역은 따로 실행해 느려도 다음 곡의 발음을 막지 않는다.
 선택한 서비스가 실패하면 다음 서비스로 넘어간다. 실패한 번역은 저장하지 않아 다음 재생 때
 다시 시도한다. Google 번역으로 저장된 곡은 재생할 때 선택한 서비스로 바꾼다.
+같은 가사가 다른 이름으로 이미 번역돼 있으면 요청하지 않고 그 번역을 쓴다.
 """
 from __future__ import annotations
 
@@ -110,6 +111,7 @@ class LyricsTranslator(QObject):
         prons = pronounce_lines(lines, src_lang, ui_lang)
 
         saved = self._load_saved(track_id, lines, ui_lang)
+        saved = self._load_shared(track_id, lines, prons, ui_lang, cfg, saved is not None) or saved
         self.translation_ready.emit(track_id, list(zip(prons, saved or [None] * len(prons))))
         if saved is None and number == self._latest:
             run_in_background(lambda: self._translate_online(
@@ -170,6 +172,21 @@ class LyricsTranslator(QObject):
             return None
         translations = [row[1] if row else None for row in saved]
         return translations if any(translations) else None
+
+    @staticmethod
+    def _load_shared(track_id: str, lines: list[str], prons: list[str | None], ui_lang: str,
+                     cfg: TranslationConfig, has_saved: bool) -> list | None:
+        """다른 이름으로 저장된 같은 가사의 번역을 이 곡에도 저장하고 반환.
+        이미 번역이 있으면 Google 번역을 선택한 서비스의 번역으로 바꿀 때만 사용"""
+        if has_saved and (cfg.provider == _STOPGAP
+                          or lyric_cache.translation_provider(track_id, ui_lang) != _STOPGAP):
+            return None
+        shared = lyric_cache.shared_translation(track_id, lines, ui_lang, cfg.provider)
+        if shared is None or has_saved and shared[1] != cfg.provider:
+            return None
+        translations, provider = shared
+        lyric_cache.put_translation(track_id, ui_lang, list(zip(prons, translations)), provider)
+        return translations
 
     def _translate(self, track_id: str, lines: list[str], src_lang: str, ui_lang: str,
                    cfg: TranslationConfig, providers: list[str]) -> tuple[list[str | None], str]:

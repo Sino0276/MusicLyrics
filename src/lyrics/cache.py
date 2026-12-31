@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from src.lyrics.lrc_parser import parse_lrc
 from src.lyrics.matching import RULES_VERSION
 
 CACHE_PATH = Path.home() / ".lyrics_overlay" / "cache.db"
@@ -233,6 +234,40 @@ def translation_provider(track_id: str, ui_lang: str) -> Optional[str]:
         row = _get_con().execute(
             "SELECT provider FROM translations WHERE track_id = ? AND ui_lang = ?", (track_id, ui_lang)).fetchone()
     return row[0] if row else None
+
+
+def shared_translation(track_id: str, lines: list[str], ui_lang: str,
+                       prefer: str) -> Optional[tuple[list, Optional[str]]]:
+    """다른 이름으로 저장된 같은 가사의 번역 → (줄마다의 번역, 번역한 서비스). 없으면 None.
+
+    시각과 빈 줄은 달라도 되지만 가사는 모두 같아야 한다. prefer 서비스의 번역, 최근 번역 순으로 고른다.
+    """
+    wanted = [line.strip() for line in lines if line.strip()]
+    if not wanted:
+        return None
+    with _lock:
+        rows = _get_con().execute(
+            """
+            SELECT l.lrc_text, l.plain_text, t.data, t.provider
+            FROM translations t JOIN lyrics l ON l.track_id = t.track_id
+            WHERE t.ui_lang = ? AND t.track_id != ?
+              AND instr(COALESCE(l.lrc_text, '') || COALESCE(l.plain_text, ''), ?) > 0
+            ORDER BY t.provider IS ? DESC, t.fetched_at DESC
+            """,
+            (ui_lang, track_id, max(wanted, key=len), prefer),   # 가장 긴 줄로 먼저 추려 냄
+        ).fetchall()
+    for lrc_text, plain_text, data, provider in rows:
+        texts = [line.text for line in parse_lrc(lrc_text or "")] or [
+            line for line in (plain_text or "").splitlines() if line.strip()]
+        try:
+            saved = [row[1] if row else None for row in json.loads(data)]
+        except (ValueError, TypeError, IndexError):
+            continue
+        translated = [trans for text, trans in zip(texts, saved) if text.strip()]
+        if len(saved) == len(texts) and [t.strip() for t in texts if t.strip()] == wanted and any(translated):
+            remaining = iter(translated)
+            return [next(remaining) if line.strip() else None for line in lines], provider
+    return None
 
 
 def put_translation(track_id: str, ui_lang: str, data: list, provider: Optional[str] = None) -> None:

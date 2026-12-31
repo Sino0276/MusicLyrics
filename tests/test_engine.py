@@ -16,6 +16,18 @@ class SyncedTest(unittest.TestCase):
                 self.assertEqual((state.line_index, state.progress), (expected, None))
 
 
+    def test_offset_at(self):
+        """누른 줄이 지금 시작하게 하는 오프셋. 0.1초 단위로 내려, 맞춘 직후 그 줄이 현재 줄이 됨"""
+        engine = SyncEngine()
+        engine.load_lrc([LrcLine(1000, "a"), LrcLine(3000, "b")])
+        for line, position, expected in [(1, 3, 0), (1, 5.27, 2200), (1, 0.55, -2500), (0, 0, -1000)]:
+            with self.subTest(line=line, position=position):
+                offset = engine.offset_at(line, position)
+                self.assertEqual(offset, expected)
+                engine.set_offset(offset)
+                self.assertEqual(engine.get_state(position).line_index, line)
+
+
 class PlainTest(unittest.TestCase):
     def setUp(self):
         self.engine = SyncEngine()

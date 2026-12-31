@@ -65,6 +65,10 @@ class SyncEngine:
     def get_offset(self) -> int:
         return self._offset_ms
 
+    def offset_at(self, line_index: int, position_sec: float) -> int:
+        """이 줄이 position_sec에 시작하게 하는 오프셋. 단축키의 조정 단위(100ms)에 맞춰 내림"""
+        return (int(position_sec * 1000) - self._timestamps[line_index]) // 100 * 100
+
     def get_state(self, position_sec: float, duration_sec: float = 0.0) -> LyricState:
         """현재 재생 위치에 해당하는 가사 상태 반환. 곡 길이는 싱크 없는 가사에만 사용"""
         if self._is_plain:

@@ -183,8 +183,8 @@ class ServiceFilter:
         if not title:
             return Decision.PENDING, UNKNOWN
         service = self._identify(app_id, title, artist, session)
-        self._log_once(app_id, service)
         if service != UNKNOWN:
+            self._log_once(app_id, service)
             allowed = service in self._allowed
             return (Decision.ALLOW if allowed else Decision.BLOCK), service
 
@@ -206,6 +206,7 @@ class ServiceFilter:
         if now - self._unknown_since[key] < _GRACE_SEC:
             return Decision.PENDING, UNKNOWN
         service = self._other_than_music(app_id)
+        self._log_once(app_id, service)
         if service != UNKNOWN:
             # 창 제목이 늦게 바뀐 경우에 바로잡을 수 있도록 이 판정은 기억하지 않음
             return (Decision.ALLOW if service in self._allowed else Decision.BLOCK), service
@@ -258,7 +259,10 @@ class ServiceFilter:
         return self._remembered.get(key, OTHER)
 
     def _log_once(self, app_id: str, service: str) -> None:
-        """다른 PC에서 잘못 판별했을 때 원인을 찾을 수 있도록 앱 ID와 결과를 기록 (제목은 남기지 않음)"""
+        """다른 PC에서 잘못 판별했을 때 원인을 찾을 수 있도록 앱 ID와 결과를 기록 (제목은 남기지 않음).
+
+        일시정지 중이거나 창 제목이 바뀌기를 기다리는 동안은 실패가 아니므로 부르지 않는다.
+        """
         if (app_id, service) in self._logged:
             return
         self._logged.add((app_id, service))

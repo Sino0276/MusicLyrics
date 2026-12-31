@@ -4,6 +4,7 @@
 - 줄이 바뀌면 스크롤·색·크기를 함께 움직임 (LyricsStyle.motion이 0이면 바로 바꿈)
 - 이어지는 가사가 있는 위아래 끝은 흐리게 (LyricsStyle.fade)
 - 마우스 휠로 넘겨 보면 따라가기를 멈추고 "현재로" 버튼 표시
+- load(pick_lines=True)로 띄운 가사는 줄을 누를 수 있음 (line_pressed)
 
 모든 줄은 현재 줄 크기로 자리를 잡고 나머지 줄은 줄여서 그린다. 줄이 바뀌어도
 높이와 줄바꿈이 그대로라 움직이는 동안 글자가 튀지 않는다.
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from math import ceil, floor
 
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QVariantAnimation,
+    QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QPushButton, QWidget
@@ -90,6 +91,9 @@ class _Line:
 
 
 class LyricsView(QWidget):
+    line_pressed = Signal(int)         # 누른 줄의 번호
+    pick_lines_changed = Signal(bool)  # 줄을 누를 수 있는지
+
     def __init__(self, style: LyricsStyle | None = None, parent=None):
         super().__init__(parent)
         self._lines: list[_Line] = []
@@ -103,6 +107,9 @@ class LyricsView(QWidget):
         self._sprites: dict[int, tuple] = {}  # 줄 번호 → 그려 둔 그림 (_visible_sprites)
         self._painted = QRect()               # 마지막으로 가사를 그린 세로 띠
         self._fade = (0.0, 0.0)               # 위와 아래에서 흐리게 할 수 있는 높이
+
+        self._pick_lines = False
+        self._mouse_y: float | None = None    # 줄을 고르는 마우스의 높이. 밖에 있으면 None
 
         self._start = self._goal = (0.0, {}, self._fade)  # 움직임의 처음과 끝 (스크롤, 강조 정도, 흐리게 할 높이)
         self._curve = QEasingCurve()
@@ -166,9 +173,10 @@ class LyricsView(QWidget):
 
     # ── 내용 ─────────────────────────────────────────────────────────────
 
-    def load(self, texts: list[str]):
-        """가사 전체를 표시. 비어 있으면 음표만 표시"""
+    def load(self, texts: list[str], pick_lines: bool = False):
+        """가사 전체를 표시. 비어 있으면 음표만 표시. pick_lines면 줄을 누를 수 있음"""
         self._reset()
+        self._set_pick_lines(pick_lines)
         self._lines = [_Line(text) for text in texts]
         self._message = None if texts else ("♫", "accent", "")
         self._relayout()
@@ -202,6 +210,44 @@ class LyricsView(QWidget):
         self._current, self._progress = -1, None
         self._levels, self._scroll, self._fade = {}, 0.0, (0.0, 0.0)
         self._set_tracking(True)
+        self._set_pick_lines(False)
+
+    # ── 줄 누르기 ────────────────────────────────────────────────────────
+
+    def _set_pick_lines(self, enabled: bool):
+        if enabled != self._pick_lines:
+            self._pick_lines = enabled
+            self._mouse_y = None
+            self.setMouseTracking(enabled)
+            self.unsetCursor()
+            self.pick_lines_changed.emit(enabled)
+
+    def _pointed_line(self) -> int:
+        """마우스가 가리키는 줄. 누를 수 없거나 글자가 없는 줄이면 -1"""
+        if not self._pick_lines or self._mouse_y is None:
+            return -1
+        y = self._mouse_y + self._scroll
+        return next((i for i, line in enumerate(self._lines)
+                     if line.top <= y < line.top + line.height and line.text.strip()), -1)
+
+    def _point_at(self, y: float | None):
+        """마우스를 따라 누를 줄을 표시"""
+        before, self._mouse_y = self._pointed_line(), y
+        after = self._pointed_line()
+        if after != before:
+            self.setCursor(Qt.PointingHandCursor) if after >= 0 else self.unsetCursor()
+            self.update()
+
+    def _paint_pointed(self, painter: QPainter):
+        """가리키는 줄의 옅은 배경"""
+        index = self._pointed_line()
+        if index < 0:
+            return
+        line = self._lines[index]
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self._colors.text(0.08))
+        painter.drawRoundedRect(QRectF(0, line.top - self._scroll, self.width(), line.height), 8, 8)
 
     # ── 현재 줄 따라가기 ─────────────────────────────────────────────────
 
@@ -286,8 +332,11 @@ class LyricsView(QWidget):
             self._update_lines()
 
     def _update_lines(self):
-        """가사가 있던 곳과 옮겨 갈 곳만 다시 그림"""
-        self.update(self._band().united(self._painted))
+        """가사가 있던 곳과 옮겨 갈 곳만 다시 그림. 가리키는 줄의 배경은 끝까지 이어지므로 모두 다시 그림"""
+        if self._pick_lines and self._mouse_y is not None:
+            self.update()
+        else:
+            self.update(self._band().united(self._painted))
 
     def _frame_key(self) -> tuple:
         """화면에 보이는 모습을 정하는 값. 같으면 다시 그릴 필요가 없음"""
@@ -324,6 +373,7 @@ class LyricsView(QWidget):
         if self._message:
             self._paint_message_layer(painter)
         elif self._lines:
+            self._paint_pointed(painter)
             self._paint_lines(painter)
         painter.end()
 
@@ -489,6 +539,22 @@ class LyricsView(QWidget):
         self._scroll = max(0, min(room, self._scroll - step))
         self._fade = self._fade_room(self._scroll)
         self.update()
+
+    def mouseMoveEvent(self, event):
+        self._point_at(event.position().y())
+
+    def leaveEvent(self, _event):
+        self._point_at(None)
+
+    def mousePressEvent(self, event):
+        """누른 순간의 재생 위치에 맞추므로 버튼을 뗄 때까지 기다리지 않음"""
+        self._point_at(event.position().y())
+        index = self._pointed_line()
+        if event.button() != Qt.LeftButton or index < 0:
+            event.ignore()   # 오버레이에서는 창을 끌어 옮길 수 있게 함
+            return
+        self.line_pressed.emit(index)
+        self.resume_tracking()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

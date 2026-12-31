@@ -69,8 +69,9 @@ class MainWindowHost:
     def set_can_undo(self, enabled: bool):
         self._keep("set_can_undo", enabled)
 
-    def load_lyrics(self, texts: list[str]):
-        self._keep("lyrics_view.load", texts, replaces=_LYRICS)
+    def load_lyrics(self, texts: list[str], synced: bool):
+        """가사 전체. 싱크 가사는 줄을 눌러 싱크를 맞출 수 있음"""
+        self._keep("lyrics_view.load", texts, synced, replaces=_LYRICS)
 
     def show_lyrics_message(self, text: str, kind: str, hint: str = ""):
         """가사 대신 표시할 안내"""
@@ -90,6 +91,9 @@ class MainWindowHost:
 
     def apply_overlay_style(self):
         self._tell("apply_overlay_style")
+
+    def set_can_undo_sync(self, enabled: bool):
+        self._tell("set_can_undo_sync", enabled)
 
     def refresh_library(self, message: str):
         self._tell("refresh_library", message)

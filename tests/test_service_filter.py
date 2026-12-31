@@ -74,6 +74,26 @@ class ServiceFilterTest(unittest.TestCase):
         self.assertIn(FIREFOX, logs.output[0])
         self.assertNotIn("ecret", logs.output[0])
 
+    def test_waiting_is_not_logged_as_unknown(self):
+        """멈춘 채로 앱을 켜면 정상인데도 unknown으로 기록됐음. 재생 중에 끝내 구분하지 못했을 때만 기록"""
+        self.windows = [IDLE]
+        with self.assertNoLogs(sf.log, "INFO"):
+            self._decide("Song A", playing=False)
+            self.now = 60.0
+            self._decide("Song A", playing=False)
+            self._decide("Song A")   # 재생 직후에는 창 제목이 아직 바뀌지 않음
+        self.windows = [youtube_music("Song A")]
+        with self.assertLogs(sf.log, "INFO") as logs:
+            self._decide("Song A")
+        self.assertIn(sf.YOUTUBE_MUSIC, logs.output[0])
+        self.filter = self._make()
+        self.windows = [youtube_music("Different")]
+        with self.assertLogs(sf.log, "INFO") as logs:
+            self._decide("Song A")
+            self.now += 3.0
+            self.assertEqual(self._decide("Song A"), (Decision.ALLOW, sf.UNKNOWN))
+        self.assertEqual((len(logs.output), sf.UNKNOWN in logs.output[0]), (1, True))
+
     def test_youtube_is_blocked(self):
         self.windows = [IDLE, youtube("Vid")]
         self.assertEqual(self._decide("Vid"), (Decision.BLOCK, sf.YOUTUBE))

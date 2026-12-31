@@ -2,7 +2,8 @@
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
 from src.config import OverlayConfig
@@ -82,6 +83,77 @@ class OverlayTest(unittest.TestCase):
                     self.assertEqual((self.overlay.x(), self.overlay.y()), start)
             self.overlay.move_to_screen(5)   # 없는 모니터는 무시
             self.assertEqual((self.overlay.x(), self.overlay.y()), start)
+
+    def _screens(self, *areas):
+        """모니터 구성을 바꿈. 다시 부르면 다른 구성으로 바뀜"""
+        screens = [mock.Mock(**{"availableGeometry.return_value": QRect(*area)}) for area in areas]
+        patcher = mock.patch.multiple(overlay_module.QGuiApplication, screens=lambda: screens,
+                                      primaryScreen=lambda: screens[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _place(self, x, y):
+        """사용자가 정한 자리에 둠"""
+        self.overlay.set_size(604, 296)
+        self.overlay.move(x, y)
+        self.overlay.save_geometry_to_config()
+
+    def test_comes_back_after_screen_change(self):
+        """해상도를 낮추거나 모니터를 빼면 보이는 곳으로 옮기고, 되돌리면 정한 자리로 돌아감"""
+        wide, second = (0, 0, 2560, 1400), (2560, 0, 1920, 1040)
+        moves = []
+        self.overlay.geometry_changed.connect(lambda: moves.append(1))
+        for name, before, after, place, moved in [
+            ("화면 밖으로 나감", [wide], [(0, 0, 1920, 1040)], (1935, 29), (1316, 29)),
+            ("오른쪽이 잘림", [wide], [(0, 0, 1920, 1040)], (1500, 29), (1316, 29)),
+            ("모니터를 뺌", [wide, second], [wide], (3000, 700), (1956, 700)),
+            ("그대로 보임", [wide], [(0, 0, 1920, 1040)], (100, 80), (100, 80)),
+        ]:
+            with self.subTest(name):
+                self._screens(*before)
+                self._place(*place)
+                moves.clear()
+                self._screens(*after)
+                self.overlay._on_screens_changed()
+                self.assertEqual(self.overlay.pos().toTuple(), moved)
+                self.assertEqual(len(moves), int(place != moved))
+                self.assertEqual((self.overlay._cfg.x, self.overlay._cfg.y), place)   # 저장되는 자리는 그대로
+                QTest.mouseClick(self.overlay, Qt.LeftButton)   # 옮기지 않고 누르기만 함
+                self.assertEqual((self.overlay._cfg.x, self.overlay._cfg.y), place)
+                self._screens(*before)
+                self.overlay._on_screens_changed()
+                self.assertEqual(self.overlay.pos().toTuple(), place)
+
+    def test_started_on_smaller_screen(self):
+        """낮은 해상도에서 앱을 켜도 정한 자리를 잊지 않음"""
+        self._screens((0, 0, 1920, 1040))
+        cfg = OverlayConfig(x=1935, y=29, width=604, height=296)
+        overlay = LyricsOverlay(cfg)
+        self.addCleanup(overlay.deleteLater)
+        self.assertEqual((overlay.x(), cfg.x), (1316, 1935))
+        self._screens((0, 0, 2560, 1400))
+        overlay._on_screens_changed()
+        self.assertEqual(overlay.x(), 1935)
+
+    def test_deliberately_cut_off_window_stays(self):
+        """일부러 화면 끝에 걸쳐 둔 창은 화면 구성이 바뀌어도 끌어오지 않음"""
+        self._screens((0, 0, 2560, 1400))
+        self._place(-300, 29)
+        self._screens((0, 0, 1920, 1040))
+        self.overlay._on_screens_changed()
+        self.assertEqual(self.overlay.x(), -300)
+
+    def test_screen_signals(self):
+        """모니터나 해상도가 바뀌었다는 알림을 받으면 잠시 뒤 자리를 확인"""
+        app, screen = QGuiApplication.instance(), QGuiApplication.primaryScreen()
+        timer = self.overlay._screen_timer
+        for name, signal, value in [("해상도", screen.availableGeometryChanged, QRect(0, 0, 9, 9)),
+                                    ("주 모니터", app.primaryScreenChanged, screen),
+                                    ("연결", app.screenAdded, screen), ("뺌", app.screenRemoved, screen)]:
+            with self.subTest(name):
+                timer.stop()
+                signal.emit(value)
+                self.assertEqual((timer.isActive(), timer.interval()), (True, 500))
 
     def test_long_notice_does_not_widen_window(self):
         self.overlay.set_size(250, 200)
