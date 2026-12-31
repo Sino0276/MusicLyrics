@@ -256,6 +256,10 @@ class MainWindow(QMainWindow):
             setattr(self, f"_page_{page_id}", page)
             self._stack.removeWidget(old)
             old.deleteLater()
+        self.show_place(place)
+
+    def show_place(self, place: Place):
+        """설정 항목이 있는 화면으로 이동"""
         page = self._pages[place.page]
         if page.category() != place.category:
             page.show_category(place.category)

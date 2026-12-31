@@ -14,6 +14,7 @@ from src.instance import (
 )
 from src.ui import fonts
 from src.ui.theme import app_icon
+from src.version import VERSION
 
 # 재시작할 때 기존 앱이 완전히 끝나기를 기다리는 시간 (ms)
 _RESTART_WAIT_MS = 3000
@@ -37,7 +38,7 @@ def main():
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Lyrics Overlay")
-    app.setApplicationVersion("0.1.1")
+    app.setApplicationVersion(VERSION)
 
     # --quit: 설치 프로그램이 파일을 바꾸거나 지우기 전에, 실행 중인 앱이 설정을 저장하고 끝나게 함
     if "--quit" in sys.argv:
@@ -59,6 +60,8 @@ def main():
     fonts.install(app)
     controller = AppController(config)
     controller.start()
+    if "--updated" in sys.argv:   # 업데이트를 마친 설치 파일이 붙임
+        controller.notify_updated()
     server = InstanceServer(controller.quit, controller.show_main_window)  # 앱이 끝날 때까지 참조 유지
 
     code = app.exec()

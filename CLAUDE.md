@@ -48,6 +48,8 @@ src/
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
 ├── history.py               # SettingsHistory: 설정 되돌리기 (전체를 비교해 바뀐 항목만 기록)
 ├── backup.py                # 고른 가사·싱크·내 테마를 파일로 내보내고 불러옴
+├── version.py               # VERSION: 앱의 버전
+├── updater.py               # Updater: 새 버전 확인, 설치 파일을 받아 확인하고 실행
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
 │   ├── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
@@ -111,6 +113,7 @@ src/
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
     ├── hotkeys.py           # HotkeyManager: Windows(RegisterHotKey)에 전역 단축키 등록·변경
     ├── backup_card.py       # BackupCard: 설정의 백업 내보내기·불러오기
+    ├── update_card.py       # UpdateCard: 설정의 지금 버전, 새 버전 확인·업데이트
     └── hotkey_card.py       # HotkeyCard: 설정에서 키를 눌러 단축키 바꾸기
 tests/                       # 자동 테스트 (표준 unittest). __init__.py가 설정·캐시 경로를 임시 폴더로 바꾸고 접속을 차단
 ```
@@ -200,8 +203,9 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **관리 창은 처음 열 때 만듦**: 앱 코드는 `MainWindow`를 직접 부르지 않고 `MainWindowHost`를 거침. 창에 새 정보를 전달할 때는 창이 없어도 기억해야 하면 `_keep`(필요 없어지는 이전 것은 `replaces`), 아니면 `_tell`로 메서드를 추가하고 `WindowNotOpenedTest`에 상황을 추가. 다른 화면에도 필요한 일(테마 색 정하기 등)은 관리 창이 아니라 `AppController`에 둘 것
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
-- **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `main.py` 두 곳
+- **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `src/version.py` 두 곳(다르면 테스트 실패)
 - **설치 파일**: `packaging/installer.iss`(Inno Setup 6, UTF-8 BOM 필요). 관리자 권한 없이 `%LOCALAPPDATA%\Programs\LyricsOverlay`에 설치. `AppId`를 바꾸면 기존 설치를 덮어쓰지 못하므로 바꾸지 말 것. 파일을 바꾸거나 지우기 전에 설치된 앱을 `--quit`으로 실행해 실행 중인 앱이 설정을 저장하고 끝나게 함(어느 폴더의 앱이든 끝남). 제거할 때 자동 실행은 그 폴더의 앱을 가리킬 때만 지우고, `~/.lyrics_overlay`는 남김
+- **앱에서 업데이트**: 켠 뒤 30초에 한 번, 이후 하루에 한 번 깃허브의 최신 배포를 확인하고 버전마다 한 번만 알림(`update_notified`). 사용자가 누를 때만 설치 파일을 `~/.lyrics_overlay/update`에 받고, 우리 저장소의 주소이며 깃허브가 알려 준 SHA-256과 같을 때만 실행. 설치 파일이 `--quit`으로 앱을 끝내고 바꾼 뒤 `--restart --updated`로 다시 켬(`/UPDATE=1`일 때만). 설치 파일로 설치한 앱(`unins*.exe`가 있는 폴더)에서만 가능하고, zip은 배포 페이지를 열며, `python main.py`에서는 확인하지 않음. 배포할 때 태그는 `v<버전>`, 설치 파일 이름은 `LyricsOverlay-<버전>-setup.exe`여야 찾음. 파일을 바꾸는 도중에 취소하면 앱이 망가지므로 `/NOCANCEL`을 빼지 말 것
 - **로마자 표기**: `kana_romaji.py`의 표로 직접 변환.
 - **앱 아이콘**: `packaging/app_icon.svg`(16~24px는 `app_icon_small.svg`)를 고친 뒤 `python packaging/make_icon.py`로 `src/ui/icons/app.ico`를 다시 만들 것. 코드에서는 `theme.app_icon()` 사용
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것

@@ -55,11 +55,22 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#ExeName}"; Tasks: desktopic
 [Run]
 ; 다른 폴더의 앱이 실행 중이어도 방금 설치한 앱으로 바꿔 실행
 Filename: "{app}\{#ExeName}"; Parameters: "--restart"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; 앱에서 업데이트했으면(src/updater.py) 끝난 뒤 새 버전을 바로 실행
+Filename: "{app}\{#ExeName}"; Parameters: "--restart --updated"; Flags: nowait skipifnotsilent; Check: IsUpdate
 
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   RunValue = 'LyricsOverlay';   { src/config.py의 set_startup_registry와 같은 이름 }
+
+var
+  Installed: Boolean;
+
+{ 앱에서 업데이트를 눌러 실행했는지 }
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
 
 { 실행 중인 앱이 설정을 저장하고 끝나게 함. 설치된 앱이 없으면 할 일이 없음 }
 function QuitApp(): Boolean;
@@ -76,6 +87,25 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if not QuitApp() then
     Result := CustomMessage('CannotClose');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    Installed := True;
+end;
+
+{ 업데이트하다가 그만두었으면 끝내 둔 앱을 다시 켬. 앱이 아직 실행 중이면 관리 창만 열림 }
+procedure DeinitializeSetup();
+var
+  Exe: String;
+  Code: Integer;
+begin
+  if Installed or not IsUpdate() then
+    exit;
+  Exe := ExpandConstant('{param:DIR|}') + '\{#ExeName}';
+  if FileExists(Exe) then
+    Exec(Exe, '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 { 앱을 끝낸 뒤 제거를 시작하고, 자동 실행이 이 폴더의 앱을 가리킬 때만 함께 지움 }

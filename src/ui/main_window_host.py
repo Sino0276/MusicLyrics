@@ -42,9 +42,11 @@ class MainWindowHost:
                 self._call(method, args)
         return self._window
 
-    def open(self):
-        """창을 표시하고 맨 앞으로 가져옴"""
+    def open(self, place: Place | None = None):
+        """창을 표시하고 맨 앞으로 가져옴. place가 있으면 그 설정이 있는 화면을 보여 줌"""
         window = self.window()
+        if place:
+            window.show_place(place)
         window.show_restored()
         window.raise_()
         window.activateWindow()

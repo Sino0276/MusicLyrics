@@ -10,7 +10,8 @@ from dataclasses import dataclass, fields, is_dataclass
 from src.config import AppConfig
 
 # 설정 화면에서 바꾸는 값이 아니라서 기록하지 않는 항목
-UNTRACKED = {"track_offsets", "welcome_done", "overlay.locked", "overlay.monitor", "overlay.show_prev_next"}
+UNTRACKED = {"track_offsets", "welcome_done", "update_notified", "overlay.locked", "overlay.monitor",
+             "overlay.show_prev_next"}
 
 _MAX_STEPS = 100
 # 막대를 끌거나 글자를 이어서 입력한 것을 한 단계로 묶는 간격 (초)

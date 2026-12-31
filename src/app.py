@@ -8,7 +8,8 @@
 import logging
 import os
 
-from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication
 
 from src import backup, log
@@ -25,6 +26,8 @@ from src.lyrics.fetcher import CHANGED, NOT_FOUND, UNAVAILABLE, LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
+from src.updater import Updater
+from src.version import VERSION
 from src.ui import looks, theme
 from src.ui.overlay import LyricsOverlay, offset_text
 from src.ui.lyrics_picker import LyricsPicker
@@ -33,7 +36,7 @@ from src.ui.main_window_host import MainWindowHost
 from src.ui.pause_hider import PauseHider
 from src.ui.settings_page import provider_name
 from src.ui.tray import SystemTray
-from src.ui.undo_bar import place_of
+from src.ui.undo_bar import Place, place_of
 from src.ui.welcome import WelcomeDialog
 from src.ui.hotkeys import HotkeyManager, display_name
 from src.ui.library import confirm_refetch_chosen
@@ -67,13 +70,14 @@ class AppController(QObject):
         self._offset_before: int | None = None   # 줄을 눌러 싱크를 맞추기 전에 이 곡에 저장돼 있던 값
         self._hidden_before_guide = False   # 옮겨 보기 전에 오버레이가 꺼져 있었는지
         self._translator = LyricsTranslator(config.translation)
+        self.updater = Updater(config, self)
 
         # UI
         theme.use_theme(config.overlay.theme)   # 관리 창을 열지 않아도 가사 고르기 창이 테마 색을 따르게 함
         self._overlay = LyricsOverlay(config.overlay)
         self._pause_hider = PauseHider(self._overlay, config.overlay)
         self._main_window = MainWindowHost(lambda: MainWindow(config, controller=self))
-        self._tray = SystemTray(self, config.hotkeys, config.overlay)
+        self._tray = SystemTray(self, config.hotkeys, config.overlay, self.updater)
         self._hotkeys = HotkeyManager(config.hotkeys)
 
         # GSMTC 워커 스레드
@@ -107,6 +111,8 @@ class AppController(QObject):
         # 저장 파일을 쓰는 도중에 부르므로, 그 일이 끝난 뒤에 처리하게 함
         self._cache_repaired.connect(self._on_cache_repaired, Qt.QueuedConnection)
         lyric_cache.on_repaired = self._cache_repaired.emit
+        self.updater.found.connect(self._on_update_found)
+        self.updater.failed.connect(self._on_update_failed)
         self._gsmtc.track_changed.connect(self._on_track_changed)
         self._gsmtc.playback_changed.connect(self._on_playback_changed)
         self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
@@ -138,6 +144,7 @@ class AppController(QObject):
         self._overlay.show()
         self._tray.show()
         self._hotkeys.register_all(self)
+        self.updater.start()
         unavailable = [display_name(getattr(self._cfg.hotkeys, action)) for action in self._hotkeys.unavailable()]
         if unavailable:
             self._tray.notify(tr("hotkeys_unavailable", hotkeys=", ".join(unavailable)))
@@ -776,6 +783,44 @@ class AppController(QObject):
         """오버레이를 옮기거나 잠갔으면 안내의 문구도 바꿈"""
         if self._welcome:
             self._welcome.refresh_move()
+
+    # ------------------------------------------------------------------
+    # 업데이트
+    # ------------------------------------------------------------------
+
+    def update_app(self):
+        """설정과 트레이에서 호출 — 새 버전으로 업데이트. 앱에서 할 수 없으면 배포 페이지를 엶"""
+        if not self.updater.can_install():
+            self.open_release_page()
+            return
+        self.updater.install()
+        if not self._main_window.is_visible():
+            self._tray.notify(tr("update_started"), self._show_updates, is_problem=False)
+
+    def open_release_page(self):
+        """새 버전의 바뀐 점과 설치 파일이 있는 페이지를 엶"""
+        if self.updater.release:
+            QDesktopServices.openUrl(QUrl(self.updater.release.page))
+
+    def _on_update_found(self, version: str):
+        """새 버전이 나왔음을 버전마다 한 번만 알림"""
+        if version == self._cfg.update_notified:
+            return
+        self._cfg.update_notified = version
+        self._changed_outside()
+        self._tray.notify(tr("update_found", version=version), self._show_updates, is_problem=False)
+
+    def _on_update_failed(self):
+        if not self._main_window.is_visible():
+            self._tray.notify(tr("update_state_update_failed"), self._show_updates)
+
+    def notify_updated(self):
+        """업데이트를 마치고 다시 켜졌음을 알림"""
+        self._tray.notify(tr("update_done", version=VERSION), is_problem=False)
+
+    def _show_updates(self):
+        """설정의 업데이트 카드를 보여 줌"""
+        self._main_window.open(Place("settings", "general"))
 
     def show_main_window(self):
         self._main_window.open()

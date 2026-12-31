@@ -96,6 +96,8 @@ class AppConfig:
     minimize_to_tray: bool = True
     language: str = "ko"
     welcome_done: bool = False   # 처음 실행 안내를 보았는지
+    check_updates: bool = True   # 하루에 한 번 새 버전을 확인해 알림
+    update_notified: str = ""    # 마지막으로 알린 새 버전. 같은 버전을 다시 알리지 않게 함
     # 가사를 표시할 서비스 (service_filter.SERVICES 중 선택)
     allowed_services: list = field(default_factory=lambda: list(DEFAULT_ALLOWED))
     overlay: OverlayConfig = field(default_factory=OverlayConfig)

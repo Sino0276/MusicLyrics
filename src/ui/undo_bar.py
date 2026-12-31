@@ -29,6 +29,7 @@ _PLACES = {
     "language": Place("settings", "general", "language_label"),
     "launch_on_startup": Place("settings", "general", "launch_on_startup"),
     "minimize_to_tray": Place("settings", "general", "minimize_to_tray"),
+    "check_updates": Place("settings", "general", "check_updates"),
     "allowed_services": Place("settings", "services"),
     "overlay.click_through": Place("settings", "overlay", "click_through_mode"),
     "overlay.hide_when_paused": Place("settings", "overlay", "hide_when_paused"),

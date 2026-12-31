@@ -1,4 +1,5 @@
 """시스템 트레이 — 언어 변경 시 메뉴 텍스트 재빌드"""
+from collections.abc import Callable
 from functools import partial
 
 from PySide6.QtCore import QRectF, Qt
@@ -12,6 +13,7 @@ from src.ui.hotkeys import display_name
 from src.ui.menu import PopupMenu
 from src.ui.overlay_colors import OverlayColors
 from src.ui.theme import app_icon
+from src.updater import Updater
 
 _THEME_ICON_SIZE = 24
 _ICON_SCALE = 3   # 화면 배율이 높아도 선명하도록 크게 그려 둠
@@ -44,14 +46,17 @@ def _theme_icon(theme: ThemeConfig) -> QIcon:
 
 
 class SystemTray(QSystemTrayIcon):
-    def __init__(self, controller, hotkeys: HotkeyConfig, overlay: OverlayConfig, parent=None):
+    def __init__(self, controller, hotkeys: HotkeyConfig, overlay: OverlayConfig, updater: Updater, parent=None):
         super().__init__(app_icon(), parent)
         self._overlay_cfg = overlay
         self._ctrl = controller
         self._hotkeys = hotkeys
+        self._updater = updater
+        self._on_message_clicked: Callable[[], None] | None = None   # 마지막 알림을 누르면 할 일
         self.setToolTip(tr("app_name"))
         self.rebuild_menu()
         self.activated.connect(self._on_activated)
+        self.messageClicked.connect(self._click_message)
 
         # 언어 변경 시 메뉴 재빌드
         I18n.instance().language_changed.connect(self.rebuild_menu)
@@ -74,9 +79,11 @@ class SystemTray(QSystemTrayIcon):
             menu.add("offset", tr("hk_offset_reset"), ctrl.reset_offset, display_name(keys.offset_reset)),
         ]
         menu.addSeparator()
+        self._act_update = menu.add("update", "", ctrl.update_app)   # 새 버전이 있을 때만 표시
         menu.add("settings", tr("tray_open_settings"), ctrl.show_main_window)
         menu.add("quit", tr("tray_quit"), ctrl.quit)
         self._fill_themes()
+        self._show_update_action()
         menu.aboutToShow.connect(self._refresh)
         self.setContextMenu(menu)
         self._menu = menu   # setContextMenu는 메뉴를 소유하지 않음
@@ -87,6 +94,16 @@ class SystemTray(QSystemTrayIcon):
         self._act_lock.setChecked(self._overlay_cfg.click_through)
         self._fill_themes()
         self._update_track_actions()
+        self._show_update_action()
+
+    def _show_update_action(self):
+        """새 버전이 있으면 업데이트 항목을 표시"""
+        release, busy = self._updater.release, self._updater.is_busy()
+        self._act_update.setVisible(release is not None)
+        if release:
+            key = "tray_updating" if busy else "tray_update"
+            self._act_update.setText(tr(key, version=release.version))
+        self._act_update.setEnabled(not busy)
 
     def _toggle_overlay(self):
         """스위치에 보이는 상태를 반전. 일시정지로 잠시 숨은 동안에도 켜 둔 것으로 표시하므로 누르면 끔"""
@@ -110,9 +127,15 @@ class SystemTray(QSystemTrayIcon):
         for action in self._track_actions:
             action.setEnabled(self._ctrl.has_track())
 
-    def notify(self, message: str):
-        """트레이 알림 표시"""
-        self.showMessage(tr("app_name"), message, QSystemTrayIcon.Warning)
+    def notify(self, message: str, on_click: Callable[[], None] | None = None, is_problem: bool = True):
+        """트레이 알림 표시. 누르면 on_click을 실행"""
+        self._on_message_clicked = on_click
+        self.showMessage(tr("app_name"), message,
+                         QSystemTrayIcon.Warning if is_problem else QSystemTrayIcon.Information)
+
+    def _click_message(self):
+        if self._on_message_clicked:
+            self._on_message_clicked()
 
     def _on_activated(self, reason):
         if reason == QSystemTrayIcon.DoubleClick:

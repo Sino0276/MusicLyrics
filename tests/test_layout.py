@@ -1,10 +1,13 @@
 """글꼴과 배치 규칙 — 프리텐다드가 실제로 쓰이고, 크기와 간격이 8의 배수(좁은 곳은 4)인지"""
+from unittest import mock
+
 from PySide6.QtGui import QFont, QRawFont
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QComboBox, QLabel, QLineEdit, QPushButton, QStackedWidget, QWidget,
 )
 
+from src import updater
 from src.config import AppConfig, OverlayConfig
 from src.i18n import I18n
 from src.lyrics import cache
@@ -14,6 +17,7 @@ from src.ui.main_window import MainWindow
 from src.ui.overlay import LyricsOverlay
 from src.ui.widgets import COLUMN_WIDTH, PAGE_MARGIN, ToggleSwitch
 from tests.support import CacheCase, qt_app, unnamed_controls
+from tests.test_app import AppCase
 
 
 def used_font(font: QFont) -> str:
@@ -57,13 +61,16 @@ class FontTest(CacheCase):
         self.assertEqual(qt_app().font().families()[0], "Pretendard")
 
 
-class GridTest(CacheCase):
+class GridTest(AppCase):
     def setUp(self):
+        # 설치한 앱에서 새 버전을 찾았을 때처럼 버튼을 모두 표시
+        patcher = mock.patch.object(updater, "install_kind", lambda: updater.INSTALLED)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         super().setUp()
         cache.put("가수::곡", "lrclib", "x", None)
-        self.window = MainWindow(AppConfig())
+        self.app.updater._on_checked(updater.Release("99.0.0", "https://x", "https://x/setup.exe"), False)
         self.window.show()
-        self.addCleanup(self.window.deleteLater)
 
     def _views(self):
         """모든 화면과 분류를 차례로 보여 줌"""
@@ -91,7 +98,7 @@ class GridTest(CacheCase):
     def test_card_heights(self):
         """설명이 한 줄인 줄까지 합친 묶음의 높이. 여러 줄 설명과 소스 목록이 있는 묶음은 제외"""
         self.window._switch_page("settings")
-        for name, count in (("general", 2), ("overlay", 3), ("hotkeys", 1)):
+        for name, count in (("general", 3), ("overlay", 3), ("hotkeys", 1)):
             self.window._page_settings.show_category(name)
             QTest.qWait(1)
             cards = self.window._page_settings._stack.currentWidget().findChildren(QWidget, "cardGroup")

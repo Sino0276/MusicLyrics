@@ -30,6 +30,7 @@ GLYPHS = {
     "offset": "\uE916",
     "quit": "\uE7E8",
     "submenu": "\uE76C",
+    "update": "\uE896",
     "check": "\uE73E",
     "pick_color": "\uEF3C",
 }
