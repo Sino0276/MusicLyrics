@@ -19,7 +19,7 @@ from src.media.base import TrackInfo
 from src.ui import looks, theme
 from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
-from tests.support import CacheCase
+from tests.support import CacheCase, double_click
 
 
 def png() -> bytes:
@@ -330,19 +330,51 @@ class AppTest(AppCase):
         self.app.reset_offset()
         self.assertIn(tr("offset_unavailable"), self._overlay_texts())
 
-    def test_clicking_a_line_syncs_the_lyrics(self):
-        """재생 중 화면에서 누른 줄이 지금 시작하도록 맞추고, 잘못 눌렀으면 되돌림"""
+    def test_clicking_a_line_moves_the_song(self):
+        """재생 중 화면에서 한 번 누른 줄로 노래를 옮김. 맞춰 둔 싱크를 더하고, 싱크 값은 바꾸지 않음"""
+        view = self.window.lyrics_view
+        track_id = self._play("곡", duration=8.0).track_id()
+        self.config.track_offsets[track_id] = 500
+        self.app._on_lyrics_ready(track_id, [LrcLine(i * 1000, f"줄 {i}") for i in range(9)], "lrclib")
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=2.6))
+        view.line_clicked.emit(4)
+        self.app._gsmtc.seek.assert_called_once_with(4.501)
+        self.assertEqual(self.app._sync.get_state(4.501).line_index, 4)
+        self.assertEqual(self.config.track_offsets[track_id], 500)
+        # 곡보다 긴 가사의 끝줄이나 옮기지 못한 때는 이유를 안내
+        for name, fail in [("곡이 끝난 뒤의 줄", lambda: view.line_clicked.emit(8)),
+                           ("광고 중", self.app._on_seek_failed)]:
+            with self.subTest(name):
+                self.window.set_status("")
+                fail()
+                self.app._gsmtc.seek.assert_called_once()
+                self.assertEqual(self.window._now_playing.lbl_status.text(), tr("seek_unavailable"))
+                self.assertIn(tr("seek_unavailable"), self._overlay_texts())
+
+    def test_sync_uses_the_moment_of_the_first_press(self):
+        """두 번 누르는 데 걸린 시간만큼 싱크가 늦어지지 않게 함. 멈춰 있으면 위치가 그대로이므로 빼지 않음"""
+        track_id = self._play("곡").track_id()
+        self.app._on_lyrics_ready(track_id, [LrcLine(1000, "줄")], "lrclib")
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=3.25))
+        for playing, offset in [(True, 2000), (False, 2200)]:
+            with self.subTest(playing=playing):
+                self.app._on_playback_changed(playing)
+                self.window.lyrics_view.line_double_clicked.emit(0, 0.2)
+                self.assertEqual(self.config.track_offsets[track_id], offset)
+
+    def test_double_clicking_a_line_syncs_the_lyrics(self):
+        """재생 중 화면에서 두 번 누른 줄이 지금 시작하도록 맞추고, 잘못 눌렀으면 되돌림"""
         view, page = self.window.lyrics_view, self.window._now_playing
         view.resize(500, 400)
         track_id = self._play("곡").track_id()
         lines = [LrcLine(i * 1000, "" if i == 3 else f"줄 {i}") for i in range(9)]
         self.app._on_lyrics_ready(track_id, lines, "lrclib")
-        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=2.55))
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=2.59))
         self.app._tick()
 
         def _click(index):
             line = view._lines[index]
-            QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(200, round(line.top + line.height / 2 - view._scroll)))
+            double_click(view, QPoint(200, round(line.top + line.height / 2 - view._scroll)))
 
         def _state():
             return self.config.track_offsets.get(track_id), view._current, page.btn_undo_sync.isHidden()
@@ -352,6 +384,7 @@ class AppTest(AppCase):
         self.assertEqual(_state(), (None, 2, True))
         _click(4)
         self.assertEqual(_state(), (-1500, 4, False))
+        self.app._gsmtc.seek.assert_not_called()   # 싱크를 맞출 때 노래는 그대로
         self.assertEqual(page.lbl_status.text(), tr("offset_earlier", sec="-1.5"))
         page.btn_undo_sync.click()
         self.assertEqual(_state(), (None, 2, True))

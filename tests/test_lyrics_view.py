@@ -33,7 +33,8 @@ class LyricsViewTest(unittest.TestCase):
     def test_pointing_at_lines(self):
         """누를 수 있는 가사만 가리키는 줄을 표시하고 손 모양으로 바꿈. 넘겨 본 상태에서 누르면 현재 줄로 돌아감"""
         view, pressed = self.view, []
-        view.line_pressed.connect(pressed.append)
+        view.line_clicked.connect(pressed.append)
+        view._click_timer.setInterval(1)
         for pick, expected in [(False, []), (True, [6])]:
             with self.subTest(pick=pick):
                 view.load([f"가사 {i}" for i in range(50)], pick_lines=pick)
@@ -43,9 +44,37 @@ class LyricsViewTest(unittest.TestCase):
                 self.assertEqual(view._pointed_line(), 6 if pick else -1)
                 self.assertEqual(view.cursor().shape(), Qt.PointingHandCursor if pick else Qt.ArrowCursor)
                 QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(100, round(line.top + 8 - view._scroll)))
+                QTest.qWait(30)
                 self.assertEqual((pressed, view._tracking), (expected, pick))
         view.load(["다음 곡"])
         self.assertEqual(view.cursor().shape(), Qt.ArrowCursor)
+
+    def test_one_click_or_two(self):
+        """한 번 누르기는 두 번째가 오는지 기다린 뒤에 알리고, 두 번 누르면 그것만 알림"""
+        view, log = self.view, []
+        view.line_clicked.connect(lambda i: log.append(("한 번", i)))
+        view.line_double_clicked.connect(lambda i, _ago: log.append(("두 번", i)))
+        view.load([f"가사 {i}" for i in range(50)], pick_lines=True)
+
+        def _at(index):
+            return QPoint(100, round(view._lines[index].top + 8 - view._scroll))
+
+        QTest.mouseClick(view, Qt.LeftButton, pos=_at(2))
+        self.assertEqual((log, view._pressed_line), ([], 2))
+        self._go(20)   # 기다리는 동안 가사가 움직여도 처음 누른 줄
+        QTest.mouseDClick(view, Qt.LeftButton, pos=_at(20))
+        self.assertEqual(log, [("두 번", 2)])
+        # 너무 늦게 온 두 번째 누르기는 다시 한 번 누른 것으로 봄
+        view._click_timer.setInterval(1)
+        log.clear()
+        view._press(24)
+        QTest.qWait(30)
+        self.assertEqual((log, view._pressed_line), ([("한 번", 24)], -1))
+        # 기다리는 동안 곡이 바뀌면 다음 곡에 적용하지 않음
+        view._press(24)
+        view.load(["다음 곡"] * 50, pick_lines=True)
+        QTest.qWait(30)
+        self.assertEqual(len(log), 1)
 
     def _assert_settled(self, index):
         """현재 줄만 강조되고 화면 안에 모두 보임"""

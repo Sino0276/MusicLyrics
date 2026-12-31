@@ -4,6 +4,7 @@ import unittest
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAccessible
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QWidget
 
 from src.lyrics import cache
@@ -31,6 +32,12 @@ def wake_servers() -> None:
     """거절당해 쉬는 서버에 다시 요청할 수 있게 함"""
     for server in SERVERS:
         server.wake()
+
+
+def double_click(widget, pos):
+    """실제 마우스처럼 한 번 누르고 이어서 두 번째를 누름 (QTest.mouseDClick은 두 번째만 보냄)"""
+    QTest.mouseClick(widget, Qt.LeftButton, pos=pos)
+    QTest.mouseDClick(widget, Qt.LeftButton, pos=pos)
 
 
 def wait_until(condition, timeout: float = 5.0) -> bool:

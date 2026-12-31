@@ -4,7 +4,7 @@
 - 줄이 바뀌면 스크롤·색·크기를 함께 움직임 (LyricsStyle.motion이 0이면 바로 바꿈)
 - 이어지는 가사가 있는 위아래 끝은 흐리게 (LyricsStyle.fade)
 - 마우스 휠로 넘겨 보면 따라가기를 멈추고 "현재로" 버튼 표시
-- load(pick_lines=True)로 띄운 가사는 줄을 누를 수 있음 (line_pressed)
+- load(pick_lines=True)로 띄운 가사는 줄을 누를 수 있음 (line_clicked, line_double_clicked)
 
 모든 줄은 현재 줄 크기로 자리를 잡고 나머지 줄은 줄여서 그린다. 줄이 바뀌어도
 높이와 줄바꿈이 그대로라 움직이는 동안 글자가 튀지 않는다.
@@ -12,11 +12,13 @@
 큰 창에서도 가볍도록, 줄마다 그려 둔 그림을 옮기기만 하고(강조가 바뀌는 줄만 새로 그림)
 움직이는 동안에는 글자가 있는 세로 띠만 다시 칠한다.
 """
+import time
 from dataclasses import dataclass, field
 from math import ceil, floor
 
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QVariantAnimation, Signal,
+    QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, QVariantAnimation,
+    Signal,
 )
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QPushButton, QWidget
@@ -35,6 +37,7 @@ _FADE_RATIO = 0.25  # 위아래 끝에서 흐리게 할 높이 (위젯 높이에
 _LEVEL_STEPS = 24   # 줄의 강조가 한 단계(보통 → 앞뒤 줄 → 현재 줄) 바뀔 때의 중간 장면 수
 _MAX_SCALE = 1.03   # 강하게 움직일 때 글자가 커지는 최대 비율
 _SPRITE_MARGIN = 6  # 줄 그림의 여백. 외곽선과 커진 글자가 잘리지 않게 함
+_CLICK_WAIT_MS = 300  # 한 번 누른 것인지 정하기 전에 두 번째 누르기를 기다리는 시간
 _FLAGS = Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap
 
 
@@ -91,7 +94,8 @@ class _Line:
 
 
 class LyricsView(QWidget):
-    line_pressed = Signal(int)         # 누른 줄의 번호
+    line_clicked = Signal(int)         # 한 번 누른 줄의 번호
+    line_double_clicked = Signal(int, float)  # 두 번 누른 줄의 번호, 처음 누른 뒤 지난 시간(초)
     pick_lines_changed = Signal(bool)  # 줄을 누를 수 있는지
 
     def __init__(self, style: LyricsStyle | None = None, parent=None):
@@ -110,6 +114,12 @@ class LyricsView(QWidget):
 
         self._pick_lines = False
         self._mouse_y: float | None = None    # 줄을 고르는 마우스의 높이. 밖에 있으면 None
+        self._pressed_line = -1               # 눌렀지만 한 번인지 두 번인지 아직 모르는 줄
+        self._pressed_at = 0.0
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.setInterval(_CLICK_WAIT_MS)
+        self._click_timer.timeout.connect(self._on_click)
 
         self._start = self._goal = (0.0, {}, self._fade)  # 움직임의 처음과 끝 (스크롤, 강조 정도, 흐리게 할 높이)
         self._curve = QEasingCurve()
@@ -211,6 +221,7 @@ class LyricsView(QWidget):
         self._levels, self._scroll, self._fade = {}, 0.0, (0.0, 0.0)
         self._set_tracking(True)
         self._set_pick_lines(False)
+        self._take_pressed()
 
     # ── 줄 누르기 ────────────────────────────────────────────────────────
 
@@ -238,15 +249,34 @@ class LyricsView(QWidget):
             self.setCursor(Qt.PointingHandCursor) if after >= 0 else self.unsetCursor()
             self.update()
 
+    def _press(self, index: int):
+        """줄을 누름. 두 번째 누르기가 오는지 잠시 기다림"""
+        self._pressed_line, self._pressed_at = index, time.monotonic()
+        self._click_timer.start()
+        self.update()
+
+    def _take_pressed(self) -> int:
+        """기다리던 줄을 꺼냄. 없으면 -1"""
+        self._click_timer.stop()
+        index, self._pressed_line = self._pressed_line, -1
+        self.update()
+        return index
+
+    def _on_click(self):
+        """두 번째 누르기가 오지 않아 한 번 누른 것으로 정함"""
+        self.line_clicked.emit(self._take_pressed())
+        self.resume_tracking()
+
     def _paint_pointed(self, painter: QPainter):
-        """가리키는 줄의 옅은 배경"""
-        index = self._pointed_line()
+        """가리키는 줄의 옅은 배경. 누른 줄은 더 진하게 해 바로 반응한 것이 보이게 함"""
+        pressed = self._pressed_line >= 0
+        index = self._pressed_line if pressed else self._pointed_line()
         if index < 0:
             return
         line = self._lines[index]
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(self._colors.text(0.08))
+        painter.setBrush(self._colors.text(0.16 if pressed else 0.08))
         painter.drawRoundedRect(QRectF(0, line.top - self._scroll, self.width(), line.height), 8, 8)
 
     # ── 현재 줄 따라가기 ─────────────────────────────────────────────────
@@ -333,7 +363,7 @@ class LyricsView(QWidget):
 
     def _update_lines(self):
         """가사가 있던 곳과 옮겨 갈 곳만 다시 그림. 가리키는 줄의 배경은 끝까지 이어지므로 모두 다시 그림"""
-        if self._pick_lines and self._mouse_y is not None:
+        if self._pick_lines and (self._mouse_y is not None or self._pressed_line >= 0):
             self.update()
         else:
             self.update(self._band().united(self._painted))
@@ -547,13 +577,21 @@ class LyricsView(QWidget):
         self._point_at(None)
 
     def mousePressEvent(self, event):
-        """누른 순간의 재생 위치에 맞추므로 버튼을 뗄 때까지 기다리지 않음"""
+        """누른 순간의 재생 위치에 싱크를 맞추므로 버튼을 뗄 때까지 기다리지 않음"""
         self._point_at(event.position().y())
         index = self._pointed_line()
         if event.button() != Qt.LeftButton or index < 0:
             event.ignore()   # 오버레이에서는 창을 끌어 옮길 수 있게 함
             return
-        self.line_pressed.emit(index)
+        self._press(index)
+
+    def mouseDoubleClickEvent(self, event):
+        """두 번 누른 줄. 그사이 가사가 움직였을 수 있어 처음 누른 줄로 알림"""
+        if event.button() != Qt.LeftButton or self._pressed_line < 0:
+            self.mousePressEvent(event)   # 오버레이이거나, 너무 늦게 눌러 이미 한 번 누른 것으로 정함
+            return
+        ago = time.monotonic() - self._pressed_at
+        self.line_double_clicked.emit(self._take_pressed(), ago)
         self.resume_tracking()
 
     def resizeEvent(self, event):

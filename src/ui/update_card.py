@@ -49,6 +49,7 @@ class UpdateCard(SectionCard):
         source, release = self._updater, self._updater.release
         action = "update_check" if not release else "update_now" if source.can_install() else "update_open_page"
         self._button.setText(tr(action))
+        self._button.setAccessibleName(tr(action))   # 줄의 이름은 "지금 버전"이라 할 일을 알 수 없음
         self._button.setEnabled(not source.is_busy())
         self._page.setVisible(source.can_install())   # 바로 업데이트할 수 없으면 위의 버튼이 페이지를 엶
         self._note.setText(tr(f"update_state_{source.state}", version=release.version if release else "",

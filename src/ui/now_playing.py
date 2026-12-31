@@ -27,7 +27,7 @@ class NowPlayingPage(QWidget):
         # 재생 중인 곡이 있을 때만 보이는 버튼
         self.btn_pick = LabeledButton("choose")
         self.btn_retranslate = LabeledButton("translate")
-        self.btn_undo_sync = LabeledButton("undo")   # 줄을 눌러 싱크를 맞춘 뒤에만 보임
+        self.btn_undo_sync = LabeledButton("undo")   # 줄을 더블클릭해 싱크를 맞춘 뒤에만 보임
         self._lbl_sync_hint = text_style(QLabel(), "secondary", 12)
         self._lbl_sync_hint.setWordWrap(True)
         self._lbl_sync_hint.hide()

@@ -87,7 +87,8 @@ class MainWindow(QMainWindow):
         self._now_playing.btn_retranslate.clicked.connect(self._on_retranslate_clicked)
         if self._ctrl:
             self._now_playing.btn_undo_sync.clicked.connect(self._ctrl.undo_sync)
-            self.lyrics_view.line_pressed.connect(self._ctrl.sync_to_line)
+            self.lyrics_view.line_clicked.connect(self._ctrl.seek_to_line)
+            self.lyrics_view.line_double_clicked.connect(self._ctrl.sync_to_line)
         self._show_track()
         self._rebuild_pages()
         content_layout.addWidget(self._stack, 1)

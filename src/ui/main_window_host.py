@@ -72,7 +72,7 @@ class MainWindowHost:
         self._keep("set_can_undo", enabled)
 
     def load_lyrics(self, texts: list[str], synced: bool):
-        """가사 전체. 싱크 가사는 줄을 눌러 싱크를 맞출 수 있음"""
+        """가사 전체. 싱크 가사는 줄을 눌러 노래를 옮기거나 싱크를 맞출 수 있음"""
         self._keep("lyrics_view.load", texts, synced, replaces=_LYRICS)
 
     def show_lyrics_message(self, text: str, kind: str, hint: str = ""):

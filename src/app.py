@@ -118,6 +118,7 @@ class AppController(QObject):
         self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
         self._gsmtc.service_changed.connect(self._on_service_changed)
         self._gsmtc.media_blocked.connect(self._on_media_blocked)
+        self._gsmtc.seek_failed.connect(self._on_seek_failed)
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
         self._fetcher.fetch_failed.connect(self._on_fetch_failed)
@@ -554,11 +555,27 @@ class AppController(QObject):
             self._forget_offset(self._current_track_id)
             self._apply_offset(self._cfg.lyrics.default_offset_ms)
 
-    def sync_to_line(self, index: int):
-        """재생 중 화면에서 줄을 눌렀을 때 — 그 줄이 지금 시작하도록 맞춤"""
+    def seek_to_line(self, index: int):
+        """재생 중 화면에서 줄을 한 번 눌렀을 때 — 노래를 그 줄이 시작되는 곳으로 옮김"""
+        if not self._sync.is_synced():
+            return
+        start = self._sync.line_start(index)
+        if 0 < self._duration() <= start:   # 곡보다 긴 가사. 끝으로 옮기면 다음 곡으로 넘어감
+            self._on_seek_failed()
+        else:
+            self._gsmtc.seek(start)
+
+    def _on_seek_failed(self):
+        """광고 중이거나 플레이어가 지원하지 않아 재생 위치를 옮기지 못함"""
+        self._main_window.set_status(tr("seek_unavailable"))
+        self._overlay.flash_message(tr("seek_unavailable"))
+
+    def sync_to_line(self, index: int, ago: float = 0.0):
+        """재생 중 화면에서 줄을 두 번 눌렀을 때 — 처음 누른 순간(ago초 전)에 그 줄이 시작하도록 맞춤"""
         if self._can_change_offset():
             before = self._cfg.track_offsets.get(self._current_track_id)
-            self._change_sync(self._sync.offset_at(index, self._gsmtc.get_position()))
+            position = self._gsmtc.get_position() - (ago if self._is_playing else 0.0)
+            self._change_sync(self._sync.offset_at(index, position))
             self._offset_before = before
             self._main_window.set_can_undo_sync(True)
 

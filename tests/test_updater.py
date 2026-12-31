@@ -307,6 +307,7 @@ class UpdateInAppTest(AppCase):
         self.updater.check.assert_called_once()
         self._find(automatic=False)
         self.assertEqual((card._button.text(), card._page.isHidden()), (tr("update_now"), False))
+        self.assertEqual(card._button.accessibleName(), tr("update_now"))
         card._button.click()
         self.updater.install.assert_called_once()
         self.updater._set(updater.DOWNLOADING)

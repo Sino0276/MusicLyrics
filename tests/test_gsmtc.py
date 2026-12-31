@@ -195,6 +195,57 @@ class RestartTest(GsmtcCase):
         self.assertLess(time.monotonic() - started, 3)
 
 
+class SeekTest(GsmtcCase):
+    """재생 위치 옮기기. 성공했다는 답 대신 위치가 바뀌었는지로 판단"""
+
+    def _seek(self, can=True, answer=True, moves=True, change_track=False) -> tuple:
+        """90초로 옮긴 뒤 (요청한 위치, 추정 위치, 실패 알림 수)"""
+        session = FakeSession(pos=10, updated=now())
+        worker, asked, failed = GsmtcWorker([sf.SPOTIFY]), [], []
+        worker.seek_failed.connect(lambda: failed.append(1))
+        info = SimpleNamespace(playback_status=PLAYING, controls=SimpleNamespace(is_playback_position_enabled=can))
+        session.get_playback_info = lambda: info
+
+        async def _change(ticks):
+            asked.append(ticks / 10_000_000)
+            if moves:
+                session.pos, session.updated = asked[-1], now()
+            if change_track:
+                worker._track_key = ("다음 곡",)
+            return answer
+
+        session.try_change_playback_position_async = _change
+
+        async def _run():
+            await worker._refresh(manager(session))
+            await worker._seek(90)
+
+        with mock.patch.object(gsmtc, "_SEEK_WAIT_SEC", 0.1):
+            asyncio.run(_run())
+        return asked, round(worker.get_position(), -1), len(failed)
+
+    def test_moves(self):
+        self.assertEqual(self._seek(), ([90.0], 90, 0))
+
+    def test_failures_are_reported(self):
+        for name, case, expected in [
+            ("지원하지 않음", {"can": False}, ([], 10, 1)),
+            ("거절", {"answer": False, "moves": False}, ([90.0], 10, 1)),
+            ("광고 중 — 성공했다고 답하지만 그대로", {"moves": False}, ([90.0], 10, 1)),
+            ("그사이 곡이 바뀜", {"moves": False, "change_track": True}, ([90.0], 10, 0)),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(self._seek(**case), expected)
+
+    def test_without_a_song(self):
+        """감지를 시작하기 전에 요청해도 오류 없이 실패로 알림"""
+        worker, failed = GsmtcWorker(), []
+        worker.seek_failed.connect(lambda: failed.append(1))
+        worker.seek(10)
+        asyncio.run(worker._seek(10))
+        self.assertEqual(len(failed), 2)
+
+
 class PositionTest(GsmtcCase):
     """가사가 처음으로 튀거나 밀리지 않도록 위치를 추정"""
 

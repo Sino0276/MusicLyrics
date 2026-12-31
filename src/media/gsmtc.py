@@ -40,6 +40,8 @@ _FOLLOW_UP_SEC = 2.0      # 변경 이벤트 뒤 값이 늦게 바뀔 수 있어
 _REREAD_SEC = 5.0         # 변경 이벤트를 놓쳤을 때를 대비해 곡 정보를 다시 읽는 간격
 _RESTART_SEC = (2, 5, 15, 60)   # 감지가 중단됐을 때 다시 시작하기까지의 시간. 마지막 값을 되풀이
 _MAX_FAILURES = 10        # 연달아 이만큼 읽지 못하면 Windows에 처음부터 다시 연결
+_SEEK_WAIT_SEC = 2.0      # 옮긴 위치를 플레이어가 알려 주기를 기다리는 시간
+_SEEK_NEAR_SEC = 2.0      # 요청한 위치에서 이만큼 안이면 옮겨진 것으로 봄
 
 
 @dataclass
@@ -98,6 +100,7 @@ class GsmtcWorker(QObject):
     thumbnail_ready = Signal(bytes)   # PNG/JPEG bytes
     service_changed = Signal(str)     # 따라가는 서비스 (service_filter 상수)
     media_blocked = Signal()          # 허용되지 않은 재생만 남음
+    seek_failed = Signal()            # 재생 위치를 옮기지 못함
 
     def __init__(self, allowed_services: Iterable[str] = DEFAULT_ALLOWED):
         super().__init__()
@@ -126,6 +129,7 @@ class GsmtcWorker(QObject):
         self._track_key: Optional[tuple] = None
         self._service: Optional[str] = None
         self._blocked = False
+        self._seek_task: Optional[asyncio.Task] = None
 
     # ------------------------------------------------------------------
     # 공개 API (메인 스레드에서 호출 가능)
@@ -138,6 +142,18 @@ class GsmtcWorker(QObject):
     def set_allowed_services(self, services: Iterable[str]) -> None:
         """허용 서비스 변경 — 다음 판정 주기에 반영"""
         self._filter.set_allowed(services)
+
+    def seek(self, seconds: float) -> None:
+        """따라가는 곡의 재생 위치를 옮김. 옮기지 못하면 seek_failed로 알림"""
+        def _start():
+            if self._seek_task:
+                self._seek_task.cancel()   # 연달아 요청하면 마지막 위치만 확인
+            self._seek_task = self._loop.create_task(self._seek(seconds))
+
+        try:
+            self._loop.call_soon_threadsafe(_start)
+        except (AttributeError, RuntimeError):
+            self.seek_failed.emit()   # 시작 전이거나 종료 중
 
     def stop(self):
         """워커 종료 요청"""
@@ -414,6 +430,34 @@ class GsmtcWorker(QObject):
         self._tracker.update(pos, end, updated)
         self._timeline_end = end
         self._fill_duration(end)
+
+    async def _seek(self, seconds: float):
+        """재생 위치를 옮기고 결과를 확인. 그사이 곡이 바뀌었으면 실패를 알리지 않음"""
+        track_key = self._track_key
+        try:
+            moved = await self._change_position(self._session, seconds)
+        except Exception as e:
+            log.warning("재생 위치를 옮기지 못함: %s", describe(e))
+            moved = False
+        if not moved and track_key == self._track_key:
+            self.seek_failed.emit()
+
+    async def _change_position(self, session, seconds: float) -> bool:
+        """재생 위치를 옮기고 정말 옮겨졌는지 반환. 유튜브 광고 중에는 무시하면서도 성공했다고 답함"""
+        if session is None or not session.get_playback_info().controls.is_playback_position_enabled:
+            return False
+        before = session.get_timeline_properties().last_updated_time
+        if not await session.try_change_playback_position_async(int(seconds * 10_000_000)):
+            return False
+        deadline = time.monotonic() + _SEEK_WAIT_SEC
+        while time.monotonic() < deadline:
+            timeline = session.get_timeline_properties()
+            if (timeline.last_updated_time != before
+                    and abs(timeline.position.total_seconds() - seconds) < _SEEK_NEAR_SEC):
+                self._fetch_timeline(session)
+                return True
+            await asyncio.sleep(0.05)
+        return False
 
     def _fetch_playback(self, session):
         try:
