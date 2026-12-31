@@ -9,7 +9,7 @@ from unittest import mock
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontDatabase, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QColorDialog, QInputDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QWidget
 
 from src.config import (
     CONFIG_PATH, AppConfig, HotkeyConfig, OverlayConfig, SavedTheme, ThemeConfig, load_config,
@@ -145,7 +145,7 @@ class ThemePageTest(unittest.TestCase):
 
     def test_custom_does_not_change_preset(self):
         self.page._presets["blue"].click()
-        with mock.patch.object(QColorDialog, "getColor", return_value=QColor("#123456")):
+        with mock.patch("src.ui.color_dialog.pick_color", return_value=QColor("#123456")):
             self.page._color_buttons["text"].click()
         self.page._spn_opacity.setValue(40)
         self.assertEqual(asdict(self.theme), {
@@ -154,13 +154,14 @@ class ThemePageTest(unittest.TestCase):
         self.assertEqual(PRESETS["blue"].text, "#e6edf3")
 
     def test_cancelled_color(self):
-        with mock.patch.object(QColorDialog, "getColor", return_value=QColor()):
+        with mock.patch("src.ui.color_dialog.pick_color", return_value=None):
             self.page._color_buttons["text"].click()
         self.changed.assert_not_called()
 
 
     def _save(self, name, accepted=True):
-        with mock.patch.object(QInputDialog, "getText", return_value=(name, accepted)) as ask:
+        """이름 입력 창에 name을 적고 저장하거나 취소함"""
+        with mock.patch("src.ui.dialogs.ask_text", return_value=name if accepted else None) as ask:
             self.page._btn_save.click()
         return ask
 
@@ -173,7 +174,7 @@ class ThemePageTest(unittest.TestCase):
         self.page._presets["pink"].click()
         self.page._spn_opacity.setValue(33)
         self.cfg.font_family, self.cfg.font_weight = family, "bold"
-        self._save("  나의 것 ")
+        self._save("나의 것")
         self.assertEqual((self._saved_checked(), self._checked()), (["나의 것"], []))
         saved = asdict(self.theme)
         self.page._presets["light"].click()
@@ -194,8 +195,8 @@ class ThemePageTest(unittest.TestCase):
         self.assertEqual(self._save("내 테마 1").call_args.kwargs["text"], "내 테마 1")
         self.assertEqual(self._save("x", False).call_args.kwargs["text"], "내 테마 2")
         self.page._presets["blue"].click()
-        for answer, color in [(QMessageBox.No, "#00e676"), (QMessageBox.Yes, "#58a6ff")]:
-            with mock.patch.object(QMessageBox, "question", return_value=answer):
+        for answer, color in [(False, "#00e676"), (True, "#58a6ff")]:
+            with mock.patch("src.ui.dialogs.confirm", return_value=answer):
                 self._save("내 테마 1")   # 같은 이름은 확인한 뒤에만 바꿈
             self.assertEqual(self.cfg.saved_themes["내 테마 1"]["theme"]["highlight"], color)
         self.assertEqual(len(self.page._saved), 1)
@@ -205,8 +206,8 @@ class ThemePageTest(unittest.TestCase):
         self.page._presets["amber"].click()
         self._save("가")
         self._save("나")
-        for answer, left in [(QMessageBox.No, ["가", "나"]), (QMessageBox.Yes, ["나"])]:
-            with mock.patch.object(QMessageBox, "question", return_value=answer):
+        for answer, left in [(False, ["가", "나"]), (True, ["나"])]:
+            with mock.patch("src.ui.dialogs.confirm", return_value=answer):
                 self.page._saved["가"]._btn_delete.click()
             self.assertEqual((list(self.cfg.saved_themes), list(self.page._saved)), (left, left))
         self.assertEqual(asdict(self.theme), asdict(PRESETS["amber"]))
@@ -264,17 +265,6 @@ class ThemePageTest(unittest.TestCase):
         for _ in range(200):   # 미리 보기의 끝에 닿으면 처음으로
             page._preview.next_line()
             self.assertTrue(0 < page._preview._line < 99)
-
-    def test_dialogs_have_dark_background(self):
-        """이 창에서 여는 색 고르기·확인 창의 배경이 밝으면 흰 글자가 보이지 않음"""
-        parent = QWidget()
-        parent.setStyleSheet(window_theme.stylesheet())
-        self.addCleanup(parent.deleteLater)
-        for dialog in (QColorDialog(parent), QMessageBox(QMessageBox.Question, "확인", "삭제할까요?", parent=parent)):
-            with self.subTest(type(dialog).__name__):
-                dialog.resize(400, 300)
-                self.assertEqual(dialog.grab().toImage().pixelColor(2, 2).name(), window_theme.colors().background)
-
 
     def test_stylesheet_icons_exist(self):
         """스타일시트가 가리키는 그림이 모두 있고 읽을 수 있음 (밝은 테마 포함)"""

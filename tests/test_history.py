@@ -5,7 +5,7 @@ from unittest import mock
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QLineEdit
 
 from src import history
 from src.config import CONFIG_PATH, AppConfig, HotkeyConfig, SavedTheme, load_config
@@ -177,7 +177,7 @@ class UndoInAppTest(AppCase):
         self.config.overlay.saved_themes["내 것"] = asdict(SavedTheme())
         self.app._history.absorb()
         self.window.show_restored_setting(place_of(["overlay.saved_themes"]))
-        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+        with mock.patch("src.ui.dialogs.confirm", return_value=True):
             self.window._page_themes._saved["내 것"]._btn_delete.click()
         self.assertEqual(self.config.overlay.saved_themes, {})
         self._press()

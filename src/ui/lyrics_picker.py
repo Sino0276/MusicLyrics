@@ -1,8 +1,8 @@
 """가사를 직접 고르는 창 — 후보 검색, 미리 보기, 선택"""
 from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QSplitter, QStyledItemDelegate, QVBoxLayout,
 )
 
@@ -13,6 +13,7 @@ from src.lyrics.candidates import (
 from src.lyrics.lrc_parser import parse_lrc
 from src.media.base import TrackInfo
 from src.ui import fonts, theme
+from src.ui.dialogs import AppDialog
 from src.ui.library import source_name
 from src.ui.widgets import show_name, text_style
 
@@ -60,13 +61,13 @@ class _CandidateDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class LyricsPicker(QDialog):
+class LyricsPicker(AppDialog):
     """한 곡의 가사 후보를 찾아 보여 주고, 고른 가사를 picked로 알림"""
 
     picked = Signal(str, dict)   # track_id, {"lrc_text", "plain_text", "source"}
 
     def __init__(self, search: CandidateSearch, track: TrackInfo, sources: list[str], parent=None):
-        super().__init__(parent)
+        super().__init__(tr("picker_title"), parent)
         self._search = search
         self._track = track
         self._sources = [s for s in sources if s in SOURCES]
@@ -82,36 +83,15 @@ class LyricsPicker(QDialog):
         search.loaded.connect(self._on_loaded)
         self._start(default_queries(track))
 
-    def bring_to_front(self):
-        """창을 보여 줌. 단축키로 열면 Windows가 다른 창 뒤에 둘 수 있어 항상 위로 띄움"""
-        self.show()
-        self.raise_()
-        self.activateWindow()
-
-    def _move_to_cursor_screen(self):
-        """마우스가 있는 모니터의 가운데로 이동"""
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        frame = self.frameGeometry()
-        frame.moveCenter(screen.availableGeometry().center())
-        self.move(frame.topLeft())
-
     @property
     def track_id(self) -> str:
         return self._track.track_id()
 
-    def apply_colors(self):
-        """관리 창과 같은 테마 색을 적용"""
-        self.setStyleSheet(theme.stylesheet())
-        theme.paint_title_bar(self)
-
     # ── UI 구성 ──────────────────────────────────────────────────────────
 
     def _build_ui(self):
-        self.setWindowTitle(tr("picker_title"))
-        self.setWindowFlag(Qt.WindowStaysOnTopHint)
-        self.apply_colors()   # 창 종류를 바꾸면 창이 새로 만들어지므로 그 뒤에 칠함
         self.resize(864, 560)
-        self._move_to_cursor_screen()
+        self.move_to_cursor_screen()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(16)
@@ -141,6 +121,7 @@ class LyricsPicker(QDialog):
         self._btn_search.setDefault(True)   # 입력칸에서 Enter로 검색
         self._btn_search.clicked.connect(self._on_search_clicked)
         row = QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self._edit_title, 3)
         row.addWidget(self._edit_artist, 2)
         row.addWidget(self._btn_search)
@@ -174,6 +155,7 @@ class LyricsPicker(QDialog):
         self._btn_use.setAutoDefault(False)
         self._btn_use.clicked.connect(self._on_use_clicked)
         row = QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self._lbl_status, 1)
         row.addWidget(btn_close)
         row.addWidget(self._btn_use)

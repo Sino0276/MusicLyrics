@@ -180,6 +180,7 @@ def stylesheet() -> str:
     c = colors()
     shade = "_on_light" if c.is_light else ""
     check = "check" if QColor(c.on_accent).lightness() < 128 else "check_white"
+    on_danger = max("#111113", "#ffffff", key=lambda color: contrast(color, c.danger))
     fill, fill_hover, fill_pressed = alpha(c.text, 0.07), alpha(c.text, 0.11), alpha(c.text, 0.16)
     css = f"""
 QWidget {{
@@ -189,7 +190,7 @@ QWidget {{
     font-size: 14px;
 }}
 
-/* 창 배경 — 위의 QWidget 규칙보다 뒤에 있어야 적용됨 (색 고르기, 삭제 확인 창 포함) */
+/* 창 배경 — 위의 QWidget 규칙보다 뒤에 있어야 적용됨 (색 고르기, 확인 창 포함) */
 QMainWindow, QDialog, #contentFrame, #scrollContent {{
     background-color: {c.background};
 }}
@@ -373,6 +374,14 @@ QPushButton:disabled {{
 #primaryBtn:disabled {{
     background-color: {fill};
     color: {c.dim};
+}}
+#dangerBtn {{
+    background-color: {c.danger};
+    color: {on_danger};
+    font-weight: 600;
+}}
+#dangerBtn:hover {{
+    background-color: {_mix(c.danger, c.text, 0.15)};
 }}
 #hotkeyBtn[capturing="true"] {{
     border-color: {c.accent};

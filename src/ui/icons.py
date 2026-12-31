@@ -31,6 +31,7 @@ GLYPHS = {
     "quit": "\uE7E8",
     "submenu": "\uE76C",
     "check": "\uE73E",
+    "pick_color": "\uEF3C",
 }
 
 

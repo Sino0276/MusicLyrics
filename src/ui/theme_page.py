@@ -6,7 +6,7 @@ from PySide6.QtGui import (
     QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QColorDialog, QComboBox, QGridLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QSlider,
+    QComboBox, QGridLayout, QLabel, QPushButton, QSlider,
     QSpinBox, QVBoxLayout, QWidget,
 )
 
@@ -15,7 +15,7 @@ from src.i18n import I18n, tr
 from src.sync.engine import LyricState
 from src.ui.category_view import CategoryView
 from src.ui.lyrics_view import LyricsStyle, LyricsView
-from src.ui import fonts, looks, theme
+from src.ui import color_dialog, dialogs, fonts, looks, theme
 from src.ui.overlay_colors import OUTLINE_OFFSETS, PRESETS, OverlayColors
 from src.ui.icons import paint_icon
 from src.ui.widgets import (
@@ -417,12 +417,13 @@ class ThemePage(CategoryView):
         """현재 모양에 이름을 붙여 저장. 같은 이름이 있으면 바꿀지 확인"""
         saved = self._cfg.saved_themes
         number = next(n for n in range(1, len(saved) + 2) if tr("theme_save_default", n=n) not in saved)
-        name, accepted = QInputDialog.getText(
-            self, tr("theme_save_title"), tr("theme_save_name"), text=tr("theme_save_default", n=number))
-        name = name.strip()
-        if not accepted or not name:
+        name = dialogs.ask_text(self, tr("theme_save_title"), tr("theme_save_name"), tr("dialog_save"),
+                                text=tr("theme_save_default", n=number))
+        if not name:
             return
-        if name in saved and not self._confirm("theme_save_title", "theme_replace_confirm", name):
+        if name in saved and not dialogs.confirm(
+                self, tr("theme_save_title"), tr("theme_replace_confirm", name=name), tr("theme_replace"),
+                tr("theme_undo_details")):
             return
         saved[name] = asdict(looks.current_look(self._cfg))
         self._fill_grid()
@@ -430,21 +431,18 @@ class ThemePage(CategoryView):
 
     def _delete_look(self, name: str):
         """내 테마 삭제. 지금 쓰는 모양은 그대로 둠"""
-        if self._confirm("theme_delete", "theme_delete_confirm", name):
+        if dialogs.confirm(self, tr("theme_delete"), tr("theme_delete_confirm", name=name), tr("lib_delete"),
+                           tr("theme_undo_details"), danger=True):
             del self._cfg.saved_themes[name]
             self._fill_grid()
             self._apply()
 
-    def _confirm(self, title: str, text: str, name: str) -> bool:
-        return QMessageBox.question(
-            self, tr(title), tr(text, name=name),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
-
     def _pick_color(self, name: str):
         """색 고르기 창을 열고, 고르면 적용"""
-        color = QColorDialog.getColor(
-            QColor(getattr(self._theme, name)), self, tr(f"theme_{name}_color"))
-        if color.isValid():
+        suggestions = [getattr(preset, name) for preset in PRESETS.values()]
+        color = color_dialog.pick_color(
+            self, tr(f"theme_{name}_color"), QColor(getattr(self._theme, name)), suggestions)
+        if color:
             setattr(self._theme, name, color.name())
             self._apply()
 

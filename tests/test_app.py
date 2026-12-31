@@ -7,7 +7,7 @@ from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF, Q
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QMessageBox, QScrollArea, QSlider, QSpinBox,
+    QComboBox, QLabel, QScrollArea, QSlider, QSpinBox,
 )
 
 from src.app import AppController
@@ -563,17 +563,17 @@ class AppTest(AppCase):
         self.app.refetch_current()
         self.assertEqual(self.fetcher.refetch_async.call_count, 1)
         cache.replace(track_id, "netease", "[00:01.00]y", None, chosen=True)
-        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+        with mock.patch("src.ui.dialogs.confirm", return_value=False):
             self.app.refetch_current()
         self.assertEqual(self.fetcher.refetch_async.call_count, 1)
 
     def test_refetching_chosen_lyrics_asks_first(self):
         library = self.window._page_library
         for answer, chosen, expected in [
-            (QMessageBox.No, True, 0), (QMessageBox.Yes, True, 1), (QMessageBox.No, False, 2),
+            (False, True, 0), (True, True, 1), (False, False, 2),
         ]:
             with self.subTest(answer=answer, chosen=chosen), \
-                    mock.patch.object(QMessageBox, "question", return_value=answer):
+                    mock.patch("src.ui.dialogs.confirm", return_value=answer):
                 library._on_refetch("a::b", chosen)
                 self.assertEqual(self.fetcher.refetch_async.call_count, expected)
 

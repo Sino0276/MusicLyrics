@@ -2,11 +2,12 @@
 import datetime
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from src.i18n import tr
 from src.lyrics import cache as lyric_cache
 from src.media.base import TrackInfo
+from src.ui import dialogs
 from src.ui.lazy_list import LazyRowList
 from src.ui.menu import PopupMenu
 from src.ui.widgets import PAGE_MARGIN, IconButton, note, page_title, show_name, text_style
@@ -31,9 +32,8 @@ def source_name(source: str) -> str:
 
 def confirm_refetch_chosen(parent: QWidget | None = None) -> bool:
     """직접 고른 가사를 다시 검색해도 되는지 확인"""
-    return QMessageBox.question(
-        parent, tr("lib_confirm_title"), tr("lib_confirm_refetch_chosen"),
-        QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes
+    return dialogs.confirm(parent, tr("lib_refetch"), tr("lib_confirm_refetch_chosen"), tr("lib_refetch"),
+                           tr("lib_confirm_refetch_chosen_details"))
 
 
 class LibraryPage(QWidget):
@@ -107,8 +107,11 @@ class LibraryPage(QWidget):
         menu.setAttribute(Qt.WA_DeleteOnClose)
         menu.add("refresh", tr("lib_refresh"), self.refresh)
         menu.addSeparator()
-        menu.add("close", tr("lib_clear_failed"), self._on_clear_failed)
-        menu.add("delete", tr("lib_clear_all"), self._on_clear_all)
+        saved = lyric_cache.list_all()
+        failed = sum(entry["source"] == "none" for entry in saved)
+        # 지울 곡이 없으면 누를 수 없음
+        menu.add("close", tr("lib_clear_failed"), lambda: self._on_clear_failed(failed)).setEnabled(failed > 0)
+        menu.add("delete", tr("lib_clear_all"), lambda: self._on_clear_all(len(saved))).setEnabled(bool(saved))
         corner = self._btn_more.mapToGlobal(QPoint(self._btn_more.width(), self._btn_more.height() + 4))
         menu.popup(corner - QPoint(menu.sizeHint().width(), 0))   # 누른 버튼의 오른쪽 끝에 맞춰 펼침
 
@@ -205,23 +208,17 @@ class LibraryPage(QWidget):
         if self._ctrl:
             self._ctrl.force_refetch_track(track_id)
 
-    def _on_clear_all(self):
-        """전체 캐시 초기화 (확인 다이얼로그 후)"""
-        reply = QMessageBox.question(
-            self, tr("lib_confirm_title"), tr("lib_confirm_clear"),
-            QMessageBox.Yes | QMessageBox.No,
-        )
-        if reply == QMessageBox.Yes:
+    def _on_clear_all(self, count: int):
+        """저장된 가사와 번역을 모두 지움 (확인한 뒤)"""
+        if dialogs.confirm(self, tr("lib_clear_title"), tr("lib_confirm_clear", n=count), tr("lib_clear_accept"),
+                           tr("lib_confirm_clear_details"), danger=True):
             lyric_cache.clear_all()
             self.refresh()
 
-    def _on_clear_failed(self):
-        """검색 실패(source="none") 캐시만 삭제 (확인 다이얼로그 후)"""
-        reply = QMessageBox.question(
-            self, tr("lib_confirm_title"), tr("lib_confirm_clear_failed"),
-            QMessageBox.Yes | QMessageBox.No,
-        )
-        if reply == QMessageBox.Yes:
+    def _on_clear_failed(self, count: int):
+        """가사를 찾지 못했다는 기록만 지움 (확인한 뒤)"""
+        if dialogs.confirm(self, tr("lib_clear_title"), tr("lib_confirm_clear_failed", n=count),
+                           tr("lib_clear_accept"), tr("lib_confirm_clear_failed_details")):
             lyric_cache.clear_failed()
             self.refresh()
 
