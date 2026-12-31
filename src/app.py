@@ -58,6 +58,7 @@ class AppController(QObject):
         self._current_track_id: str | None = None
         self._current_track = None  # 재검색용 TrackInfo 보관
         self._current_lines: list[str] = []  # 재번역용 현재 가사
+        self._search_skipped = False   # 가사를 볼 곳이 없어 이 곡의 검색을 미뤘는지
         self._next_prepared = False  # 다음 곡 검색 준비를 곡마다 한 번만 하기 위함
         self._unknown_notified = False  # 구분 실패 알림을 곡마다 반복하지 않기 위함
 
@@ -82,7 +83,7 @@ class AppController(QObject):
 
         # GSMTC 워커 스레드
         self._gsmtc_thread = QThread()
-        self._gsmtc = GsmtcWorker(config.allowed_services)
+        self._gsmtc = GsmtcWorker(config.allowed_services, self._has_saved_lyrics)
         self._gsmtc.moveToThread(self._gsmtc_thread)
         self._gsmtc_thread.started.connect(self._gsmtc.run)
 
@@ -114,6 +115,7 @@ class AppController(QObject):
         self.updater.found.connect(self._on_update_found)
         self.updater.failed.connect(self._on_update_failed)
         self._gsmtc.track_changed.connect(self._on_track_changed)
+        self._gsmtc.track_renamed.connect(self._on_track_renamed)
         self._gsmtc.playback_changed.connect(self._on_playback_changed)
         self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
         self._gsmtc.service_changed.connect(self._on_service_changed)
@@ -173,9 +175,9 @@ class AppController(QObject):
     # ------------------------------------------------------------------
 
     def _on_track_changed(self, track: TrackInfo):
-        track_id = track.track_id()
         if not track.is_valid():
             return
+        track_id = self._find_known_id(track)
 
         # 같은 트랙이면 재검색 생략 (위치만 변경된 경우)
         if track_id == self._current_track_id:
@@ -191,16 +193,69 @@ class AppController(QObject):
         self._overlay.set_track(track.title, track.artist)
         self._main_window.update_now_playing(track)
 
-        # 오버레이가 숨겨져 있으면 검색하지 않음 (불필요한 네트워크 요청 방지).
-        # 트랙 정보는 위에서 갱신했으므로, 나중에 오버레이를 켜면 그때 검색한다.
-        if not self.is_overlay_visible():
+        # 가사를 볼 곳이 없으면 검색하지 않음 (불필요한 네트워크 요청 방지).
+        # 트랙 정보는 위에서 갱신했으므로, 나중에 오버레이나 재생 중 화면을 열면 그때 검색한다.
+        self._search_skipped = not self._are_lyrics_shown()
+        if self._search_skipped:
             self._main_window.set_status(tr("status_overlay_off"))
             return
 
         self._start_fetch(track)
 
+    def _find_known_id(self, track: TrackInfo) -> str:
+        """다른 이름으로 저장한 곡이면 그 식별자를 쓰게 함"""
+        track.known_id = self._cfg.track_names.get(track.name_id(), "")
+        return track.track_id()
+
+    def _on_track_renamed(self, track: TrackInfo):
+        """재생 중인 곡의 이름만 바뀜(怪獣 → Kaiju) — 같은 곡으로 기억하고, 보여 주던 가사를 유지.
+
+        새 이름으로 저장한 것이 더 중요하면 그쪽을 사용. 양쪽 모두 직접 맞춰 둔 곡이면 합치지 않음
+        """
+        current, other = self._current_track_id, self._find_known_id(track)
+        if current is None or other == current:
+            return
+        ours, theirs = self._saved_level(current), self._saved_level(other)
+        if ours and ours >= theirs and not ours == theirs == 2:
+            self._link_names(other, current)
+            return
+        if ours < 2:
+            self._link_names(current, other)
+        self._on_track_changed(track)
+
+    def _saved_level(self, track_id: str) -> int:
+        """이 이름으로 저장한 것: 2 직접 고른 가사나 맞춘 싱크, 1 찾은 가사, 0 없음"""
+        saved = lyric_cache.get(track_id)
+        if track_id in self._cfg.track_offsets or (saved and saved["chosen"]):
+            return 2
+        return int(bool(saved and saved["source"] != "none"))
+
+    def _link_names(self, other: str, track_id: str):
+        """other를 track_id와 같은 곡으로 기억. other로 이어져 있던 이름도 함께 옮김"""
+        names = self._cfg.track_names
+        for name, target in list(names.items()):
+            if target == other:
+                names[name] = track_id
+        names.pop(track_id, None)
+        names[other] = track_id
+        self._save()
+
+    def _has_saved_lyrics(self, title: str, artist: str) -> bool:
+        """전에 가사를 저장한 곡인지 (감지 스레드에서 호출)"""
+        return self._saved_level(self._find_known_id(TrackInfo(title, artist))) > 0
+
+    def _are_lyrics_shown(self) -> bool:
+        """오버레이나 관리 창에서 가사를 볼 수 있는지"""
+        return self.is_overlay_visible() or self._main_window.shows_lyrics()
+
+    def on_lyrics_page_shown(self):
+        """관리 창의 재생 중 화면이 보임 — 오버레이가 꺼져 있어 미뤄 둔 검색을 시작"""
+        if self._search_skipped and self._current_track:
+            self._start_fetch(self._current_track)
+
     def _start_fetch(self, track: TrackInfo):
-        """가사 검색 시작 — 오버레이 표시 상태에서만 호출"""
+        """가사 검색 시작 — 가사를 볼 곳이 있을 때만 호출"""
+        self._search_skipped = False
         self._retry_timer.stop()   # 지금 찾으므로 예약한 검색은 필요 없음
         self._overlay.set_searching()
         self._main_window.show_lyrics_message(tr("status_fetching"), "muted")
@@ -327,8 +382,9 @@ class AppController(QObject):
         """답을 받지 못한 곡을 다시 검색. 화면의 안내는 결과가 나올 때까지 그대로 둠"""
         if self._current_track is None or self._sync.has_lyrics():
             return
-        if not self.is_overlay_visible():
-            return   # 오버레이를 다시 켤 때 검색함
+        if not self._are_lyrics_shown():
+            self._search_skipped = True   # 오버레이나 재생 중 화면을 다시 열 때 검색함
+            return
         if not self._is_playing:
             self._retry_timer.start(_RETRY_SEC[0] * 1000)   # 멈춰 둔 동안에는 요청하지 않음
             return
@@ -374,9 +430,9 @@ class AppController(QObject):
         return self._current_track.duration if self._current_track else 0.0
 
     def _prepare_next_track(self, position: float):
-        """곡이 끝날 무렵 다음 곡의 가사 검색을 미리 준비 (오버레이가 숨겨져 있으면 생략)"""
+        """곡이 끝날 무렵 다음 곡의 가사 검색을 미리 준비 (가사를 볼 곳이 없으면 생략)"""
         track = self._current_track
-        if self._next_prepared or track is None or not self.is_overlay_visible():
+        if self._next_prepared or track is None or not self._are_lyrics_shown():
             return
         if track.duration > 0 and 0 < track.duration - position < _PREPARE_BEFORE_END_SEC:
             self._next_prepared = True
@@ -567,7 +623,7 @@ class AppController(QObject):
 
     def _on_seek_failed(self):
         """광고 중이거나 플레이어가 지원하지 않아 재생 위치를 옮기지 못함"""
-        self._main_window.set_status(tr("seek_unavailable"))
+        self._main_window.flash_status(tr("seek_unavailable"))
         self._overlay.flash_message(tr("seek_unavailable"))
 
     def sync_to_line(self, index: int, ago: float = 0.0):

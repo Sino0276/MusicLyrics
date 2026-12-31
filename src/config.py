@@ -106,6 +106,8 @@ class AppConfig:
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     # 트랙별 오프셋 캐시: {"artist::title": offset_ms}
     track_offsets: dict = field(default_factory=dict)
+    # 플레이어가 이름을 바꿔 보낸 같은 곡: {"다른 이름의 식별자": 가사와 오프셋을 저장한 식별자}
+    track_names: dict = field(default_factory=dict)
 
 
 def _migrate_source_priority(priority: list) -> None:

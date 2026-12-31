@@ -161,6 +161,7 @@ class ServiceFilter:
         allowed: Iterable[str] = DEFAULT_ALLOWED,
         windows: Callable[[str], list[BrowserWindow]] = browser_windows,
         clock: Callable[[], float] = time.monotonic,
+        is_known_song: Callable[[str, str], bool] = lambda _title, _artist: False,
     ):
         self._allowed = frozenset(allowed)
         self._list_windows = windows
@@ -171,6 +172,9 @@ class ServiceFilter:
         self._music_sessions: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
         # 판별되지 않은 곡을 처음 본 시각
         self._unknown_since: dict[tuple, float] = {}
+        self._is_known_song = is_known_song   # (제목, 아티스트)의 가사를 전에 저장했는지
+        self._paused_music: dict[tuple, bool] = {}   # 멈춘 채로 발견한 곡 → 저장한 곡인지
+        self._has_played = False   # 앱을 켠 뒤 무엇이든 재생된 적이 있는지
         self._logged: set[tuple[str, str]] = set()   # 오류 기록에 남긴 (앱 ID, 서비스)
 
     def set_allowed(self, allowed: Iterable[str]) -> None:
@@ -180,6 +184,7 @@ class ServiceFilter:
     def decide(self, app_id: str, title: str, artist: str,
                playing: bool, session: Any = None) -> tuple[Decision, str]:
         """(허용 여부, 서비스) 반환. session은 재생 세션을 구분하는 객체"""
+        self._has_played = self._has_played or playing
         if not title:
             return Decision.PENDING, UNKNOWN
         service = self._identify(app_id, title, artist, session)
@@ -199,6 +204,8 @@ class ServiceFilter:
         if not playing:
             # 일시정지 중에는 창 제목에 곡명이 없어 실패로 단정할 수 없음
             self._unknown_since.pop(key, None)
+            if YOUTUBE_MUSIC in self._allowed and self._was_playing_music(key):
+                return Decision.ALLOW, YOUTUBE_MUSIC
             return Decision.PENDING, UNKNOWN
         now = self._clock()
         if key not in self._unknown_since:
@@ -289,6 +296,24 @@ class ServiceFilter:
         process = self._music_sessions.get(session) if session is not None else None
         titles = [w.title for w in windows if w.process == process]
         return bool(titles) and all("youtube music" in title for title in titles)
+
+    def _was_playing_music(self, key: tuple) -> bool:
+        """앱을 켜기 전부터 멈춰 있던 재생이 유튜브 뮤직의 것인지.
+
+        멈춘 유튜브 뮤직은 창 제목에 곡명이 없어 확인할 수 없으므로, 전에 가사를 저장한 곡이거나
+        유튜브 창이 없으면 유튜브 뮤직으로 본다. 재생하면 창 제목으로 다시 판별하도록 기억하지 않는다.
+        """
+        if self._has_played:
+            return False
+        app_id, title, artist = key
+        windows = [w.title for w in self._normalized_windows(app_id)]
+        if not any("youtube music" in w and _IDLE_MUSIC_TITLE.fullmatch(w) for w in windows):
+            return False
+        if not any("youtube" in w and "youtube music" not in w for w in windows):
+            return True
+        if key not in self._paused_music:
+            self._paused_music[key] = self._is_known_song(title, artist)
+        return self._paused_music[key]
 
     def _other_than_music(self, app_id: str) -> str:
         """확인되지 않은 재생이 유튜브 뮤직이 아닌 것이 분명하면 그 서비스, 아니면 UNKNOWN.

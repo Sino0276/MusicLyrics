@@ -24,6 +24,7 @@ from src.ui.widgets import PAGE_MARGIN, in_column
 _LYRICS_FONT_SIZE = 16   # 재생 중인 곡 화면의 가사 크기 (pt)
 
 _NAV_IDS = ["now_playing", "library", "settings", "themes", "help"]
+_FLASH_MS = 4000   # 상태 줄에 잠시 보여 주는 안내가 남아 있는 시간
 _UNDO_PAGES = ("settings", "themes")   # Ctrl+Z로 설정을 되돌리는 화면
 
 
@@ -39,6 +40,10 @@ class MainWindow(QMainWindow):
         self._now_playing = NowPlayingPage(self.lyrics_view)
         self._track: TrackInfo | None = None   # 표시 중인 곡
         self._status = tr("status_detecting")
+        self._flash_timer = QTimer(self)   # 잠시 보여 준 안내를 원래 상태로 되돌림
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.setInterval(_FLASH_MS)
+        self._flash_timer.timeout.connect(self._show_track)
         self._page_library: LibraryPage | None = None
         self._page_settings: SettingsPage | None = None
         self._page_themes: ThemePage | None = None
@@ -87,6 +92,7 @@ class MainWindow(QMainWindow):
         self._now_playing.btn_retranslate.clicked.connect(self._on_retranslate_clicked)
         if self._ctrl:
             self._now_playing.btn_undo_sync.clicked.connect(self._ctrl.undo_sync)
+            self._now_playing.shown.connect(self._ctrl.on_lyrics_page_shown)
             self.lyrics_view.line_clicked.connect(self._ctrl.seek_to_line)
             self.lyrics_view.line_double_clicked.connect(self._ctrl.sync_to_line)
         self._show_track()
@@ -297,6 +303,7 @@ class MainWindow(QMainWindow):
 
     def _show_track(self):
         """곡 정보와 상태를 큰 화면과 왼쪽 아래에 표시"""
+        self._flash_timer.stop()
         title = self._track.title if self._track else tr("no_track")
         artist = self._track.artist if self._track else ""
         self._now_playing.show_track(title, artist, playing=self._track is not None)
@@ -316,6 +323,15 @@ class MainWindow(QMainWindow):
     def set_status(self, msg: str):
         self._status = msg
         self._show_track()
+
+    def flash_status(self, msg: str):
+        """상태 줄에 안내를 잠시 보여 준 뒤 원래 상태로 되돌림"""
+        self._now_playing.lbl_status.setText(msg)
+        self._flash_timer.start()
+
+    def shows_lyrics(self) -> bool:
+        """재생 중 화면이 보이는지. 최소화했거나 다른 화면이면 False"""
+        return self._now_playing.isVisible() and not self.isMinimized()
 
     def set_can_undo_sync(self, enabled: bool):
         """줄을 눌러 맞춘 싱크를 되돌릴 수 있는지"""

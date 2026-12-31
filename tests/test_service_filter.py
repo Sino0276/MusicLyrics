@@ -94,6 +94,33 @@ class ServiceFilterTest(unittest.TestCase):
             self.assertEqual(self._decide("Song A"), (Decision.ALLOW, sf.UNKNOWN))
         self.assertEqual((len(logs.output), sf.UNKNOWN in logs.output[0]), (1, True))
 
+    def test_paused_before_app_started(self):
+        """멈춘 채로 앱을 켜면 창 제목에 곡명이 없어 다시 재생할 때까지 아무것도 나오지 않았음"""
+        paused = lambda title: self._decide(title, playing=False)
+        waiting, music = (Decision.PENDING, sf.UNKNOWN), (Decision.ALLOW, sf.YOUTUBE_MUSIC)
+        for name, windows, expected in [
+            ("유튜브 뮤직뿐", [IDLE], (music, music)),
+            ("유튜브 창도 있음 — 저장한 곡만", [IDLE, youtube("Vid")], (music, waiting)),
+            ("유튜브 뮤직에 다른 곡이 표시됨", [youtube_music("Song C")], (waiting, waiting)),
+        ]:
+            with self.subTest(name):
+                self.filter = self._make()
+                self.filter._is_known_song = lambda title, _artist: title == "Saved"
+                self.windows = windows
+                self.assertEqual((paused("Saved"), paused("New")), expected)
+        self.filter = self._make([sf.SPOTIFY, sf.OTHER])   # 유튜브 뮤직을 허용하지 않음
+        self.windows = [IDLE]
+        self.assertEqual(paused("Saved"), waiting)
+
+    def test_paused_guess_only_before_first_play(self):
+        """무엇이든 재생된 뒤에는 추측하지 않고, 추측한 곡도 재생하면 창 제목으로 다시 확인"""
+        self.windows = [IDLE]
+        self.assertEqual(self._decide("Clip", False), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+        self.windows = [IDLE, youtube("Clip")]
+        self.assertEqual(self._decide("Clip"), (Decision.BLOCK, sf.YOUTUBE))
+        self.windows = [IDLE]
+        self.assertEqual(self._decide("Other", False), (Decision.PENDING, sf.UNKNOWN))
+
     def test_youtube_is_blocked(self):
         self.windows = [IDLE, youtube("Vid")]
         self.assertEqual(self._decide("Vid"), (Decision.BLOCK, sf.YOUTUBE))

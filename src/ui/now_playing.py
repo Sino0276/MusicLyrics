@@ -1,5 +1,5 @@
 """재생 중인 곡 — 앨범 그림과 가사가 있는 화면, 왼쪽 메뉴 아래의 작은 표시"""
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -16,6 +16,7 @@ _MINI_LINE = 20              # 제목과 가수 한 줄의 높이
 
 class NowPlayingPage(QWidget):
     """왼쪽에 곡 정보와 버튼, 오른쪽에 전체 가사"""
+    shown = Signal()   # 다른 화면에서 넘어왔거나, 닫거나 최소화했던 창을 다시 엶
 
     def __init__(self, lyrics_view: LyricsView, parent=None):
         super().__init__(parent)
@@ -78,6 +79,10 @@ class NowPlayingPage(QWidget):
         self.lbl_artist.setVisible(bool(artist))
         self.btn_pick.setVisible(playing)
         self.btn_retranslate.setVisible(playing)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.shown.emit()
 
     def resizeEvent(self, event):
         """창이 넓으면 앨범 그림도 크게"""

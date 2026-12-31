@@ -213,6 +213,29 @@ class AppTest(AppCase):
         self.app.set_overlay_visible(True)
         self.fetcher.fetch_async.assert_called_once_with(track)
 
+    def test_lyrics_page_searches_while_overlay_is_off(self):
+        """오버레이를 꺼 두어도 재생 중 화면을 보면 가사를 찾음. 다른 화면에서는 찾지 않음"""
+        fetch = self.fetcher.fetch_async
+        self.app.set_overlay_visible(False)
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        self.window._switch_page("settings")
+        first = self._play("곡1")
+        fetch.assert_not_called()
+        self.window._switch_page("now_playing")
+        fetch.assert_called_once_with(first)
+        self.window._switch_page("library")
+        self.window._switch_page("now_playing")
+        fetch.assert_called_once()               # 이미 찾은 곡을 다시 찾지 않음
+        second = self._play("곡2")               # 화면을 보는 동안 바뀐 곡은 바로 찾음
+        self.assertEqual(fetch.call_args.args, (second,))
+        self.window.hide()
+        self.app._on_fetch_interrupted(second.track_id())
+        self.app._retry_fetch()                  # 볼 곳이 없으면 미루고, 창을 다시 열면 찾음
+        self.assertEqual(fetch.call_count, 2)
+        self.window.show()
+        self.assertEqual(fetch.call_count, 3)
+
     def _pause(self, paused=True):
         """일시정지하고 숨기기까지 기다리는 시간이 지난 상태로 만듦"""
         self.app._on_playback_changed(not paused)
@@ -345,11 +368,17 @@ class AppTest(AppCase):
         for name, fail in [("곡이 끝난 뒤의 줄", lambda: view.line_clicked.emit(8)),
                            ("광고 중", self.app._on_seek_failed)]:
             with self.subTest(name):
-                self.window.set_status("")
+                self.window.set_status("원래 상태")
                 fail()
                 self.app._gsmtc.seek.assert_called_once()
                 self.assertEqual(self.window._now_playing.lbl_status.text(), tr("seek_unavailable"))
                 self.assertIn(tr("seek_unavailable"), self._overlay_texts())
+                self.window._flash_timer.timeout.emit()   # 곡이 끝날 때까지 남아 있었음
+                self.assertEqual(self.window._now_playing.lbl_status.text(), "원래 상태")
+        self.app._on_seek_failed()
+        self.window.set_status("새 상태")   # 안내 중에 바뀐 상태는 바로 보여 줌
+        self.assertEqual((self.window._now_playing.lbl_status.text(), self.window._flash_timer.isActive()),
+                         ("새 상태", False))
 
     def test_sync_uses_the_moment_of_the_first_press(self):
         """두 번 누르는 데 걸린 시간만큼 싱크가 늦어지지 않게 함. 멈춰 있으면 위치가 그대로이므로 빼지 않음"""
@@ -676,6 +705,91 @@ class AppTest(AppCase):
         self.app._on_media_blocked()
         self.app._prepare_next_track(190)
         self.assertEqual(self.fetcher.prepare_next.call_count, 1)
+
+
+class RenamedSongTest(AppCase):
+    """재생 중에 제목만 다른 언어로 바뀐 곡(怪獣 → Kaiju)의 가사와 싱크를 이어서 사용"""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch("src.app.save_config")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _save(self, title, chosen=False) -> str:
+        """이 제목으로 가사를 저장"""
+        track_id = TrackInfo(title, "가수").track_id()
+        cache.replace(track_id, "lrclib", f"[00:01.00]{title}", None, chosen=chosen)
+        return track_id
+
+    def _show(self, title) -> str:
+        """재생해 가사까지 표시"""
+        track_id = self._play(title).track_id()
+        self.app._on_lyrics_ready(track_id, [LrcLine(1000, title)], "lrclib")
+        self.fetcher.reset_mock()
+        return track_id
+
+    def _rename(self, title) -> TrackInfo:
+        track = TrackInfo(title, "가수", duration=200.0)
+        self.app._on_track_renamed(track)
+        return track
+
+    def test_lyrics_and_sync_are_kept(self):
+        first = self._save("怪獣")
+        self._show("怪獣")
+        self.app.adjust_offset(700)
+        self._rename("Kaiju")
+        self.fetcher.fetch_async.assert_not_called()
+        self.assertEqual((self.app._current_track_id, self.app._sync.has_lyrics(), self.app._sync.get_offset()),
+                         (first, True, 700))
+        # 다음에는 처음부터 바뀐 이름으로 재생해도 같은 가사와 싱크
+        self._play("다른 곡")
+        self.assertEqual(self._show("Kaiju"), first)
+        self.assertEqual(self.app._sync.get_offset(), 700)
+
+    def test_better_saved_name_wins(self):
+        """새 이름 쪽에 직접 고른 가사나 싱크가 있거나, 지금 이름으로 가사를 찾지 못했으면 새 이름을 사용"""
+        for name, prepare in [("직접 고른 가사", lambda: (self._save("怪獣"), self._save("Kaiju", chosen=True))),
+                              ("맞춘 싱크", lambda: (self._save("怪獣"), self.config.track_offsets.update(
+                                  {self._save("Kaiju"): 300}))),
+                              ("가사를 찾지 못함", lambda: None)]:
+            with self.subTest(name):
+                cache.clear_all()
+                self.config.track_offsets.clear()
+                self.config.track_names.clear()
+                self._play("앞 곡")
+                prepare()
+                self._show("怪獣")
+                track = self._rename("Kaiju")
+                self.fetcher.fetch_async.assert_called_once_with(track)
+                self.assertEqual(self.app._current_track_id, "가수::kaiju")
+                self.assertEqual(TrackInfo("怪獣", "가수", known_id=self.config.track_names["가수::怪獣"]).track_id(),
+                                 "가수::kaiju")
+
+    def test_both_adjusted_by_hand_are_not_merged(self):
+        self._save("怪獣", chosen=True)
+        self._save("Kaiju", chosen=True)
+        self._show("怪獣")
+        self._rename("Kaiju")
+        self.assertEqual((self.app._current_track_id, self.config.track_names), ("가수::kaiju", {}))
+
+    def test_several_names(self):
+        """이름이 여러 번 바뀌어도 모두 한 곡을 가리킴"""
+        first = self._save("怪獣")
+        self._show("怪獣")
+        for title in ("Kaiju", "괴수", "怪獣"):
+            self._rename(title)
+        self.assertEqual(self.config.track_names, {"가수::kaiju": first, "가수::괴수": first})
+        self._save("괴물", chosen=True)
+        self._rename("괴물")
+        self.assertEqual(set(self.config.track_names.values()), {"가수::괴물"})
+        self.assertNotIn("가수::괴물", self.config.track_names)
+
+    def test_saved_song_is_known_by_every_name(self):
+        """멈춘 채로 앱을 켰을 때 전에 저장한 곡인지 확인"""
+        self.config.track_names["가수::kaiju"] = self._save("怪獣")
+        self.assertEqual([self.app._has_saved_lyrics(title, "가수") for title in ("怪獣", "Kaiju", "모르는 곡")],
+                         [True, True, False])
 
 
 class WindowNotOpenedTest(AppCase):

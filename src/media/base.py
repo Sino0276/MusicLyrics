@@ -10,10 +10,15 @@ class TrackInfo:
     album: str = ""
     duration: float = 0.0   # 초
     thumbnail_data: Optional[bytes] = field(default=None, repr=False)
+    known_id: str = ""      # 다른 이름으로 이미 저장한 곡이면 그 식별자
+
+    def name_id(self) -> str:
+        """지금 이름으로 만든 식별자"""
+        return f"{self.artist.lower().strip()}::{self.title.lower().strip()}"
 
     def track_id(self) -> str:
         """캐시 키로 사용하는 정규화된 식별자"""
-        return f"{self.artist.lower().strip()}::{self.title.lower().strip()}"
+        return self.known_id or self.name_id()
 
     @classmethod
     def from_track_id(cls, track_id: str) -> "TrackInfo":

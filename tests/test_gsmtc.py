@@ -9,7 +9,7 @@ from unittest import mock
 
 from PySide6.QtCore import Qt
 
-from src.media import gsmtc, service_filter as sf
+from src.media import gsmtc, rename, service_filter as sf
 from src.media.base import TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import ServiceFilter
@@ -319,6 +319,88 @@ class PositionTest(GsmtcCase):
                 self._change_track()
                 self._timeline(0, end)
                 self._assert_position(0)
+
+
+class RenameTest(GsmtcCase):
+    """유튜브 뮤직이 재생 중에 제목을 다른 언어로 바꿔도 같은 곡으로 이어 감"""
+
+    def setUp(self):
+        super().setUp()
+        self.clock, self.utc, self.log = 1000.0, now(), []
+        for target, name, value in ((gsmtc.time, "monotonic", lambda: self.clock),
+                                    (rename, "datetime", SimpleNamespace(now=lambda _tz: self.utc))):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.session = FakeSession("怪獣", pos=0, end=200.0, updated=self.utc)
+        self.worker = GsmtcWorker([sf.SPOTIFY])
+        self.worker._rename._clock = self.worker._tracker._clock = lambda: self.clock
+        self.worker._tracker._utc_now = lambda: self.utc
+        self.worker._tracker.reset()
+        self.worker.track_changed.connect(lambda t: self.log.append(("곡", t.title)))
+        self.worker.track_renamed.connect(lambda t: self.log.append(("이름", t.title, t.duration)))
+        self._pass(0)
+        self.log.clear()
+
+    def _pass(self, seconds, **changes):
+        """시간을 보낸 뒤 재생 정보를 바꾸고 다시 판정"""
+        self.clock += seconds
+        self.utc += timedelta(seconds=seconds)
+        for name, value in changes.items():
+            setattr(self.session, name, value)
+        if "pos" in changes:   # 플레이어가 위치를 새로 알려 줌
+            self.session.updated = self.utc
+            self.worker._fetch_timeline(self.session)
+        if "title" in changes:
+            self.session.on_properties_changed(self.session, None)
+        asyncio.run(self.worker._refresh(manager(self.session)))
+
+    def test_renamed_soon_after_start(self):
+        """곡이 시작되고 2~10초 만에 바뀌는 경우가 가장 많음"""
+        self._pass(2, title="Kaiju")
+        self._pass(1)
+        self.assertEqual(self.log, [])   # 확실해질 때까지 보여 주던 가사를 유지
+        self._pass(12, pos=15)
+        self.assertEqual(self.log, [("이름", "Kaiju", 200.0)])
+        self._pass(10)
+        self._pass(1, title="怪獣")      # 다시 돌아와도 같은 곡
+        self._pass(5, pos=31)
+        self.assertEqual(self.log[1:], [("이름", "怪獣", 200.0)])
+
+    def test_renamed_without_new_position(self):
+        """플레이어가 위치를 새로 알려 주지 않아도 길이가 계속 같으면 같은 곡"""
+        self._pass(2, title="Kaiju")
+        self._pass(21)
+        self.assertEqual(self.log, [("이름", "Kaiju", 200.0)])
+
+    def test_next_song_of_same_artist(self):
+        """같은 가수의 다음 곡. 제목과 길이 중 무엇이 먼저 오든 새 곡이고, 길이도 새 곡의 것"""
+        self._pass(60, title="Idol")
+        self.assertEqual(self.log, [])
+        self._pass(0.3, pos=0, end=150.0)
+        self.assertEqual(self.log, [("곡", "Idol")])
+        self.assertEqual(self.worker._track.duration, 150.0)
+
+        self._pass(60, pos=0, end=180.0)
+        self._pass(0.3, title="夜")
+        self.assertEqual(self.log[1:], [("곡", "夜")])
+        self.assertEqual(self.worker._track.duration, 180.0)
+
+    def test_not_a_rename(self):
+        """이름만 바뀐 것일 수 없으면 기다리지 않음"""
+        artist = "x"
+
+        async def _props():
+            return SimpleNamespace(title=self.session.title, artist=artist, album_title="", thumbnail=None)
+
+        self.session.try_get_media_properties_async = _props
+        self._pass(60, title="怪物")   # 같은 언어의 다른 제목
+        self._pass(60, pos=1, end=190.0)
+        artist = "y"
+        self._pass(30, title="Idol")   # 다른 가수
+        self._pass(1, pos=188, end=190.0)
+        self._pass(0, title="夜")      # 곡이 끝날 무렵
+        self.assertEqual(self.log, [("곡", "怪物"), ("곡", "Idol"), ("곡", "夜")])
 
 
 class ReadingTest(GsmtcCase):

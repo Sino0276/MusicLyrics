@@ -33,6 +33,10 @@ class MainWindowHost:
     def is_visible(self) -> bool:
         return self._window is not None and self._window.isVisible()
 
+    def shows_lyrics(self) -> bool:
+        """재생 중 화면이 보이는지"""
+        return self._window is not None and self._window.shows_lyrics()
+
     def window(self) -> MainWindow:
         """관리 창. 아직 없으면 만들고 그동안 온 정보를 넘김"""
         if self._window is None:
@@ -96,6 +100,9 @@ class MainWindowHost:
 
     def set_can_undo_sync(self, enabled: bool):
         self._tell("set_can_undo_sync", enabled)
+
+    def flash_status(self, message: str):
+        self._tell("flash_status", message)
 
     def refresh_library(self, message: str):
         self._tell("refresh_library", message)

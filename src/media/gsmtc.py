@@ -15,6 +15,7 @@ from src.log import describe
 
 from .base import TrackInfo
 from .position import PositionTracker
+from .rename import RenameWatch, Verdict
 from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
 
 log = logging.getLogger(__name__)
@@ -96,13 +97,15 @@ class GsmtcWorker(QObject):
     """GSMTC 이벤트를 수신해 Qt Signal로 전달하는 워커"""
 
     track_changed = Signal(object)    # TrackInfo
+    track_renamed = Signal(object)    # 재생 중인 곡의 이름만 바뀜. 새 이름의 TrackInfo
     playback_changed = Signal(bool)   # is_playing
     thumbnail_ready = Signal(bytes)   # PNG/JPEG bytes
     service_changed = Signal(str)     # 따라가는 서비스 (service_filter 상수)
     media_blocked = Signal()          # 허용되지 않은 재생만 남음
     seek_failed = Signal()            # 재생 위치를 옮기지 못함
 
-    def __init__(self, allowed_services: Iterable[str] = DEFAULT_ALLOWED):
+    def __init__(self, allowed_services: Iterable[str] = DEFAULT_ALLOWED,
+                 is_known_song: Callable[[str, str], bool] = lambda _title, _artist: False):
         super().__init__()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._running = False
@@ -116,13 +119,14 @@ class GsmtcWorker(QObject):
         self._track: Optional[TrackInfo] = None
         self._timeline_end = 0.0    # 마지막으로 받은 길이
         self._previous_end = 0.0    # 직전 곡의 길이
+        self._rename = RenameWatch()
 
         # 현재 연결된 세션 토큰 (정리용)
         self._session = None
         self._session_tokens: list = []
 
         # 허용 서비스 판정 상태
-        self._filter = ServiceFilter(allowed_services)
+        self._filter = ServiceFilter(allowed_services, is_known_song=is_known_song)
         self._sessions: list[_Watched] = []
         self._sessions_dirty = True
         self._props_dirty = False
@@ -328,9 +332,15 @@ class GsmtcWorker(QObject):
         """선택한 세션에 연결하고, 곡이 바뀌었으면 알림"""
         self._blocked = False
         new_track = cand.key != self._track_key
+        if new_track and self._track and cand.session is self._session and self._is_renamed(cand):
+            return
         if new_track:
             self._track = None
-            self._previous_end = self._timeline_end if cand.session is self._session else 0.0
+            is_same_session = cand.session is self._session
+            self._previous_end = (self._rename.finished_end() or self._timeline_end) if is_same_session else 0.0
+            self._rename.start(cand.props.title or "", cand.props.artist or "", self._previous_end)
+            if is_same_session:
+                self._rename.timeline(self._timeline_end, None)   # 새 곡의 길이가 제목보다 먼저 왔을 수 있음
         if cand.session is not self._session:
             self._detach_session()
             if new_track:
@@ -349,6 +359,19 @@ class GsmtcWorker(QObject):
             self._service = cand.service
             self.service_changed.emit(cand.service)
 
+    def _is_renamed(self, cand) -> bool:
+        """재생 중인 곡의 이름만 바뀌었으면 알림. 아직 알 수 없을 때도 True를 반환해 보여 주던 가사를 유지"""
+        self._fetch_timeline(cand.session)
+        verdict = self._rename.check(cand.props.title or "", cand.props.artist or "", self.get_position())
+        if verdict is Verdict.RENAMED:
+            log.info("재생 중인 곡의 이름만 바뀌어 같은 곡으로 이어 감")
+            self._track_key = cand.key
+            self._props_dirty = False
+            self._track = TrackInfo(cand.props.title, cand.props.artist, cand.props.album_title or "",
+                                    self._track.duration)
+            self.track_renamed.emit(self._track)
+        return verdict is not Verdict.NEW_SONG
+
     def _attach_session(self, session):
         """세션 이벤트 핸들러 등록"""
         self._session = session
@@ -360,6 +383,8 @@ class GsmtcWorker(QObject):
 
         def _timeline_changed(s, _a):
             self._fetch_timeline(s)
+            if self._rename.is_waiting():
+                self._request_refresh()   # 다음 곡이면 바로 알 수 있게 함
 
         def _playback_changed(s, _a):
             self._fetch_playback(s)
@@ -429,7 +454,9 @@ class GsmtcWorker(QObject):
             updated = None
         self._tracker.update(pos, end, updated)
         self._timeline_end = end
-        self._fill_duration(end)
+        self._rename.timeline(end, updated)
+        if not self._rename.is_waiting():   # 다음 곡의 길이일 수 있음
+            self._fill_duration(end)
 
     async def _seek(self, seconds: float):
         """재생 위치를 옮기고 결과를 확인. 그사이 곡이 바뀌었으면 실패를 알리지 않음"""

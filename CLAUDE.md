@@ -54,6 +54,7 @@ src/
 │   ├── base.py              # TrackInfo dataclass
 │   ├── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
 │   ├── position.py          # PositionTracker: 재생 위치 추정 + 잘못된 위치 통지 무시
+│   ├── rename.py            # RenameWatch: 재생 중에 곡의 이름만 바뀌었는지, 다음 곡인지 구분
 │   └── service_filter.py    # ServiceFilter: 재생 서비스 판별(앱 ID/창 제목 대조) + 허용 목록 적용
 ├── lyrics/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
@@ -123,6 +124,7 @@ tests/                       # 자동 테스트 (표준 unittest). __init__.py�
 ```
 GsmtcWorker(QThread)
   track_changed  →  AppController._on_track_changed  →  LyricsFetcher.fetch_async
+  track_renamed  →  AppController._on_track_renamed  (같은 곡으로 기억하고 가사 유지)
   thumbnail_ready →  MainWindowHost.set_thumbnail → MainWindow
 
 LyricsFetcher(ThreadPool)
@@ -141,6 +143,9 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **처음 보는 브라우저**: 앱 ID가 `_BROWSER_APP_ID`에 없어도 유튜브·유튜브 뮤직 창에 같은 제목이 있으면 그 서비스로 보고, 없으면 기타. Dia·Arc(`TheBrowserCompany`)는 창 종류가 알려지지 않아 창을 띄운 프로세스의 앱 ID로 찾음(`_packaged_windows`). 판별 결과는 앱 ID별로 한 번씩 `app.log`에 남음(제목은 남기지 않음). 일시정지 중이거나 판정을 기다리는 동안은 기록하지 않으므로, `unknown`은 재생 중에 끝내 구분하지 못했다는 뜻
 - **클릭 투과**: `Qt.WindowTransparentForInput` 플래그 토글. 비활성 시 드래그 이동 가능
 - **화면 구성이 바뀔 때**: `overlay.x, y`는 사용자가 정한 자리로, 직접 끌거나 모니터를 고를 때만 저장. 해상도가 낮아지거나 모니터를 빼서 보이지 않으면 창만 보이는 곳으로 옮기고(`LyricsOverlay._visible_place`) 설정은 그대로 두어, 화면이 돌아오면 정한 자리로 복귀. 일부러 화면 끝에 걸쳐 둔 창은 옮기지 않음. 지금 실제 자리가 필요하면 설정 대신 `AppController.overlay_area()` 사용
+- **재생 중에 바뀐 곡명**: 유튜브 뮤직은 시작한 지 2~10초 안에 제목을 다른 언어로 바꾸기도 함(`怪獣` → `Kaiju`). 가수가 같고 제목의 문자 종류가 다르면 `RenameWatch`가 곡 길이가 그대로인지 확인하고, 결론이 날 때까지(길면 20초) 보여 주던 가사를 유지. 같은 곡이면 `config.track_names`(다른 이름 → 저장한 식별자)에 기억해, 다음부터 `TrackInfo.track_id()`가 저장한 식별자를 반환. 새 이름 쪽에만 직접 고른 가사나 싱크가 있으면 그쪽을 쓰고, 양쪽 모두 있으면 합치지 않음. 지금 이름으로 만든 식별자가 필요하면 `name_id()` 사용
+- **멈춘 채로 앱을 켰을 때**: 멈춘 유튜브 뮤직은 창 제목에 곡명이 없음. 앱을 켠 뒤 아무것도 재생되지 않은 동안에만, 전에 가사를 저장한 곡이거나 유튜브 창이 없으면 유튜브 뮤직으로 봄(`ServiceFilter._was_playing_music`). 재생하면 창 제목으로 다시 판별
+- **가사를 볼 곳이 없으면 검색하지 않음**: 오버레이가 꺼져 있고 재생 중 화면도 보이지 않을 때(`AppController._are_lyrics_shown`). 미룬 검색(`_search_skipped`)은 둘 중 하나가 보이면 시작
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원. `reset_offset`은 저장한 값을 지워 기본 오프셋으로 되돌림
 - **줄을 눌러 노래 옮기기**: 재생 중 화면에서 줄을 한 번 누르면 노래를 그 줄로 옮김(`AppController.seek_to_line` → `GsmtcWorker.seek`). 유튜브는 광고 중에 요청을 무시하면서도 성공했다고 답하므로 `_change_position`이 위치가 정말 바뀌었는지 확인하고, 아니면 `seek_failed`로 안내. 한 번인지 두 번인지는 `LyricsView`가 0.3초(`_CLICK_WAIT_MS`) 기다려 정함. 기다리지 않으면 더블클릭으로 싱크를 맞출 때 노래가 먼저 움직임
 - **줄을 더블클릭해 싱크 맞추기**: 재생 중 화면에서 두 번 누른 줄이 처음 누른 순간에 시작하도록 오프셋을 정함(`AppController.sync_to_line`). `LyricsView.load(pick_lines=True)`로 띄운 가사만 누를 수 있고 오버레이는 창을 끌어야 하므로 제외. 싱크 되돌리기는 한 단계만 가능하며, 가사가 바뀌거나 다른 방법으로 오프셋을 바꾸면 감춤. 커버마다 어긋난 정도가 다르므로 같은 가사라도 오프셋은 공유하지 않음
@@ -202,7 +207,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **도움말**: 사용법이 바뀌면 `help_*` 문구(3개 언어)도 함께 고칠 것
 - **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음
 - **관리 창은 처음 열 때 만듦**: 앱 코드는 `MainWindow`를 직접 부르지 않고 `MainWindowHost`를 거침. 창에 새 정보를 전달할 때는 창이 없어도 기억해야 하면 `_keep`(필요 없어지는 이전 것은 `replaces`), 아니면 `_tell`로 메서드를 추가하고 `WindowNotOpenedTest`에 상황을 추가. 다른 화면에도 필요한 일(테마 색 정하기 등)은 관리 창이 아니라 `AppController`에 둘 것
-- **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄
+- **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄. 재생 중 화면의 상태 줄에 잠시만 보일 안내는 `set_status` 대신 `flash_status`
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
 - **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `src/version.py` 두 곳(다르면 테스트 실패)
 - **설치 파일**: `packaging/installer.iss`(Inno Setup 6, UTF-8 BOM 필요). 관리자 권한 없이 `%LOCALAPPDATA%\Programs\LyricsOverlay`에 설치. `AppId`를 바꾸면 기존 설치를 덮어쓰지 못하므로 바꾸지 말 것. 파일을 바꾸거나 지우기 전에 설치된 앱을 `--quit`으로 실행해 실행 중인 앱이 설정을 저장하고 끝나게 함(어느 폴더의 앱이든 끝남). 제거할 때 자동 실행은 그 폴더의 앱을 가리킬 때만 지우고, `~/.lyrics_overlay`는 남김
