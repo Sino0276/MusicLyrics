@@ -13,12 +13,14 @@ from src.lyrics.lrc_parser import parse_lrc, sync_quality
 from src.lyrics.matching import Candidate, GuessMatcher, TrackMatcher, same_lyrics
 from src.lyrics.race import run_in_background
 from src.lyrics.romaji import is_japanese_version, is_romaji
+from src.version import REPO, VERSION
 
 log = logging.getLogger(__name__)
 
 _BASE = "https://lrclib.net/api"
 _SESSION = requests.Session()
-_SESSION.headers["User-Agent"] = "LyricsOverlay/0.1 (github.com/example/lyrics-overlay)"
+# 서버 운영자가 어떤 앱인지 알 수 있게 함
+_SESSION.headers["User-Agent"] = f"LyricsOverlay/{VERSION} (https://github.com/{REPO})"
 _TIMEOUT = 8
 _MIN_SAME_SONGS = 3    # 제목이 같은 노래가 하나뿐이라고 볼 최소 등록 수
 _JAPANESE_WAIT = 2.0   # 로마자 가사를 찾은 뒤 일본어 가사를 더 찾아보는 시간 (초)

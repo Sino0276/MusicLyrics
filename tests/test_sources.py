@@ -1,7 +1,6 @@
 """가사 소스 — 실제 라이브러리에 가짜 서버 응답을 연결해 확인"""
 import json
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 import requests
@@ -10,10 +9,9 @@ from src.config import LyricsConfig
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.availability import Server, SourceUnavailable
 from src.lyrics.fetcher import LyricsFetcher
-from src.lyrics.matching import TrackMatcher
-from src.lyrics.sources import netease
+from src.lyrics.sources import lrclib, netease
 from src.media.base import TrackInfo
-from tests import TEMP
+from src.version import REPO, VERSION
 from tests.support import CacheCase, wake_servers
 
 
@@ -137,6 +135,13 @@ class SearchTest(ServerCase):
         self.servers.lrclib = [lrclib_item("Kenshi Yonezu", "LADY", ENGLISH, 244),
                                lrclib_item("Kenshi Yonezu", "LADY", JAPANESE, 207)]
         self.assertEqual(self._search("Kenshi Yonezu", "LADY", 207), ("lrclib", JAPANESE))
+
+
+class IdentityTest(unittest.TestCase):
+    def test_lrclib_knows_the_app(self):
+        """LRCLIB에 앱의 버전과 실제 저장소 주소를 알림"""
+        agent = lrclib._SESSION.headers["User-Agent"]
+        self.assertEqual(agent, f"LyricsOverlay/{VERSION} (https://github.com/{REPO})")
 
 
 class RefusalTest(ServerCase):

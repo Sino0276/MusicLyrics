@@ -50,7 +50,7 @@ src/
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
 ├── history.py               # SettingsHistory: 설정 되돌리기 (전체를 비교해 바뀐 항목만 기록)
 ├── backup.py                # 고른 가사·싱크·내 테마를 파일로 내보내고 불러옴
-├── version.py               # VERSION: 앱의 버전
+├── version.py               # VERSION: 앱의 버전, REPO: 깃허브 저장소 (업데이트 확인과 LRCLIB에 알리는 주소)
 ├── updater.py               # Updater: 새 버전 확인, 설치 파일을 받아 확인하고 실행
 ├── media/
 │   ├── base.py              # TrackInfo dataclass

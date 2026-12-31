@@ -22,13 +22,12 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from src import config
 from src.log import describe
-from src.version import VERSION
+from src.version import REPO, VERSION
 
 log = logging.getLogger(__name__)
 
-_REPO = "Sino0276/MusicLyrics"
-_API = f"https://api.github.com/repos/{_REPO}/releases/latest"
-_PAGES = f"https://github.com/{_REPO}/releases/"   # 이 주소로 시작하는 파일과 페이지만 사용
+_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+_PAGES = f"https://github.com/{REPO}/releases/"   # 이 주소로 시작하는 파일과 페이지만 사용
 
 _FIRST_CHECK_MS = 30_000        # 앱을 켠 직후의 가사 검색을 방해하지 않게 함
 _TICK_MS = 3600_000             # 확인할 때가 됐는지 보는 간격. 인터넷이 안 됐으면 이때 다시 확인
