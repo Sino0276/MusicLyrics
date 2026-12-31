@@ -535,6 +535,14 @@ class AppTest(AppCase):
         self.app._on_refetched(track_id, "not_found")
         self.notify.assert_called_once()
 
+    def test_repaired_lyrics_file_is_reported(self):
+        """검색 스레드에서 저장 파일을 되살려도 멈추지 않고, 관리 창이 닫혀 있어도 알림"""
+        with cache._lock:   # 저장 파일을 쓰는 도중에 알림
+            cache.on_repaired(12)
+            self.notify.assert_not_called()
+        QCoreApplication.processEvents()
+        self.notify.assert_called_once_with(tr("cache_repaired", n=12))
+
     def test_tray_switches(self):
         """트레이 메뉴의 스위치는 지금 상태를 보여 주고, 누르면 보이는 상태의 반대로 바뀜"""
         tray, cfg = self.app._tray, self.config.overlay

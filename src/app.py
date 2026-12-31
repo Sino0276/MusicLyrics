@@ -8,10 +8,10 @@
 import logging
 import os
 
-from PySide6.QtCore import QObject, QRect, QThread, QTimer
+from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from src import log
+from src import backup, log
 from src.history import SettingsHistory
 from src.i18n import I18n, tr
 
@@ -47,6 +47,8 @@ _RETRY_SEC = (30, 60, 120, 300)
 
 
 class AppController(QObject):
+    _cache_repaired = Signal(int)   # 깨진 가사 저장 파일을 되살림 (곡 수). 검색 스레드에서도 보냄
+
     def __init__(self, config: AppConfig):
         super().__init__()
         self._cfg = config
@@ -102,6 +104,9 @@ class AppController(QObject):
         self._wire_signals()
 
     def _wire_signals(self):
+        # 저장 파일을 쓰는 도중에 부르므로, 그 일이 끝난 뒤에 처리하게 함
+        self._cache_repaired.connect(self._on_cache_repaired, Qt.QueuedConnection)
+        lyric_cache.on_repaired = self._cache_repaired.emit
         self._gsmtc.track_changed.connect(self._on_track_changed)
         self._gsmtc.playback_changed.connect(self._on_playback_changed)
         self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
@@ -220,6 +225,12 @@ class AppController(QObject):
         self._overlay.set_idle()
         self._main_window.set_service_warning(False)
         self._main_window.clear_now_playing(tr("status_service_blocked"))
+
+    def _on_cache_repaired(self, count: int):
+        """저장된 가사 파일이 깨져 되살렸음을 알림"""
+        message = tr("cache_repaired", n=count)
+        self._main_window.refresh_library(message)
+        self._tray.notify(message)
 
     def _on_thumbnail(self, data: bytes):
         self._main_window.set_thumbnail(data)
@@ -708,6 +719,15 @@ class AppController(QObject):
             self._forget_offset(track_id)
         self._fetcher.announce(track_id, source, lrc_text, plain_text)
         self._report(track_id, "picker_saved", "notice_picked")
+
+    def import_backup(self, content: backup.Backup):
+        """설정에서 호출 — 백업의 가사, 싱크, 내 테마를 더하고 재생 중인 곡과 화면에 반영"""
+        touched = backup.apply(content, self._cfg)
+        self.apply_overlay_style()   # 테마 목록을 다시 표시하고 저장
+        track_id = self._current_track_id
+        saved = lyric_cache.get(track_id) if track_id in touched else None
+        if saved:
+            self._fetcher.announce(track_id, saved["source"], saved["lrc_text"], saved["plain_text"])
 
     def _track_for(self, track_id: str) -> TrackInfo:
         """재생 중인 곡이면 그 정보를, 아니면 저장된 식별자로 만든 정보를 반환"""

@@ -47,6 +47,7 @@ src/
 ├── protect.py               # API 키 암호화 (Windows DPAPI)
 ├── config.py                # AppConfig dataclass + JSON 영속화 (load_config/save_config)
 ├── history.py               # SettingsHistory: 설정 되돌리기 (전체를 비교해 바뀐 항목만 기록)
+├── backup.py                # 고른 가사·싱크·내 테마를 파일로 내보내고 불러옴
 ├── media/
 │   ├── base.py              # TrackInfo dataclass
 │   ├── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
@@ -58,6 +59,7 @@ src/
 │   ├── matching.py          # TrackMatcher: 검색 후보가 재생 중인 곡인지 판정 (모든 소스 공유)
 │   ├── song_guess.py        # 영상 제목에 묻힌 곡명 추정 (첫 검색이 실패했을 때의 재검색용)
 │   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
+│   ├── cache_file.py        # 저장 파일 열기(표 만들기, 온전한지 확인, 하루 한 번 사본), 깨진 파일 되살리기
 │   ├── pronounce.py         # 발음 표기 (일본어→한글/로마자, 중국어→한글/병음)
 │   ├── kana_romaji.py       # 가타카나 → 로마자 (헵번식)
 │   ├── chinese_hangul.py    # 중국어 → 한글 (외래어 표기법)
@@ -108,6 +110,7 @@ src/
     ├── menu.py              # PopupMenu: 관리 창과 같은 모양의 메뉴 (트레이·보관함 공용)
     ├── tray.py              # SystemTray: 트레이 아이콘 + 컨텍스트 메뉴
     ├── hotkeys.py           # HotkeyManager: Windows(RegisterHotKey)에 전역 단축키 등록·변경
+    ├── backup_card.py       # BackupCard: 설정의 백업 내보내기·불러오기
     └── hotkey_card.py       # HotkeyCard: 설정에서 키를 눌러 단축키 바꾸기
 tests/                       # 자동 테스트 (표준 unittest). __init__.py가 설정·캐시 경로를 임시 폴더로 바꾸고 접속을 차단
 ```
@@ -145,6 +148,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **원곡 가수를 알 수 없는 커버**: `유령도쿄／Cover`처럼 번역한 제목만 있으면, 그 제목으로 lrclib에 등록된 노래가 하나뿐일 때만(3개 이상 등록되고 가사가 모두 같은 노래) 채택(`LrclibSearch.search_only_song`). `appetite`처럼 짧거나 같은 제목의 다른 노래가 있으면 찾지 않음
 - **풀린 글자**: 맥에서 만든 제목은 한글이 자음과 모음으로 풀려 있어(NFD) 서버가 찾지 못하므로 검색할 때 `normalizer.compose`로 합침. `track_id`는 저장된 가사와 연결이 끊기지 않도록 원래 글자를 그대로 사용
 - **가사 직접 고르기**: 고른 가사는 캐시에 `chosen=1`로 저장되어 자동 검색이 덮어쓰지 않음(`cache.put`은 건너뛰고 `cache.replace`만 바꿈). 가사 내용이 바뀌면 번역과 트랙 오프셋을 초기화. 재검색은 새 가사를 찾았을 때만 기존 가사를 바꿈
+- **깨진 저장 파일**: 열 때 `quick_check`로 확인하고 하루에 한 번 `cache.backup.db`를 만듦. 깨졌으면 `cache.broken.db`로 옮기고, 읽히는 내용에 사본의 내용을 더해 새로 만든 뒤 트레이로 알림(`cache_file.repair`). 잠김이나 디스크 부족은 파일을 바꾸지 않음(`is_broken`). `cache.py`에서 데이터베이스를 쓰는 함수에는 `@_locked`를 붙이고 그 안에서 다른 `@_locked` 함수를 부르지 말 것(멈춤). 열을 추가하면 `_DDL`과 `_ADDED_COLUMNS`에 함께 추가
 - **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외
 - **옛 가사 다시 확인**: 엉뚱한 곡을 받아들이던 판정 규칙을 고치면 `matching.RULES_VERSION`을 올릴 것. 이전 버전으로 저장한 싱크 가사는 재생할 때 배경에서 다시 검색해 **다른 노래의 가사였을 때만** 교체(`LyricsFetcher._recheck`, `same_lyrics`). 새 가사의 가수를 확인하지 못했으면 교체하지 않음. 같은 노래면 번역과 오프셋을 유지하도록 그대로 두고 다시 확인하지 않음. 찾지 못했거나 새 가사만 로마자·영어라 비교할 수 없으면 그대로 두고 7일 뒤 재시도. 곡 길이를 모르면 확인하지 않음
 - **일본어 가사를 로마자보다 우선**: 고른 가사가 로마자면(`romaji.is_romaji`) 같은 노래의 일본어 가사를 lrclib에서 더 찾고(`LrclibSearch._in_japanese`, 최대 2초), 다른 소스의 일본어 가사도 기다림(`race.py`). 같은 노래인지는 가나 부분의 소리로 확인하므로 가수·제목 표기가 달라도 되지만, 곡 길이는 로마자 가사만큼 맞아야 함. 로마자로 저장된 곡은 재생할 때 확인하고(이후 7일마다) 일본어 가사를 찾으면 교체(`_recheck`)
@@ -178,8 +182,9 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
 - **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음
 - **설정 되돌리기**: 설정·테마 화면에서만 Ctrl+Z / Ctrl+Y. 설정 항목을 추가하면 `undo_bar._PLACES`에 넣고(빠지면 테스트 실패), 바꿀 때 실행할 동작이 있으면 `AppController._apply_settings`에도 추가. 되돌린 뒤에는 두 화면을 새로 만들어 값을 표시
+- **백업**: 다시 만들기 어려운 것만 넣음(고른 가사, 싱크, 내 테마). 싱크를 맞춘 곡은 가사가 달라지면 어긋나므로 가사도 함께 넣음. API 키와 창 위치는 넣지 않음. 불러온 파일은 믿을 수 없으므로 `backup.read`에서 형식을 확인할 것. 자동으로 찾은 가사는 이 PC에서 직접 정한 가사를 덮지 않음
 - **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
-- **작은 창**: `QMessageBox`·`QInputDialog`·`QColorDialog` 대신 `dialogs.confirm`·`dialogs.ask_text`·`color_dialog.pick_color` 사용(폴더 고르기만 Windows 창). 버튼에는 "예" 대신 할 일을 적고, 지우는 일은 `danger=True`(빨간 버튼, Enter를 누르면 취소). 관리 창 없이 열 때는 부모를 None으로 하면 맨 앞에 표시. 테스트에서는 `src.ui.dialogs.confirm` 등을 대신함
+- **작은 창**: `QMessageBox`·`QInputDialog`·`QColorDialog` 대신 `dialogs.confirm`·`dialogs.ask_text`·`color_dialog.pick_color` 사용(폴더와 파일 고르기만 Windows 창). 버튼에는 "예" 대신 할 일을 적고, 지우는 일은 `danger=True`(빨간 버튼, Enter를 누르면 취소). 관리 창 없이 열 때는 부모를 None으로 하면 맨 앞에 표시. 테스트에서는 `src.ui.dialogs.confirm` 등을 대신함
 - **처음 실행 안내**: `welcome_done`이 False면 시작할 때 표시. 설정 파일이 있는데 이 항목이 없으면 기존 사용자이므로 표시하지 않음. 설정은 고르는 즉시 `AppController`로 적용. 옮겨 보는 단계에서만 오버레이의 잠금을 풀고, 넘어가거나 닫거나 앱을 끝내면 다시 잠금(`guide_moving`). 단계 추가는 `welcome._STEPS`
 - **접근성 이름**: 조작할 수 있는 위젯에는 모두 이름이 있어야 함(테스트로 확인). `SectionCard.add_row`는 이름과 식별자를 자동으로 넣음. 창의 버튼은 내용보다 뒤에 읽히게 함(`FormDialog.fit`)
 - **화면을 실제로 눌러 보기**: `.claude/skills/ui-check`의 시험용 앱과 agent-desktop을 사용. 사용자가 켜 둔 앱은 조작하지 말 것
@@ -200,11 +205,13 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **로마자 표기**: `kana_romaji.py`의 표로 직접 변환.
 - **앱 아이콘**: `packaging/app_icon.svg`(16~24px는 `app_icon_small.svg`)를 고친 뒤 `python packaging/make_icon.py`로 `src/ui/icons/app.ico`를 다시 만들 것. 코드에서는 `theme.app_icon()` 사용
 - **소스 추가 확장점**: `LyricsFetcher.search_online`의 `searches` dict에 한 줄 추가하면 병렬 + 싱크 우선 선택이 자동 적용. 후보 선택은 `TrackMatcher`에 맡길 것
+- **로컬 가사 파일의 글자 형식**: `fetcher.read_text`가 UTF-8이 아니면 CP949로 읽음. 파일을 직접 `read_text(encoding="utf-8", errors="ignore")`로 읽으면 옛 한글 파일에서 한글이 사라짐
 
 ### 설정 파일 위치
 
 - `~/.lyrics_overlay/config.json` — 앱 설정
 - `~/.lyrics_overlay/cache.db` — 가사 SQLite 캐시 (번역 포함)
+- `~/.lyrics_overlay/cache.backup.db` — 하루에 한 번 만드는 가사 캐시의 사본 (`cache.broken.db`는 깨져서 옮겨 둔 파일)
 - `~/.lyrics_overlay/app.log` — 오류 기록 (300KB를 넘으면 `app.log.1`로 옮김)
 
 ## 코딩 스타일

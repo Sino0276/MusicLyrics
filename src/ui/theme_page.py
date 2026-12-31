@@ -455,7 +455,9 @@ class ThemePage(CategoryView):
         self.changed.emit()
 
     def refresh(self):
-        """현재 모양을 버튼, 글꼴 칸, 미리 보기에 반영 (트레이에서 바꿨을 때도 호출됨)"""
+        """현재 모양을 버튼, 글꼴 칸, 미리 보기에 반영 (트레이에서 바꾸거나 백업을 불러왔을 때도 호출됨)"""
+        if looks.choices(self._cfg) != self._choices:
+            self._fill_grid()
         for button, chosen in zip(self._theme_buttons(), looks.selected(self._cfg, self._choices)):
             button.setChecked(chosen)
         self._cmb_font.select(self._cfg.font_family)

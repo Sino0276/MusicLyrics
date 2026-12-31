@@ -4,6 +4,7 @@
 싱크 가사가 여럿이면 source_priority 순서로, 하나도 없으면 plain 가사를 사용한다.
 가사가 없는 곡도 캐시에 저장해 재시도를 줄인다. 서버가 답하지 못한 검색은 저장하지 않는다.
 """
+import codecs
 import logging
 import re
 import time
@@ -46,6 +47,19 @@ UNAVAILABLE = "unavailable"   # 서버가 답하지 못함
 def _is_settled(result: dict) -> bool:
     """다시 확인하지 않아도 되는 결과인지. 답하지 못한 서버가 있었으면 가수까지 확인한 싱크 가사만 인정"""
     return not result.get("interrupted") or bool(result.get("lrc_text") and result.get("verified", True))
+
+
+def read_text(path: Path) -> str:
+    """가사 파일을 읽음. UTF-8이 아니면 옛 Windows 프로그램이 쓰던 한글 형식(CP949)으로 봄"""
+    data = path.read_bytes()
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):   # 메모장의 "유니코드"
+        return data.decode("utf-16", errors="replace")
+    for encoding in ("utf-8-sig", "cp949"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="ignore")   # 몇 글자만 깨진 파일
 
 
 class LyricsFetcher(QObject):
@@ -354,7 +368,7 @@ class LyricsFetcher(QObject):
         ]
         for path in candidates:
             if path.exists():
-                text = path.read_text(encoding="utf-8", errors="ignore")
+                text = read_text(path)
                 if path.suffix == ".lrc":
                     return text, None
                 return None, text

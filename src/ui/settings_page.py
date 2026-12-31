@@ -16,6 +16,7 @@ from src.config import AppConfig, set_startup_registry
 from src.i18n import LANGUAGES, I18n, tr
 from src.media.service_filter import SERVICES
 from src.ui import theme
+from src.ui.backup_card import BackupCard
 from src.ui.category_view import CategoryView
 from src.ui.hotkey_card import HotkeyCard
 from src.ui.icons import paint_icon
@@ -75,7 +76,7 @@ class SettingsPage(CategoryView):
     # ── 일반 ─────────────────────────────────────────────────────────────
 
     def _build_general(self) -> list[SectionCard]:
-        """언어, 시작과 종료, 오류 기록"""
+        """언어, 시작과 종료, 오류 기록, 백업"""
         card = SectionCard()
         self._cmb_lang = QComboBox()
         self._cmb_lang.setFixedWidth(_FIELD_WIDTH)
@@ -94,7 +95,10 @@ class SettingsPage(CategoryView):
         if self._ctrl:
             btn_log.clicked.connect(self._ctrl.open_log)
         card.add_row(tr("error_log"), btn_log)
-        return [card]
+        self._backup = BackupCard(self._cfg)
+        if self._ctrl:
+            self._backup.imported.connect(self._ctrl.import_backup)
+        return [card, self._backup]
 
     @staticmethod
     def _add_toggle(card: SectionCard, label: str, checked: bool, handler: Callable[[bool], None],

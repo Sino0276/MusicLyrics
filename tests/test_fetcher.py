@@ -1,5 +1,6 @@
 """여러 소스 동시 검색의 선택 규칙과 대기 시간, 결과 알림 (네트워크 없음)"""
 import time
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
@@ -414,3 +415,24 @@ class NotificationTest(FetcherCase):
         self.config.use_local_folder, self.config.local_folder = True, str(folder)
         self.assertEqual(self._fetch(), "lyrics_ready")
         self.assertEqual(cache.get("a::곡")["source"], "local")
+
+
+class ReadTextTest(unittest.TestCase):
+    """로컬 가사 파일의 글자 형식"""
+
+    def test_encodings(self):
+        """옛 한글 형식(CP949)의 파일에서 한글이 사라지던 문제"""
+        path, text = TEMP / "encoding.lrc", "[00:01.00]새벽 산책 똠방각하\n[00:05.00]Paper 夜の観覧車"
+        korean = text.replace("夜の観覧車", "")
+        for encoding, written in [("cp949", korean), ("euc-kr", "[00:01.00]새벽 산책"), ("utf-8", text),
+                                  ("utf-8-sig", text), ("utf-16", text), ("ascii", "[00:01.00]Paper")]:
+            with self.subTest(encoding):
+                path.write_bytes(written.encode(encoding))
+                self.assertEqual(fetcher_module.read_text(path), written)
+
+    def test_partly_broken_utf8(self):
+        """몇 글자만 깨진 UTF-8 파일을 다른 형식으로 잘못 읽지 않음"""
+        path = TEMP / "encoding.lrc"
+        path.write_bytes("[00:01.00]새벽 산책".encode() + b"\xec\xff" + "\n[00:05.00]첫눈 오는 거리".encode())
+        self.assertEqual(fetcher_module.read_text(path), "[00:01.00]새벽 산책\n[00:05.00]첫눈 오는 거리")
+
