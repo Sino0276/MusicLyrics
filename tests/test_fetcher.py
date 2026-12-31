@@ -32,34 +32,32 @@ def plain(name):
 
 # (설명, {소스: (응답까지 초, 결과)}, 기대 결과, 최소 초, 최대 초, 요청하면 안 되는 소스)
 RACES = [
-    ("1순위가 오면 바로", {"netease": (.3, synced("n")), "lrclib": (.1, synced("l")), "musixmatch": (9, None)},
-     ("netease", "n"), .3, .8, ("title", "azlyrics")),
+    ("1순위가 오면 바로", {"netease": (.3, synced("n")), "lrclib": (9, synced("l"))},
+     ("netease", "n"), .3, .8, ("title",)),
     ("1순위가 멈추면 1.5초에 2순위", {"netease": (9, synced("n")), "lrclib": (.1, synced("l"))},
      ("lrclib", "l"), 1.4, 2.0, ()),
-    ("1순위에 없으면 바로 2순위", {"netease": (.4, None), "lrclib": (.1, synced("l")), "musixmatch": (9, None)},
+    ("1순위에 없으면 바로 2순위", {"netease": (.4, None), "lrclib": (.1, synced("l"))},
      ("lrclib", "l"), .4, .9, ()),
     ("1순위만 느리게 성공", {"netease": (2.5, synced("n"))}, ("netease", "n"), 2.5, 3.1, ()),
     ("싱크 없는 가사는 싱크 가사를 기다림", {"netease": (.8, synced("n")), "lrclib": (.1, plain("p"))},
      ("netease", "n"), .8, 1.3, ("title",)),
-    ("싱크 없는 가사는 3초까지만 기다림", {"lrclib": (.1, plain("p")), "musixmatch": (9, None)},
-     ("lrclib", "p"), 2.9, 3.6, ("title", "azlyrics")),
+    ("싱크 없는 가사는 3초까지만 기다림", {"lrclib": (.1, plain("p")), "netease": (9, None)},
+     ("lrclib", "p"), 2.9, 3.6, ("title",)),
     ("가수까지 같은 가사를 순위보다 우선", {"netease": (0, unverified("n")), "lrclib": (.4, synced("l"))},
      ("lrclib", "l"), .4, .9, ()),
     ("제목만 같은 가사는 1.5초까지 다른 소스를 기다림", {"netease": (0, unverified("n")), "lrclib": (9, synced("l"))},
      ("netease", "n"), 1.4, 2.0, ()),
     ("제목만 같은 가사뿐이면 순위대로", {"netease": (.2, unverified("n")), "lrclib": (0, unverified("l"))},
      ("netease", "n"), .2, .7, ()),
-    ("재검색은 lrclib 실패 직후 시작", {"netease": (.7, None), "lrclib": (.2, None), "title": (.3, synced("t")),
-                              "musixmatch": (.9, None)}, ("lrclib", "t"), .9, 1.4, ("azlyrics",)),
+    ("재검색은 lrclib 실패 직후 시작", {"netease": (.9, None), "lrclib": (.2, None), "title": (.3, synced("t"))},
+     ("lrclib", "t"), .9, 1.4, ()),
     ("재검색보다 정식 소스 우선", {"netease": (.9, synced("n")), "title": (.1, synced("t"))},
      ("netease", "n"), .9, 1.4, ()),
-    ("모두 실패한 뒤에만 azlyrics", {"azlyrics": (.2, plain("z")), "netease": (.3, None)},
-     ("azlyrics", "z"), .5, 1.0, ()),
     ("오류는 실패로 처리", {"netease": (.1, RuntimeError), "lrclib": (.1, RuntimeError)}, None, .1, .8, ()),
     ("응답이 없으면 10초에 포기", {"netease": (14, None)}, "답 없음", 9.9, 10.7, ()),
     ("서버가 답하지 못해도 다른 결과를 사용", {"netease": (0, SourceUnavailable), "lrclib": (.1, synced("l"))},
      ("lrclib", "l"), .1, .8, ()),
-    ("하나라도 답하지 못하면 가사가 없다고 하지 않음", {"musixmatch": (.1, SourceUnavailable)}, "답 없음", .1, .8, ()),
+    ("하나라도 답하지 못하면 가사가 없다고 하지 않음", {"netease": (.1, SourceUnavailable)}, "답 없음", .1, .8, ()),
 ]
 
 
@@ -103,12 +101,11 @@ class FetcherCase(CacheCase):
         for patcher in (
             mock.patch.object(fetcher_module, "_WARM_UPS", {}),
             mock.patch.object(fetcher_module.lrclib, "LrclibSearch", self.sources.lrclib_search),
-            *(mock.patch.object(getattr(fetcher_module, name), "fetch", self.sources.fetch(name))
-              for name in ("netease", "musixmatch", "azlyrics")),
+            mock.patch.object(fetcher_module.netease, "fetch", self.sources.fetch("netease")),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.config = LyricsConfig(source_priority=["netease", "lrclib", "musixmatch", "azlyrics"])
+        self.config = LyricsConfig(source_priority=["netease", "lrclib"])
         self.fetcher = LyricsFetcher(self.config)
         self.addCleanup(self.fetcher.shutdown)
 

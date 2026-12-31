@@ -27,13 +27,12 @@ from src.lyrics.normalizer import (
 )
 from src.lyrics.race import SearchRace, run_in_background
 from src.lyrics.romaji import is_japanese_version, is_romaji
-from src.lyrics.sources import lrclib, genius, azlyrics, musixmatch, netease
+from src.lyrics.sources import lrclib, netease
 
 log = logging.getLogger(__name__)
 
 # 검색 전에 미리 준비할 수 있는 소스
-_WARM_UPS = {"netease": netease.warm_up, "lrclib": lrclib.warm_up, "musixmatch": musixmatch.warm_up}
-_LAST_RANK = 1000   # 다른 모든 결과보다 뒤에 두는 순위
+_WARM_UPS = {"netease": netease.warm_up, "lrclib": lrclib.warm_up}
 _RECHECK_SEC = 7 * 24 * 3600   # 저장된 곡에서 더 나은 가사를 찾지 못했을 때 다시 찾아보는 간격
 _DURATION_WAIT_SEC = 10        # 저장된 가사를 다시 확인할 때 곡 길이를 기다리는 시간
 
@@ -226,7 +225,7 @@ class LyricsFetcher(QObject):
         """온라인 소스를 동시에 검색해 (소스, 결과) 반환. 없으면 None.
 
         찾지 못했는데 답하지 못한 서버가 있으면 SourceUnavailable.
-        순위: 설정한 소스 순서 → 제목 속 정보로 재검색 → azlyrics. 싱크 가사를 우선하고,
+        순위: 설정한 소스 순서 → 제목 속 정보로 재검색. 싱크 가사를 우선하고,
         얼마나 기다릴지는 SearchRace가 정한다. fallbacks=False면 주어진 검색어로만 찾는다.
         """
         matcher = TrackMatcher(track)
@@ -234,13 +233,9 @@ class LyricsFetcher(QObject):
         # 새 소스는 여기에 한 줄만 추가하면 병렬 검색과 선택 규칙이 자동 적용됨
         searches = {
             "lrclib": lambda: lrclib_search.fetch(artist, title, track.album, track.duration),
-            "musixmatch": lambda: musixmatch.fetch(artist, title, matcher),
             "netease": lambda: netease.fetch(artist, title, matcher),
-            "genius": lambda: genius.fetch(artist, title, self._cfg.genius_api_key, matcher),
         }
-        priority = self._cfg.source_priority
-        sources = [s for s in priority
-                   if s in searches and (s != "genius" or self._cfg.genius_api_key)]
+        sources = [s for s in self._cfg.source_priority if s in searches]
 
         race = SearchRace(track)
         for rank, source in enumerate(sources):
@@ -255,7 +250,7 @@ class LyricsFetcher(QObject):
 
         retry_after = ["lrclib"] if "lrclib" in sources else sources
         is_cover = extract_cover_source(track.title) is not None
-        retried = tried_azlyrics = not fallbacks
+        retried = not fallbacks
         while True:
             # lrclib에 없으면 다른 소스를 기다리지 않고 바로 재검색.
             # 커버곡은 싱크 없는 가사만 찾았을 때도 원곡의 싱크 가사를 확인
@@ -266,11 +261,6 @@ class LyricsFetcher(QObject):
                 again += self._guess_searches(track, artist, title, lrclib_search, "netease" in sources)
                 for i, (source, search) in enumerate(again):
                     race.start(("fallback", i), source, len(sources) + i, search)
-            # azlyrics는 다른 소스가 모두 실패했을 때만 요청
-            if (not tried_azlyrics and "azlyrics" in priority and not race.is_pending(*sources)
-                    and not race.found_any("lrc_text") and not race.found_any("plain_text")):
-                tried_azlyrics = True
-                race.start("azlyrics", "azlyrics", _LAST_RANK, lambda: azlyrics.fetch(artist, title))
 
             choice = race.choice()
             if choice:

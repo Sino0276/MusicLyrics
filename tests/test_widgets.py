@@ -82,7 +82,10 @@ class WidgetsTest(unittest.TestCase):
         before = card.width()
         for i in range(30):
             card.add_row(str(i), QLabel("값"))
-        QTest.qWait(20)
+        for _ in range(100):   # PC가 바쁘면 배치가 늦어질 수 있음
+            QTest.qWait(20)
+            if scroll.verticalScrollBar().maximum() > 0:
+                break
         self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
         self.assertEqual(card.width(), before)
 

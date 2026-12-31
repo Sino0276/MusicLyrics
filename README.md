@@ -102,12 +102,9 @@ python main.py
 
 | 소스 | 형식 | 비고 |
 |------|------|------|
-| **LRCLIB** | 싱크 | 무료·무인증, 기본 1차 소스 |
-| **Musixmatch** | 싱크 | `syncedlyrics` 경유 |
+| **LRCLIB** | 싱크/plain | 무료·무인증, 기본 1차 소스 |
 | **NetEase** | 싱크 | `syncedlyrics` 경유, 일본·중화권 곡 강점 |
 | **로컬 폴더** | 싱크/plain | 직접 보유한 `.lrc`/`.txt` (UTF-8, 옛 한글 형식 CP949) |
-| **Genius** | plain | API 키 필요 |
-| **AZLyrics** | plain | 최후 수단 (스크래핑) |
 
 소스 우선순위는 설정의 **가사 검색**에서 드래그로 변경할 수 있습니다.
 
@@ -133,7 +130,7 @@ src/
 ├── i18n.py                  # 다국어 처리
 ├── media/                   # GSMTC 음악 감지 (재생 위치 외삽)
 ├── lyrics/                  # 가사 파싱·정규화·캐시·멀티소스 패칭
-│   └── sources/             # lrclib · musixmatch · netease · genius · azlyrics
+│   └── sources/             # lrclib · netease
 ├── sync/                    # 재생 위치 → 가사 라인 매핑 엔진
 └── ui/                      # 오버레이 · 메인 윈도우 · 트레이 · 단축키
 packaging/                   # 실행 파일·설치 파일(build_exe.py)과 앱 아이콘(make_icon.py) 만들기
@@ -145,12 +142,14 @@ packaging/                   # 실행 파일·설치 파일(build_exe.py)과 앱
 
 ## 기술 스택
 
-Python 3.14 · PySide6 · winrt(GSMTC) · requests · beautifulsoup4 · syncedlyrics
+Python 3.14 · PySide6 · winrt(GSMTC) · requests · syncedlyrics
 
 ---
 
 ## 라이선스
 
 글꼴은 길형진의 [프리텐다드](https://github.com/orioncactus/pretendard)를 사용합니다([SIL Open Font License 1.1](src/ui/fonts/LICENSE.txt)).
+
+화면은 [Qt](https://www.qt.io)와 [PySide6](https://doc.qt.io/qtforpython-6/)로 만들었으며 LGPL v3로 사용합니다. 배포판에 든 모든 라이브러리의 라이선스 원문과 소스 주소는 설치 폴더의 `licenses`에 있습니다.
 
 개인 프로젝트입니다. 가사 데이터의 저작권은 각 제공처 및 원저작자에게 있으며, 본 앱은 개인적 용도로만 사용하시기 바랍니다.

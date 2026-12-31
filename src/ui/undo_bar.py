@@ -50,7 +50,6 @@ _PLACES = {
     "overlay.theme.background": Place("themes", "colors", "theme_background_color"),
     "overlay.theme.background_opacity": Place("themes", "colors", "theme_background_opacity"),
     "lyrics.source_priority": Place("settings", "lyrics", "section_sources"),
-    "lyrics.genius_api_key": Place("settings", "lyrics", "genius_api_key"),
     "lyrics.use_local_folder": Place("settings", "lyrics", "use_local_folder"),
     "lyrics.local_folder": Place("settings", "lyrics", "section_local"),
     "lyrics.default_offset_ms": Place("settings", "lyrics", "default_sync_offset"),

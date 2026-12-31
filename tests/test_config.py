@@ -41,10 +41,9 @@ class ConfigTest(unittest.TestCase):
 
     def test_keys_are_encrypted_in_file(self):
         self.cfg.translation.claude_api_key = "한글 key"
-        self.cfg.lyrics.genius_api_key = "genius-key"
         save_config(self.cfg)
         text = config.CONFIG_PATH.read_text(encoding="utf-8")
-        for key in ("test-key", "한글 key", "genius-key"):
+        for key in ("test-key", "한글 key"):
             self.assertNotIn(key, text)
         self.assertEqual(asdict(load_config()), asdict(self.cfg))
 
@@ -121,10 +120,19 @@ class ConfigTest(unittest.TestCase):
             save_config(AppConfig())
         self.assertEqual(asdict(load_config()), asdict(self.cfg))
 
-    def test_new_sources_are_added(self):
-        self._edit(lambda data: data["lyrics"].update(source_priority=["lrclib", "genius"]))
-        self.assertEqual(load_config().lyrics.source_priority,
-                         ["lrclib", "musixmatch", "netease", "genius"])
+    def test_sources_follow_current_version(self):
+        """이제 없는 소스는 빼고, 새로 생긴 소스는 끝에 넣음. 사용자가 정한 순서는 유지"""
+        for saved, expected in (
+            (["lrclib", "netease", "musixmatch", "local", "genius", "azlyrics"], ["lrclib", "netease", "local"]),
+            (["netease", "genius"], ["netease", "lrclib", "local"]),
+            ([], ["lrclib", "local", "netease"]),
+        ):
+            with self.subTest(saved):
+                self._edit(lambda data: data["lyrics"].update(source_priority=saved, genius_api_key="old-key"))
+                loaded = load_config()
+                self.assertEqual(loaded.lyrics.source_priority, expected)
+                save_config(loaded)   # 쓰지 않는 키는 파일에 남기지 않음
+                self.assertNotIn("genius", config.CONFIG_PATH.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

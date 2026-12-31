@@ -19,6 +19,7 @@ _ROW_END = 8
 _SOURCE_NAMES = {
     "lrclib": "LRCLIB",
     "netease": "NetEase",
+    # 이제 검색하지 않지만, 예전에 저장한 곡에 표시
     "musixmatch": "Musixmatch",
     "genius": "Genius",
     "azlyrics": "AZLyrics",

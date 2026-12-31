@@ -349,7 +349,7 @@ class AppTest(AppCase):
         self.assertEqual((self.app._sync.get_offset(), self.config.track_offsets), (200, {"다른::곡": 300}))
         self.assertIn(tr("offset_later", sec="+0.2"), self._overlay_texts())
         # 싱크 없는 가사에서는 이유만 안내
-        self.app._on_plain_ready(track_id, "가사", "genius")
+        self.app._on_plain_ready(track_id, "가사", "lrclib")
         self.app.reset_offset()
         self.assertIn(tr("offset_unavailable"), self._overlay_texts())
 
@@ -426,7 +426,7 @@ class AppTest(AppCase):
         self.assertEqual(page.lbl_status.text(), tr("offset_later", sec="+1.6"))
         # 가사를 바꾸거나 싱크가 없으면 되돌리기와 안내를 감추고, 눌러도 바뀌지 않음
         _click(1)
-        self.app._on_plain_ready(track_id, "첫 줄\n둘째 줄", "genius")
+        self.app._on_plain_ready(track_id, "첫 줄\n둘째 줄", "lrclib")
         _click(1)
         self.assertEqual((_state()[0], page.btn_undo_sync.isHidden(), page._lbl_sync_hint.isHidden()),
                          (1500, True, True))
@@ -806,7 +806,7 @@ class WindowNotOpenedTest(AppCase):
             "아무 일도 없음": lambda: None,
             "번역까지 표시": lambda: (self.app._on_thumbnail(png()), self._lyrics("가", True)),
             "번역 없는 다음 곡": lambda: (self._lyrics("가", True), self.app._on_thumbnail(png()), self._lyrics("나")),
-            "싱크 없는 가사": lambda: self.app._on_plain_ready(self._play("다").track_id(), "첫 줄\n둘째 줄", "genius"),
+            "싱크 없는 가사": lambda: self.app._on_plain_ready(self._play("다").track_id(), "첫 줄\n둘째 줄", "lrclib"),
             "가사 없음": lambda: (self._lyrics("가"), self.app._on_fetch_failed(self._play("라").track_id())),
             "서버가 답하지 않음": lambda: (
                 self._lyrics("가"), self.app._on_fetch_interrupted(self._play("라").track_id())),

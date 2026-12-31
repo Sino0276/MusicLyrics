@@ -16,12 +16,12 @@ from src.lyrics.normalizer import (
     extract_artist_from_title, extract_cover_source, normalize_artist, normalize_title,
 )
 from src.lyrics.race import run_in_background
-from src.lyrics.sources import lrclib, musixmatch, netease
+from src.lyrics.sources import lrclib, netease
 from src.media.base import TrackInfo
 
 log = logging.getLogger(__name__)
 
-SOURCES = {"lrclib": lrclib, "netease": netease, "musixmatch": musixmatch}
+SOURCES = {"lrclib": lrclib, "netease": netease}
 
 Query = tuple[str, str]   # (가수, 제목)
 

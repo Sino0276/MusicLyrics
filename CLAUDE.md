@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 현재 PC에서 재생 중인 음악을 감지해, 화면 위에 **클릭 투과(click-through)·항상 위(always-on-top)** 오버레이로 가사를 음악 흐름에 맞춰 실시간 트래킹하며 표시하는 Windows 전용 데스크톱 앱.
 
-**기술 스택**: Python 3.14 · PySide6 6.11 · winrt 4 (winsdk는 Python 3.13부터 설치 파일이 없어 사용하지 않음) · requests · beautifulsoup4 · syncedlyrics(musixmatch/netease 소스용, 선택적)
+**기술 스택**: Python 3.14 · PySide6 6.11 · winrt 4 (winsdk는 Python 3.13부터 설치 파일이 없어 사용하지 않음) · requests · syncedlyrics(netease 소스용, 선택적)
 
 ## 개발 명령
 
@@ -60,7 +60,7 @@ src/
 │   └── service_filter.py    # ServiceFilter: 재생 서비스 판별(앱 ID/창 제목 대조) + 허용 목록 적용
 ├── lyrics/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
-│   ├── normalizer.py        # 제목/아티스트 정규화, URL slug 생성
+│   ├── normalizer.py        # 제목/아티스트 정규화
 │   ├── matching.py          # TrackMatcher: 검색 후보가 재생 중인 곡인지 판정 (모든 소스 공유)
 │   ├── song_guess.py        # 영상 제목에 묻힌 곡명 추정 (첫 검색이 실패했을 때의 재검색용)
 │   ├── cache.py             # SQLite 가사 캐시 (~/.lyrics_overlay/cache.db)
@@ -79,12 +79,9 @@ src/
 │   ├── availability.py      # SourceUnavailable: 서버가 답하지 못한 검색을 "가사 없음"과 구분, Server: 거절한 서버를 쉬게 함
 │   ├── race.py              # SearchRace: 동시 검색 결과 중 무엇을 언제 보여 줄지 결정 (대기 시간 상수)
 │   └── sources/
-│       ├── _synced.py       # syncedlyrics 공통 헬퍼 (musixmatch/netease 공유, 연결 재사용)
+│       ├── _synced.py       # syncedlyrics 헬퍼 (netease용, 연결 재사용)
 │       ├── lrclib.py        # LRCLIB API (무료, LRC 제공, 1차 소스)
-│       ├── musixmatch.py    # Musixmatch (syncedlyrics 경유, LRC, 간헐적)
-│       ├── netease.py       # NetEase (syncedlyrics 경유, LRC, 일본/중화권 강점)
-│       ├── genius.py        # Genius API (API 키 필요, plain 가사)
-│       └── azlyrics.py      # AZLyrics 스크래퍼 (최후 수단, 1.5s 딜레이)
+│       └── netease.py       # NetEase (syncedlyrics 경유, LRC, 일본/중화권 강점)
 ├── sync/
 │   └── engine.py            # SyncEngine: bisect로 position → LyricState 매핑
 └── ui/
@@ -151,7 +148,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원. `reset_offset`은 저장한 값을 지워 기본 오프셋으로 되돌림
 - **줄을 눌러 노래 옮기기**: 재생 중 화면에서 줄을 한 번 누르면 노래를 그 줄로 옮김(`AppController.seek_to_line` → `GsmtcWorker.seek`). 유튜브는 광고 중에 요청을 무시하면서도 성공했다고 답하므로 `_change_position`이 위치가 정말 바뀌었는지 확인하고, 아니면 `seek_failed`로 안내. 한 번인지 두 번인지는 `LyricsView`가 0.3초(`_CLICK_WAIT_MS`) 기다려 정함. 기다리지 않으면 더블클릭으로 싱크를 맞출 때 노래가 먼저 움직임
 - **줄을 더블클릭해 싱크 맞추기**: 재생 중 화면에서 두 번 누른 줄이 처음 누른 순간에 시작하도록 오프셋을 정함(`AppController.sync_to_line`). `LyricsView.load(pick_lines=True)`로 띄운 가사만 누를 수 있고 오버레이는 창을 끌어야 하므로 제외. 싱크 되돌리기는 한 단계만 가능하며, 가사가 바뀌거나 다른 방법으로 오프셋을 바꾸면 감춤. 커버마다 어긋난 정도가 다르므로 같은 가사라도 오프셋은 공유하지 않음
-- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/musixmatch/netease/genius) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 단, 가수까지 확인한 결과(`TrackMatcher.is_verified` → 결과의 `verified`)가 소스 순서보다 먼저이고, 제목만 같은 결과뿐이면 1.5초까지 나머지 소스를 기다림. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only/추정한 곡명)을 시작하고, 모두 실패하면 azlyrics. 캐시 히트 시 즉시 반환
+- **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/netease) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 단, 가수까지 확인한 결과(`TrackMatcher.is_verified` → 결과의 `verified`)가 소스 순서보다 먼저이고, 제목만 같은 결과뿐이면 1.5초까지 나머지 소스를 기다림. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only/추정한 곡명)을 시작. 캐시 히트 시 즉시 반환
+- **뺀 소스**: Musixmatch·Genius·AZLyrics는 허락 없는 비공개 API나 페이지 긁기로 가사를 가져와 뺐음(Musixmatch는 비슷한 프로그램에 제거를 요구한 적이 있음). 다시 넣지 말 것. 예전에 저장한 곡은 그대로 쓰고, 설정의 순서에서는 `config._update_sources`가 뺌
 - **서버끼리 대조하기**: 한 번 보여 준 가사는 바꾸지 않음(사용자 결정). 가수를 확인하지 못한 싱크 가사는 `SearchRace._confirmed`가 다른 가사와 비교: 서로 다른 서버의 가사가 같으면(곡 길이를 알 때만) 나머지를 기다리지 않고, 가수까지 확인한 싱크 없는 가사와 다른 노래면 싱크 없는 가사를 고름. 한글 제목(커버 제외)인데 일본어 가사면 가수를 확인한 한국어 가사를 1.5초까지 기다림
 - **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리. 가수를 확인하지 못한 후보는 다른 언어로 부른 버전 표시(`Russian ver.` 등, `matching._TRANSLATED`)가 있거나 가사가 러시아어면 거절
 - **한글로 적힌 외국 가수**: 서버는 `아도`로 Ado를 찾지 못하므로, 가수만 한글이고 제목에는 한글이 없는 곡(커버 제외)은 로마자 이름으로도 동시에 검색(`LyricsFetcher._roman_singer`)
@@ -163,7 +161,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외
 - **옛 가사 다시 확인**: 엉뚱한 곡을 받아들이던 판정 규칙을 고치면 `matching.RULES_VERSION`을 올릴 것. 이전 버전으로 저장한 싱크 가사는 재생할 때 배경에서 다시 검색해 **다른 노래의 가사였을 때만** 교체(`LyricsFetcher._recheck`, `same_lyrics`). 새 가사의 가수를 확인하지 못했으면 교체하지 않음. 같은 노래면 번역과 오프셋을 유지하도록 그대로 두고 다시 확인하지 않음. 찾지 못했거나 새 가사만 로마자·영어라 비교할 수 없으면 그대로 두고 7일 뒤 재시도. 곡 길이를 모르면 확인하지 않음
 - **일본어 가사를 로마자보다 우선**: 고른 가사가 로마자면(`romaji.is_romaji`) 같은 노래의 일본어 가사를 lrclib에서 더 찾고(`LrclibSearch._in_japanese`, 최대 2초), 다른 소스의 일본어 가사도 기다림(`race.py`). 같은 노래인지는 가나 부분의 소리로 확인하므로 가수·제목 표기가 달라도 되지만, 곡 길이는 로마자 가사만큼 맞아야 함. 로마자로 저장된 곡은 재생할 때 확인하고(이후 7일마다) 일본어 가사를 찾으면 교체(`_recheck`)
-- **서버가 답하지 못한 검색**: 소스는 연결 끊김·거절(403, 429, 5xx 등)이면 None 대신 `handle_failure(log, 하던 일, e)`로 `SourceUnavailable`을 일으키고, 검색을 이어서 시도할 때는 `or` 대신 `first_found`를 쓸 것. 다른 소스에서도 찾지 못했으면 "가사 없음"으로 저장하지 않고, 재생 중이면 30초·1분·2분·5분(이후 5분마다) 뒤 다시 검색(`AppController._retry_fetch`). azlyrics는 자주 막히는 최후 수단이라 제외
+- **서버가 답하지 못한 검색**: 소스는 연결 끊김·거절(403, 429, 5xx 등)이면 None 대신 `handle_failure(log, 하던 일, e)`로 `SourceUnavailable`을 일으키고, 검색을 이어서 시도할 때는 `or` 대신 `first_found`를 쓸 것. 다른 소스에서도 찾지 못했으면 "가사 없음"으로 저장하지 않고, 재생 중이면 30초·1분·2분·5분(이후 5분마다) 뒤 다시 검색(`AppController._retry_fetch`)
 - **서버 요청 제한**: lrclib과 NetEase는 짧은 시간에 수십 번 요청하면 거절함(429 등). 저장된 곡 전체를 한꺼번에 다시 검색하지 말 것. 검색 규칙을 고친 뒤의 비교는 저장된 응답을 쓰는 `.claude/skills/lyrics-search-tuning/scripts/replay.py`로 할 것
 - **거절한 서버 쉬게 하기**: 소스의 모든 요청은 `SERVER.ask`를 거침. 거절(403, 429, 본문의 거절 코드는 `PermissionError`로 알림)당하면 5분, 이어서 또 거절당하면 10·20·30분 동안 요청하지 않고 바로 `SourceUnavailable(retry_after)`을 일으킴. 연결 끊김과 5xx는 쉬지 않음. 사용자가 직접 시킨 후보 검색은 `by_user=True`로 쉬는 중에도 요청
 - **거절 중에 찾은 가사**: 답하지 못한 서버가 있으면 가수까지 확인한 싱크 가사만 확정하고, 나머지는 `settled=False`로 저장해 10분이 지난 뒤 재생할 때 다시 확인(`cache._PROVISIONAL`). 재검색에서는 저장된 가사가 있으면 바꾸지 않음
@@ -212,6 +210,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄. 재생 중 화면의 상태 줄에 잠시만 보일 안내는 `set_status` 대신 `flash_status`
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
 - **실행 파일 배포**: `packaging/build_exe.py`가 폴더형 exe와 zip을 만듦. 실행 중에 이름으로 불러오는 라이브러리나 데이터 파일을 추가하면 `_COLLECTED`나 `--add-data`에도 추가. 버전은 `pyproject.toml`과 `src/version.py` 두 곳(다르면 테스트 실패)
+- **배포판의 라이선스**: GPL 파일(Qt 가상 키보드, PyInstaller 코드)은 빌드가 빼고, 남아 있으면 `_check`가 멈춤. 라이브러리에 들어 있지 않은 안내문은 `packaging/licenses/<이름>/`에 넣으면 함께 배포됨. PySide6를 올리면 `Qt/third-party.txt`, Python을 올리면 `Python/incorporated-software.txt`, 일본어 사전을 올리면 `sudachidict-core/LEGAL.txt`도 같은 버전의 원문으로 바꿀 것
 - **설치 파일**: `packaging/installer.iss`(Inno Setup 6, UTF-8 BOM 필요). 관리자 권한 없이 `%LOCALAPPDATA%\Programs\LyricsOverlay`에 설치. `AppId`를 바꾸면 기존 설치를 덮어쓰지 못하므로 바꾸지 말 것. 파일을 바꾸거나 지우기 전에 설치된 앱을 `--quit`으로 실행해 실행 중인 앱이 설정을 저장하고 끝나게 함(어느 폴더의 앱이든 끝남). 제거할 때 자동 실행은 그 폴더의 앱을 가리킬 때만 지우고, `~/.lyrics_overlay`는 남김
 - **앱에서 업데이트**: 켠 뒤 30초에 한 번, 이후 하루에 한 번 깃허브의 최신 배포를 확인하고 버전마다 한 번만 알림(`update_notified`). 사용자가 누를 때만 설치 파일을 `~/.lyrics_overlay/update`에 받고, 우리 저장소의 주소이며 깃허브가 알려 준 SHA-256과 같을 때만 실행. 설치 파일이 `--quit`으로 앱을 끝내고 바꾼 뒤 `--restart --updated`로 다시 켬(`/UPDATE=1`일 때만). 설치 파일로 설치한 앱(`unins*.exe`가 있는 폴더)에서만 가능하고, zip은 배포 페이지를 열며, `python main.py`에서는 확인하지 않음. 배포할 때 태그는 `v<버전>`, 설치 파일 이름은 `LyricsOverlay-<버전>-setup.exe`여야 찾음. 파일을 바꾸는 도중에 취소하면 앱이 망가지므로 `/NOCANCEL`을 빼지 말 것
 - **로마자 표기**: `kana_romaji.py`의 표로 직접 변환.

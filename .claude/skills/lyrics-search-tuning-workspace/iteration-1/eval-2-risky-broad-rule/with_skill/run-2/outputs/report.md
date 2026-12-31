@@ -82,8 +82,8 @@ new 검색어를 각각 lrclib·musixmatch·netease·genius에 병렬 질의, �
 (`probe --query "진주|I Will Survive"` → `lrclib`). 하지만 실제 반환된 가사 **본문**을 확인하면:
 
 ```
-[00:05.82] At first I was afraid, I was petrified
-[00:09.29] Kept thinking I could never live without you by my side...
+[00:05.82] (가사 생략)
+[00:09.29] (가사 생략)
 ```
 
 이것은 Gloria Gaynor의 원곡 **"I Will Survive"의 영어 가사 그 자체**다. 진주(jinju)라는

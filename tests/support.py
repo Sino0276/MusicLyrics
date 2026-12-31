@@ -8,10 +8,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QWidget
 
 from src.lyrics import cache
-from src.lyrics.sources import azlyrics, genius, lrclib, musixmatch, netease
+from src.lyrics.sources import lrclib, netease
 from src.ui import fonts
 
-SERVERS = [source.SERVER for source in (lrclib, netease, musixmatch, genius, azlyrics)]
+SERVERS = [source.SERVER for source in (lrclib, netease)]
 
 
 def qt_app() -> QApplication:

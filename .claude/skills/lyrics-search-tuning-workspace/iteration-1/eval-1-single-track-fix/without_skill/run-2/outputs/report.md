@@ -44,7 +44,7 @@ normalize_title('아버지 (with 김경호)') : '아버지 (with 김경호)' -> 
 
 - 수정 전 문자열로 lrclib `/api/get` 호출 → `404 TrackNotFound`.
 - 수정 전 문자열로 `/api/search`(artist+title, title-only 모두) → 0건.
-- **수정 후** 정규화된 `artist='김경호'`, `title='아버지'`로 `lrclib.fetch()` 호출 → `has_lrc_text=True, has_plain_text=True`, 실제 싱크(LRC) 가사 정상 수신 확인(첫 줄 `[00:18.36] 어버지 어찌 그렇게 사셨나요` 등).
+- **수정 후** 정규화된 `artist='김경호'`, `title='아버지'`로 `lrclib.fetch()` 호출 → `has_lrc_text=True, has_plain_text=True`, 실제 싱크(LRC) 가사 정상 수신 확인(첫 줄 `[00:18.36] (가사 생략)` 등).
 - `~/.lyrics_overlay/cache.db`에는 이 트랙이 이미 `source='lrclib'`로 정상 가사(LRC 1477자 + plain 857자)와 함께 캐시되어 있음을 확인했다. 캐시 우선순위 구조상(`_fetch_blocking`이 캐시 히트 시 네트워크를 타지 않고 즉시 반환) 사용자는 앱 재실행 시 즉시 정상 가사를 보게 된다.
 
 ## 참고 사항

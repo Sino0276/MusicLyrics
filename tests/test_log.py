@@ -11,7 +11,7 @@ from PySide6.QtCore import QTimer
 
 from src import log
 from src.config import TranslationConfig
-from src.lyrics.sources import genius
+from src.lyrics.availability import handle_failure
 from src.lyrics.translator import LyricsTranslator
 from src.lyrics.translators import google
 from src.lyrics.translators.base import TranslationError
@@ -79,10 +79,8 @@ class LogTest(CacheCase):
     def test_source_failure_hides_key(self):
         """잘못된 키는 예외 문구에 그대로 들어 있음"""
         error = requests.exceptions.InvalidHeader(f"Invalid header value: 'Bearer {SECRET}'")
-        with mock.patch.object(requests, "get", side_effect=error), \
-                mock.patch.object(requests.Session, "get", side_effect=error):
-            self.assertIsNone(genius.fetch("가수", "곡", SECRET, mock.Mock()))
-        self.assertIn("genius 검색 실패: InvalidHeader", self._text())
+        handle_failure(logging.getLogger("src.test"), "가사 검색", error)
+        self.assertIn("가사 검색 실패: InvalidHeader", self._text())
         self.assertNotIn(SECRET, self._text())
 
     def test_translation_failure_hides_lyrics(self):

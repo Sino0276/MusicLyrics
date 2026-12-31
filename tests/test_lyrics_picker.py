@@ -39,7 +39,7 @@ class PickerTest(unittest.TestCase):
     def setUp(self):
         qt_app()
         self.search = FakeSearch()
-        self.picker = LyricsPicker(self.search, TRACK, ["netease", "local", "lrclib", "musixmatch"])
+        self.picker = LyricsPicker(self.search, TRACK, ["netease", "local", "lrclib"])
         self.addCleanup(self.picker.deleteLater)
         self.picked = []
         self.picker.picked.connect(lambda *args: self.picked.append(args))
@@ -103,10 +103,9 @@ class PickerTest(unittest.TestCase):
     def test_status(self):
         status = self.picker._lbl_status.text
         searching = status()
-        self.search.failed.emit(1, "musixmatch")
-        self.search.found.emit(1, "netease", [])
+        self.search.failed.emit(1, "netease")
         self.assertTrue(status().startswith(searching))
-        self.assertIn("Musixmatch", status())
+        self.assertIn("NetEase", status())
         self.search.found.emit(1, "lrclib", [])
         self.assertFalse(status().startswith(searching))
 

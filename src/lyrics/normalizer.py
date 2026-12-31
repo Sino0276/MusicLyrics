@@ -251,14 +251,6 @@ def extract_cover_source(title: str) -> tuple[str, str] | None:
     return None
 
 
-def to_slug(text: str) -> str:
-    """AZLyrics URL slug 생성: 소문자 알파벳/숫자만"""
-    text = unicodedata.normalize("NFKD", text)
-    text = text.encode("ascii", "ignore").decode("ascii")
-    text = re.sub(r"[^a-z0-9]", "", text.lower())
-    return text
-
-
 _COVER_DETECT_RE = re.compile(r"\b(cover|covered|커버)\b", re.IGNORECASE)
 
 

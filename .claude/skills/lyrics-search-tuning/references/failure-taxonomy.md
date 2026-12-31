@@ -115,7 +115,7 @@ python .claude/skills/lyrics-search-tuning/scripts/tune.py snapshot --out .tune/
 `fetcher.py`의 `_fetch_blocking()`은 1차 검색이 모두 실패한 뒤에만 폴백을 돈다:
 
 ```
-캐시 → 로컬 → 온라인 병렬(1차) → azlyrics → [폴백] 원곡추출 / embedded / title-only
+캐시 → 로컬 → 온라인 병렬(1차) → [폴백] 원곡추출 / embedded / title-only
 ```
 
 폴백은 **1차 성공 트랙에는 아예 실행되지 않는다.** 따라서 폴백에 검색어 변형을 추가하는

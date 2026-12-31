@@ -11,7 +11,7 @@ from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.availability import Server, SourceUnavailable
 from src.lyrics.fetcher import LyricsFetcher
 from src.lyrics.matching import TrackMatcher
-from src.lyrics.sources import azlyrics, genius, netease
+from src.lyrics.sources import netease
 from src.media.base import TrackInfo
 from tests import TEMP
 from tests.support import CacheCase, wake_servers
@@ -35,9 +35,6 @@ class FakeServers:
         self.netease_lyrics: dict = {}
         self.netease_lyrics_code = 200
         self.asked: list[str] = []   # 요청받은 주소
-        self.musixmatch: list = []
-        self.musixmatch_status = 200
-        self.musixmatch_lyrics_status = 200
         self.lrclib_down = False
         self.lrclib_status = 200
 
@@ -57,19 +54,9 @@ class FakeServers:
                 body = self.lrclib
         elif "search/pc" in url:
             body = self.netease
-        elif "song/lyric" in url:
+        else:
             body = ({"lrc": {"lyric": self.netease_lyrics[params["id"]]}} if self.netease_lyrics_code == 200
                     else {"code": self.netease_lyrics_code})
-        else:
-            if "token.get" in url:
-                content = {"user_token": "t"}
-            elif "track.search" in url:
-                content = {"track_list": self.musixmatch}
-            else:
-                content = {"subtitle": {"subtitle_body": ENGLISH}} if self.musixmatch_lyrics_status == 200 else []
-            status = (200 if "token.get" in url else self.musixmatch_status if "track.search" in url
-                      else self.musixmatch_lyrics_status)
-            body = {"message": {"header": {"status_code": status}, "body": content}}
         response._content = json.dumps(body).encode()
         return response
 
@@ -98,7 +85,7 @@ class ServerCase(CacheCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.fetcher = LyricsFetcher(LyricsConfig(source_priority=["lrclib", "musixmatch", "netease"]))
+        self.fetcher = LyricsFetcher(LyricsConfig(source_priority=["lrclib", "netease"]))
         self.addCleanup(self.fetcher.shutdown)
 
     def _search(self, artist, title, duration=0):
@@ -142,36 +129,6 @@ class SearchTest(ServerCase):
         self.servers.lrclib_status, self.servers.lrclib_down = 200, True
         with self.assertRaises(SourceUnavailable):
             self._search("A", "B")
-
-    def test_musixmatch_request_denied(self):
-        self.servers.musixmatch_status = 401
-        with self.assertRaises(SourceUnavailable):
-            self._search("A", "B")
-
-    def test_fake_token_stays_in_temp_folder(self):
-        """테스트가 받은 가짜 토큰이 실제 앱이 쓰는 파일에 저장되던 문제"""
-        self._search("A", "B")
-        self.assertTrue((TEMP / "syncedlyrics" / "musixmatch_token.json").exists())
-
-    def test_musixmatch_refuses_lyrics(self):
-        """가사를 받을 때의 거절도 가사 없음과 구분. 이 곡만 제공하지 않는 403은 거절이 아님"""
-        track = {"track": {"track_id": 1, "track_name": "B", "artist_name": "A", "track_length": 100}}
-        self.servers.musixmatch = [track]
-        self.servers.musixmatch_lyrics_status = 402
-        with self.assertRaises(SourceUnavailable):
-            self._search("A", "B")
-        wake_servers()
-        self.servers.musixmatch_lyrics_status = 403
-        self.assertEqual(self._search("A", "B"), ("none", None))
-
-    def test_musixmatch(self):
-        other = {"track": {"track_id": 1, "track_name": "Song", "artist_name": "Other", "track_length": 100}}
-        mine = {"track": {"track_id": 2, "track_name": "Song", "artist_name": "Me", "track_length": 200}}
-        self.servers.musixmatch = [other]
-        self.assertEqual(self._search("Me", "Song"), ("none", None))
-        cache.clear_all()   # 실패도 잠시 저장되므로 비우고 다시 검색
-        self.servers.musixmatch = [other, mine]
-        self.assertEqual(self._search("Me", "Song"), ("musixmatch", ENGLISH))
 
     def test_lrclib(self):
         self.servers.lrclib = [lrclib_item("Third Day", "Tunnel", ENGLISH, 258),
@@ -259,32 +216,6 @@ class RefusalTest(ServerCase):
                 now[0] += expected
             self.assertEqual(server.ask(lambda: "답"), "답")
             self.assertEqual(_rest(headers={"Retry-After": "900"}), 900)   # 답한 뒤에는 처음부터 다시 셈
-
-
-class PlainSourceTest(unittest.TestCase):
-    def test_genius(self):
-        hits = [{"result": {"title": "Song", "primary_artist": {"name": n}, "url": n}} for n in ("Other", "Me")]
-        response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"response": {"hits": hits}})
-        session = SimpleNamespace(get=lambda *a, **k: response)
-        with mock.patch.object(genius, "_get_session", return_value=session), \
-                mock.patch.object(genius, "_scrape_lyrics", side_effect=lambda _s, url: url):
-            result = genius.fetch("Me", "Song", "k", TrackMatcher(TrackInfo("Song", "Me")))
-        self.assertEqual(result["plain_text"], "Me")
-
-    def test_azlyrics_address(self):
-        """맨 앞의 관사 The만 빼고, 로마자가 없는 곡은 요청하지 않음"""
-        with mock.patch.object(azlyrics._SESSION, "get", return_value=SimpleNamespace(status_code=404)) as get, \
-                mock.patch.object(azlyrics, "_MIN_INTERVAL", 0):
-            for artist, expected in {
-                "Eminem": "eminem", "Taylor Swift": "taylorswift", "Tones and I": "tonesandi",
-                "The Beatles": "beatles", "the beatles": "beatles", "Thelonious Monk": "theloniousmonk",
-                "아이유": None, "The": "the",
-            }.items():
-                with self.subTest(artist):
-                    get.reset_mock()
-                    self.assertIsNone(azlyrics.fetch(artist, "Song"))
-                    urls = [call.args[0] for call in get.call_args_list]
-                    self.assertEqual(urls, [f"https://www.azlyrics.com/lyrics/{expected}/song.html"] if expected else [])
 
 
 if __name__ == "__main__":

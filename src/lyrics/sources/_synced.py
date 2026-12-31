@@ -1,4 +1,4 @@
-"""syncedlyrics 기반 소스 공통 헬퍼 (Musixmatch, NetEase 등).
+"""syncedlyrics를 거치는 소스의 헬퍼 (NetEase).
 
 syncedlyrics의 곡 선택은 단어 일부만 겹쳐도 합격시켜 가수가 다른 동명이곡을 고르므로,
 검색과 가사 받기에만 쓰고 후보 선택은 TrackMatcher에 맡긴다.
@@ -25,7 +25,7 @@ _load_lock = threading.Lock()
 def provider(load: Callable[[], object]):
     """syncedlyrics 제공자. 곡마다 새로 접속하지 않도록 연결(session)은 계속 공유한다.
 
-    두 소스가 라이브러리를 동시에 처음 불러오면 교착으로 한쪽이 실패하므로 한 번에 하나씩 불러온다.
+    여러 스레드가 라이브러리를 동시에 처음 불러오면 교착으로 한쪽이 실패하므로 한 번에 하나씩 불러온다.
     """
     with _load_lock:
         if load not in _providers:

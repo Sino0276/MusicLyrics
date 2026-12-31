@@ -293,7 +293,6 @@ class SettingsPage(CategoryView):
         self._lst_priority.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)   # 카드가 남는 높이를 차지하지 않게
         self._lst_priority.model().rowsMoved.connect(self._on_priority_reordered)
         sources.add_widget(self._lst_priority)
-        self._add_key(sources, tr("genius_api_key"), tr("genius_api_key_placeholder"), cfg, "genius_api_key")
         sources.add_note(note(tr("source_priority_hint")))
 
         local = SectionCard(tr("section_local"))

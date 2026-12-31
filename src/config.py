@@ -67,16 +67,18 @@ class OverlayConfig:
     saved_themes: dict = field(default_factory=dict)   # 이름 → SavedTheme의 내용 (read_saved_theme로 읽음)
 
 
+LYRICS_SOURCES = ("lrclib", "local", "netease")   # 가사를 찾는 곳 (기본 순서)
+
+
 @dataclass
 class LyricsConfig:
     # 소스 우선순위 (높은 것부터)
     source_priority: list = field(
-        default_factory=lambda: ["lrclib", "local", "musixmatch", "netease", "genius", "azlyrics"]
+        default_factory=lambda: list(LYRICS_SOURCES)
     )
     local_folder: str = ""
     use_local_folder: bool = False
     default_offset_ms: int = 0
-    genius_api_key: str = ""
 
 
 @dataclass
@@ -110,21 +112,10 @@ class AppConfig:
     track_names: dict = field(default_factory=dict)
 
 
-def _migrate_source_priority(priority: list) -> None:
-    """기존 저장 config에 없는 신규 소스를 적절한 위치에 삽입"""
-    # musixmatch: genius 앞에 삽입 (없으면 리스트 끝에)
-    if "musixmatch" not in priority:
-        idx = priority.index("genius") if "genius" in priority else len(priority)
-        priority.insert(idx, "musixmatch")
-    # netease: musixmatch 뒤에 삽입 (싱크 소스끼리 모음). musixmatch 없으면 genius 앞, 그것도 없으면 끝
-    if "netease" not in priority:
-        if "musixmatch" in priority:
-            idx = priority.index("musixmatch") + 1
-        elif "genius" in priority:
-            idx = priority.index("genius")
-        else:
-            idx = len(priority)
-        priority.insert(idx, "netease")
+def _update_sources(priority: list) -> None:
+    """저장된 소스 순서에서 이제 없는 소스를 빼고, 저장한 뒤에 생긴 소스를 끝에 넣음"""
+    kept = [source for source in priority if source in LYRICS_SOURCES]
+    priority[:] = kept + [source for source in LYRICS_SOURCES if source not in kept]
 
 
 def _apply(target, data: dict) -> None:
@@ -199,8 +190,7 @@ def load_config() -> AppConfig:
     found_plain = _decrypt_keys(data)
     cfg.welcome_done = True   # 이 항목이 없는 파일은 안내가 생기기 전부터 쓰던 것
     _apply(cfg, data)
-    # 신규 소스가 기존 저장 config에 없을 경우 적절한 위치에 삽입
-    _migrate_source_priority(cfg.lyrics.source_priority)
+    _update_sources(cfg.lyrics.source_priority)
     if found_plain:
         # 예전 버전이 그대로 저장한 키가 파일에 남지 않도록 바로 암호화해 저장
         try:

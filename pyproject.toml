@@ -12,9 +12,8 @@ dependencies = [
     "winrt-Windows.Media.Control>=4!10.0.28000.3231",     # 재생 중인 곡 감지
     "winrt-Windows.Storage.Streams>=4!10.0.28000.3231",   # 앨범 표지 읽기
     "requests>=2.31",
-    "beautifulsoup4>=4.12",
     # 아래는 없어도 실행되지만 해당 기능이 꺼짐
-    "syncedlyrics>=1.0.1",      # Musixmatch·NetEase 가사
+    "syncedlyrics>=1.0.1",      # NetEase 가사
     "anthropic>=2.25",          # Claude 번역 (DeepL은 requests만 사용)
     "deep-translator>=1.11.4",  # Google 번역 (키 없이 쓰는 마지막 대안)
     "sudachipy>=0.6.8",         # 일본어 문맥별 읽기 분석
