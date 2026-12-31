@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.config import AppConfig, set_startup_registry
-from src.i18n import I18n, tr
+from src.i18n import LANGUAGES, I18n, tr
 from src.media.service_filter import SERVICES
 from src.ui import theme
 from src.ui.category_view import CategoryView
@@ -29,8 +29,6 @@ _MAX_OVERLAY_SIZE = 9999
 _FIELD_WIDTH = 272   # 오른쪽 입력칸의 너비
 _NUMBER_WIDTH = 120
 _SOURCE_HEIGHT = 40  # 소스 목록 한 줄의 높이
-
-_LANGUAGES = {"ko": "한국어", "en": "English", "ja": "日本語"}
 
 # API 키를 넣어 쓰는 번역 서비스 (lyrics.translators.PROVIDERS의 키)
 _KEY_TRANSLATORS = ("deepl", "claude")
@@ -81,13 +79,14 @@ class SettingsPage(CategoryView):
         card = SectionCard()
         self._cmb_lang = QComboBox()
         self._cmb_lang.setFixedWidth(_FIELD_WIDTH)
-        for code, name in _LANGUAGES.items():
+        for code, name in LANGUAGES.items():
             self._cmb_lang.addItem(name, code)
         self._cmb_lang.setCurrentIndex(max(0, self._cmb_lang.findData(self._cfg.language)))
         self._cmb_lang.currentIndexChanged.connect(self._on_lang_changed)
         card.add_row(tr("language_label"), self._cmb_lang)
 
-        self._add_toggle(card, tr("launch_on_startup"), self._cfg.launch_on_startup, self._on_startup_toggled)
+        self._tgl_startup = self._add_toggle(
+            card, tr("launch_on_startup"), self._cfg.launch_on_startup, self._on_startup_toggled)
         self._tgl_minimize = self._add_toggle(
             card, tr("minimize_to_tray"), self._cfg.minimize_to_tray,
             lambda enabled: self._set(self._cfg, "minimize_to_tray", enabled))
@@ -220,8 +219,11 @@ class SettingsPage(CategoryView):
             self._ctrl.set_overlay_opacity(value / 100)
         self.changed.emit()
 
-    def sync_overlay(self):
-        """단축키나 드래그로 바뀐 오버레이 상태를 표시. 신호를 막아 다시 컨트롤러로 돌아가지 않게 함"""
+    def sync(self):
+        """이 화면 밖에서(단축키, 드래그, 처음 실행 안내) 바뀐 값을 표시. 신호를 막아 다시 컨트롤러로 돌아가지 않게 함"""
+        self._tgl_startup.set_checked(self._cfg.launch_on_startup)
+        for service, toggle in self._chk_services.items():
+            toggle.set_checked(service in self._cfg.allowed_services)
         cfg = self._cfg.overlay
         self._toggle_click_through.set_checked(cfg.click_through)
         if self._ctrl:
@@ -288,6 +290,7 @@ class SettingsPage(CategoryView):
                          lambda enabled: self._set(cfg, "use_local_folder", enabled))
         self._edit_folder = QLineEdit(cfg.local_folder)
         self._edit_folder.setPlaceholderText(tr("folder_path_placeholder"))
+        self._edit_folder.setAccessibleName(tr("folder_path_placeholder"))
         self._edit_folder.textChanged.connect(lambda path: self._set(cfg, "local_folder", path))
         btn_browse = QPushButton(tr("browse"))
         btn_browse.clicked.connect(self._browse_folder)

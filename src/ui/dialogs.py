@@ -63,20 +63,22 @@ class FormDialog(AppDialog):
         self.btn_accept = QPushButton(accept)
         self.btn_accept.setObjectName("dangerBtn" if danger else "primaryBtn")
         self.btn_accept.clicked.connect(self.accept)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        buttons.addStretch()
+        self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
+        self.buttons.addStretch()
         for button in (self.btn_cancel, self.btn_accept):
             button.setMinimumWidth(_BUTTON_WIDTH)
-            buttons.addWidget(button)
-        layout.addLayout(buttons)
+            self.buttons.addWidget(button)
+        layout.addLayout(self.buttons)
         # 되돌릴 수 없는 일은 Enter를 잘못 눌러도 실행되지 않게 함
         first = self.btn_cancel if danger else self.btn_accept
         first.setDefault(True)
         first.setFocus()
 
     def fit(self):
-        """내용을 다 넣은 뒤 글자가 잘리지 않는 높이로 맞춤"""
+        """내용을 다 넣은 뒤 글자가 잘리지 않는 높이로 맞추고, 버튼이 내용 다음에 오게 함"""
+        for button in (self.btn_cancel, self.btn_accept):
+            button.raise_()   # 먼저 만들었으므로 그대로 두면 화면 읽기 프로그램이 버튼부터 읽음
         for widget in self.findChildren(QWidget):
             widget.ensurePolished()   # 스타일시트의 글자 크기를 반영해야 높이를 알 수 있음
         self.setFixedWidth(self._width)

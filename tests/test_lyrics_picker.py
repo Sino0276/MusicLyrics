@@ -7,7 +7,7 @@ from src.lyrics.candidates import FoundLyrics
 from src.lyrics.matching import Candidate
 from src.media.base import TrackInfo
 from src.ui.lyrics_picker import LyricsPicker, preview_text
-from tests.support import qt_app
+from tests.support import qt_app, unnamed_controls
 
 TRACK = TrackInfo("LADY", "Kenshi Yonezu", duration=207)
 LYRICS = {"lrc_text": "[01:05.00]a", "plain_text": None, "source": "netease"}
@@ -47,6 +47,9 @@ class PickerTest(unittest.TestCase):
     def _titles(self) -> list[str]:
         items = [self.picker._list.item(i) for i in range(self.picker._list.count())]
         return [item.text().splitlines()[0] for item in items]
+
+    def test_controls_have_names(self):
+        self.assertEqual(unnamed_controls(self.picker), [])
 
     def test_pick(self):
         """가사를 받은 뒤에만 사용할 수 있고, 누르면 고른 가사를 알림"""

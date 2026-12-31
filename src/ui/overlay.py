@@ -37,6 +37,7 @@ class LyricsOverlay(QWidget):
         self._idle: bool = False   # True면 창은 유지하되 아무것도 그리지 않음
         self._track_name = ""
         self._paused = False
+        self._sample: tuple[str, str] | None = None   # 옮겨 보는 동안 가사 대신 보여 줄 문구와 설명
 
         # 드래그/리사이즈 상태
         self._drag_pos: QPoint | None = None
@@ -151,7 +152,22 @@ class LyricsOverlay(QWidget):
         self._show_track_name()
         self._idle = True
         self._clear_offset()
+        self._show_sample()
         self.update()
+
+    def set_sample(self, sample: tuple[str, str] | None):
+        """재생 중인 곡이 없어도 옮길 수 있게 (문구, 설명)을 보여 줌. None이면 원래대로 비움"""
+        self._sample = sample
+        if sample:
+            self._show_sample()
+        elif not self._track_name:
+            self.set_idle()
+
+    def _show_sample(self):
+        if self._sample and not self._track_name:
+            self._idle = False
+            self.lyrics_view.show_message(self._sample[0], hint=self._sample[1])
+            self.update()
 
     def set_track(self, title: str, artist: str):
         self._idle = False

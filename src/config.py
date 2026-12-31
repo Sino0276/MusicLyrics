@@ -7,6 +7,7 @@ import os
 import sys
 
 from src import protect
+from src.i18n import system_language
 from src.media.service_filter import DEFAULT_ALLOWED
 
 log = logging.getLogger(__name__)
@@ -94,6 +95,7 @@ class AppConfig:
     launch_on_startup: bool = False
     minimize_to_tray: bool = True
     language: str = "ko"
+    welcome_done: bool = False   # 처음 실행 안내를 보았는지
     # 가사를 표시할 서비스 (service_filter.SERVICES 중 선택)
     allowed_services: list = field(default_factory=lambda: list(DEFAULT_ALLOWED))
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
@@ -176,9 +178,10 @@ def _decrypt_keys(data: dict) -> bool:
 
 
 def load_config() -> AppConfig:
-    """저장된 설정을 불러오고, 없으면 기본값 반환"""
+    """저장된 설정을 불러오고, 없으면(처음 실행) 기본값과 Windows의 언어"""
     cfg = AppConfig()
     if not CONFIG_PATH.exists():
+        cfg.language = system_language()
         return cfg
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -190,6 +193,7 @@ def load_config() -> AppConfig:
         os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
         return cfg
     found_plain = _decrypt_keys(data)
+    cfg.welcome_done = True   # 이 항목이 없는 파일은 안내가 생기기 전부터 쓰던 것
     _apply(cfg, data)
     # 신규 소스가 기존 저장 config에 없을 경우 적절한 위치에 삽입
     _migrate_source_priority(cfg.lyrics.source_priority)

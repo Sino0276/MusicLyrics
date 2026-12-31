@@ -73,7 +73,16 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual(asdict(load_config()), asdict(self.cfg))
 
     def test_missing_file(self):
-        self.assertEqual(asdict(load_config()), asdict(AppConfig()))
+        """처음 실행이면 Windows의 언어로 시작하고 안내를 보여 줌"""
+        for language in ("ko", "ja"):
+            with mock.patch("src.config.system_language", return_value=language):
+                self.assertEqual(asdict(load_config()), asdict(AppConfig(language=language)))
+
+    def test_existing_user_skips_welcome(self):
+        """안내가 생기기 전의 설정 파일에는 그 항목이 없음. 안내를 끝내지 않은 파일은 다시 보여 줌"""
+        for text, done in (("{}", True), ('{"welcome_done": false}', False), ('{"welcome_done": true}', True)):
+            config.CONFIG_PATH.write_text(text, encoding="utf-8")
+            self.assertEqual(load_config().welcome_done, done, text)
 
     def test_unknown_field_is_ignored(self):
         """다른 버전이 저장한 모르는 항목이 있어도 나머지 값은 유지"""

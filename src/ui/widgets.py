@@ -331,6 +331,7 @@ class SectionCard(QWidget):
         row.addWidget(widget)
         if not widget.accessibleName():
             widget.setAccessibleName(label)
+        widget.setAccessibleIdentifier(label)   # 없으면 Qt가 모든 줄에 같은 식별자를 주어 화면 조작 도구가 구별하지 못함
         return row
 
     def add_widget(self, widget: QWidget):

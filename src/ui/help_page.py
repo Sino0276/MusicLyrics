@@ -3,7 +3,7 @@ import html
 from dataclasses import asdict
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from src.config import HotkeyConfig
 from src.i18n import tr
@@ -17,6 +17,7 @@ class HelpPage(QWidget):
     """주제별 도움말. 본문의 {동작 이름}에는 현재 단축키를 넣음"""
 
     open_log = Signal()
+    open_welcome = Signal()
 
     def __init__(self, hotkeys: HotkeyConfig, parent=None):
         super().__init__(parent)
@@ -37,6 +38,10 @@ class HelpPage(QWidget):
             section.addWidget(body)
             column.addLayout(section)
             self._bodies[topic] = body
+            if topic == "start":
+                btn_welcome = QPushButton(tr("welcome_again"))
+                btn_welcome.clicked.connect(self.open_welcome)
+                section.addWidget(btn_welcome, 0, Qt.AlignLeft)
         btn_log = LabeledButton("log", tr("open_log"))
         btn_log.clicked.connect(self.open_log)
         section.addWidget(btn_log, 0, Qt.AlignLeft)   # 마지막 주제(문제가 생겼을 때)에서 바로 열 수 있게 함

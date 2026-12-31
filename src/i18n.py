@@ -6,11 +6,19 @@
 import json
 import logging
 from pathlib import Path
-from PySide6.QtCore import QCoreApplication, QLibraryInfo, QObject, QTranslator, Signal
+from PySide6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QObject, QTranslator, Signal
 
 log = logging.getLogger(__name__)
 
 _LOCALES_DIR = Path(__file__).parent.parent / "locales"
+
+LANGUAGES = {"ko": "한국어", "en": "English", "ja": "日本語"}
+
+
+def system_language() -> str:
+    """Windows의 표시 언어. 지원하지 않는 언어면 영어"""
+    code = QLocale.system().uiLanguages()[0].split("-")[0]
+    return code if code in LANGUAGES else "en"
 
 
 class I18n(QObject):

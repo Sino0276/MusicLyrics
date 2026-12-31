@@ -66,6 +66,7 @@ class LibraryPage(QWidget):
         toolbar.setSpacing(8)
         self._search = QLineEdit()
         self._search.setPlaceholderText(tr("lib_search_placeholder"))
+        self._search.setAccessibleName(tr("lib_search_placeholder"))
         self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(lambda _: self._show_rows())
         toolbar.addWidget(self._search, 1)

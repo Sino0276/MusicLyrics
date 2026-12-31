@@ -34,6 +34,7 @@ from src.ui.pause_hider import PauseHider
 from src.ui.settings_page import provider_name
 from src.ui.tray import SystemTray
 from src.ui.undo_bar import place_of
+from src.ui.welcome import WelcomeDialog
 from src.ui.hotkeys import HotkeyManager, display_name
 from src.ui.library import confirm_refetch_chosen
 
@@ -60,6 +61,8 @@ class AppController(QObject):
         self._fetcher = LyricsFetcher(config.lyrics)
         self._candidates = CandidateSearch(self)   # 가사 직접 고르기용
         self._picker: LyricsPicker | None = None
+        self._welcome: WelcomeDialog | None = None
+        self._hidden_before_guide = False   # 옮겨 보기 전에 오버레이가 꺼져 있었는지
         self._translator = LyricsTranslator(config.translation)
 
         # UI
@@ -111,6 +114,7 @@ class AppController(QObject):
         # 오버레이 드래그 이동/리사이즈 완료 → 설정 창 스핀박스 동기화
         self._overlay.geometry_changed.connect(self._main_window.sync_state)
         self._overlay.geometry_changed.connect(self._changed_outside)
+        self._overlay.geometry_changed.connect(self._refresh_welcome)
         self._overlay.geometry_changed.connect(self._pause_hider.refresh)   # 더블클릭으로 잠갔을 수 있음
         # 번역 완료 → 오버레이 발음/번역 라벨 반영
         self._translator.translation_ready.connect(self._on_translation_ready)
@@ -131,6 +135,8 @@ class AppController(QObject):
         unavailable = [display_name(getattr(self._cfg.hotkeys, action)) for action in self._hotkeys.unavailable()]
         if unavailable:
             self._tray.notify(tr("hotkeys_unavailable", hotkeys=", ".join(unavailable)))
+        if not self._cfg.welcome_done:
+            self.show_welcome()
 
     def quit(self):
         self._tick_timer.stop()
@@ -141,6 +147,8 @@ class AppController(QObject):
         self._gsmtc.stop()
         self._gsmtc_thread.quit()
         self._gsmtc_thread.wait(3000)
+        if self._welcome and self._welcome.step() == "move":
+            self.guide_moving(False)   # 잠금을 푼 채로 저장하지 않게 함
         self._save()
         # 트레이 아이콘을 명시적으로 숨겨야 프로세스 종료 후 고스트 아이콘이 남지 않음
         self._tray.hide()
@@ -472,6 +480,16 @@ class AppController(QObject):
         """설정에서 새 단축키를 누르는 동안 전역 단축키를 멈춤"""
         self._hotkeys.set_paused(paused)
 
+    def set_language(self, language: str):
+        """처음 실행 안내에서 호출 — 화면의 언어를 바꿈"""
+        self._cfg.language = language
+        I18n.instance().set_language(language)
+
+    def set_launch_on_startup(self, enabled: bool):
+        """처음 실행 안내에서 호출 — 컴퓨터를 켤 때 자동 실행"""
+        self._cfg.launch_on_startup = enabled
+        set_startup_registry(enabled)
+
     def set_allowed_services(self, services: list[str]):
         """설정 체크박스에서 호출 — 가사를 표시할 서비스 변경"""
         self._cfg.allowed_services = services
@@ -487,6 +505,7 @@ class AppController(QObject):
         self._overlay.set_click_through(enabled)
         self._pause_hider.refresh()
         self._main_window.sync_state()
+        self._refresh_welcome()
 
     def toggle_click_through(self):
         """단축키에서 호출 — 현재 상태 반전"""
@@ -566,8 +585,9 @@ class AppController(QObject):
         theme.use_theme(self._cfg.overlay.theme)
         self._overlay.apply_style()
         self._main_window.apply_overlay_style()
-        if self._picker:
-            self._picker.apply_colors()
+        for window in (self._picker, self._welcome):
+            if window:
+                window.apply_colors()
 
     def use_look(self, choice: looks.Choice, *_):
         """트레이 메뉴에서 고른 테마로 바꿈"""
@@ -668,6 +688,43 @@ class AppController(QObject):
         """곡에 맞춰 저장한 싱크 오프셋을 지움"""
         if self._cfg.track_offsets.pop(track_id, None) is not None:
             self._save()
+
+    # ------------------------------------------------------------------
+    # 처음 실행 안내
+    # ------------------------------------------------------------------
+
+    def show_welcome(self):
+        """처음 실행했을 때와 도움말에서 호출"""
+        if self._welcome is None:
+            self._welcome = WelcomeDialog(self._cfg, self)
+            self._welcome.finished.connect(self._on_welcome_closed)
+            self._welcome.move_to_cursor_screen()
+        self._welcome.bring_to_front()
+
+    def _on_welcome_closed(self, _result: int):
+        """건너뛰어도 다시 묻지 않음"""
+        self._welcome.deleteLater()
+        self._welcome = None
+        self._cfg.welcome_done = True
+        self._main_window.sync_state()
+        self._changed_outside()
+
+    def guide_moving(self, enabled: bool):
+        """안내에서 오버레이를 옮겨 보는 동안 보이게 하고 잠금을 품. 끝나면 다시 잠그고, 꺼 두었던 것이면 숨김"""
+        if enabled:
+            self._hidden_before_guide = not self.is_overlay_visible()
+            self.set_overlay_visible(True)
+            self._overlay.set_sample((tr("welcome_sample"), tr("welcome_sample_hint")))
+        else:
+            self._overlay.set_sample(None)
+            if self._hidden_before_guide:
+                self.set_overlay_visible(False)
+        self.set_click_through(not enabled)
+
+    def _refresh_welcome(self):
+        """오버레이를 옮기거나 잠갔으면 안내의 문구도 바꿈"""
+        if self._welcome:
+            self._welcome.refresh_move()
 
     def show_main_window(self):
         self._main_window.open()

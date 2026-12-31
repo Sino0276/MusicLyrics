@@ -115,8 +115,10 @@ class LyricsPicker(AppDialog):
         artist, title = default_queries(self._track)[0]
         self._edit_title = QLineEdit(title)
         self._edit_title.setPlaceholderText(tr("picker_song"))
+        self._edit_title.setAccessibleName(tr("picker_song"))
         self._edit_artist = QLineEdit(artist)
         self._edit_artist.setPlaceholderText(tr("picker_artist"))
+        self._edit_artist.setAccessibleName(tr("picker_artist"))
         self._btn_search = QPushButton(tr("picker_search"))
         self._btn_search.setDefault(True)   # 입력칸에서 Enter로 검색
         self._btn_search.clicked.connect(self._on_search_clicked)

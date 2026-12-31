@@ -157,6 +157,7 @@ class MainWindow(QMainWindow):
         page = HelpPage(self._cfg.hotkeys)
         if self._ctrl:
             page.open_log.connect(self._ctrl.open_log)
+            page.open_welcome.connect(self._ctrl.show_welcome)
         return page
 
     # ------------------------------------------------------------------
@@ -231,7 +232,7 @@ class MainWindow(QMainWindow):
 
     def sync_state(self):
         """단축키/드래그 조작 후 설정 화면을 현재 상태로 동기화"""
-        self._page_settings.sync_overlay()
+        self._page_settings.sync()
 
     def set_can_undo(self, enabled: bool):
         """되돌릴 설정이 있는지 버튼에 반영"""

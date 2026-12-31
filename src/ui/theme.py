@@ -383,6 +383,11 @@ QPushButton:disabled {{
 #dangerBtn:hover {{
     background-color: {_mix(c.danger, c.text, 0.15)};
 }}
+#keyCap {{    /* 누르는 키를 알려 주는 글자 */
+    background-color: {fill};
+    border-radius: 8px;
+    padding: 4px 8px;
+}}
 #hotkeyBtn[capturing="true"] {{
     border-color: {c.accent};
     color: {c.accent};
@@ -480,7 +485,7 @@ QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled {{
 
 # text_style에서 고를 수 있는 글자색의 역할과 크기
 TONES = ("text", "secondary", "dim", "accent", "warning", "danger")
-TEXT_SIZES = (12, 14, 16)
+TEXT_SIZES = (12, 14, 16, 20)
 
 
 def _text_rules(c: WindowColors) -> str:

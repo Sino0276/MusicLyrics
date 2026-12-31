@@ -3,7 +3,8 @@ import time
 import unittest
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QAccessible
+from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QWidget
 
 from src.lyrics import cache
 from src.lyrics.sources import azlyrics, genius, lrclib, musixmatch, netease
@@ -49,3 +50,11 @@ class CacheCase(unittest.TestCase):
         qt_app()
         cache.clear_all()
         wake_servers()
+
+
+def unnamed_controls(parent: QWidget) -> list[str]:
+    """보이는 위젯 중 조작할 수 있는데 이름이 없는 것"""
+    return [type(widget).__name__ for widget in parent.findChildren(QWidget)
+            if widget.isVisibleTo(parent) and widget.focusPolicy() & Qt.TabFocus
+            and not isinstance(widget, QAbstractScrollArea) and not isinstance(widget.parent(), QAbstractSpinBox)
+            and not QAccessible.queryAccessibleInterface(widget).text(QAccessible.Name)]

@@ -13,7 +13,7 @@ from src.ui.lyrics_view import LyricsView
 from src.ui.main_window import MainWindow
 from src.ui.overlay import LyricsOverlay
 from src.ui.widgets import COLUMN_WIDTH, PAGE_MARGIN, ToggleSwitch
-from tests.support import CacheCase, qt_app
+from tests.support import CacheCase, qt_app, unnamed_controls
 
 
 def used_font(font: QFont) -> str:
@@ -96,6 +96,16 @@ class GridTest(CacheCase):
             QTest.qWait(1)
             cards = self.window._page_settings._stack.currentWidget().findChildren(QWidget, "cardGroup")
             self.assertEqual((len(cards), [card.height() % 8 for card in cards]), (count, [0] * count), name)
+
+    def test_controls_have_names(self):
+        """화면 읽기 프로그램이 읽을 이름이 있고, 같은 화면의 설정 줄은 식별자가 서로 다름"""
+        for name, page in self._views():
+            self.assertEqual(unnamed_controls(page), [], name)
+            ids = []
+            for widget in self._shown(page, QWidget):
+                if widget.accessibleIdentifier():
+                    ids.append(widget.accessibleIdentifier())
+            self.assertEqual(len(ids), len(set(ids)), name)
 
     def _layouts(self, layout):
         """배치와 그 안에 든 배치"""

@@ -16,7 +16,7 @@ from src.ui.color_dialog import ColorDialog, ScreenPicker, parse_hex
 from src.ui.dialogs import ConfirmDialog, TextDialog
 from src.ui.library import LibraryPage
 from src.ui.overlay_colors import PRESETS
-from tests.support import CacheCase
+from tests.support import CacheCase, unnamed_controls
 
 
 class DialogCase(CacheCase):
@@ -64,6 +64,23 @@ class SmallDialogTest(DialogCase):
         for text, enabled in (("  ", False), (" 낮 ", True)):
             dialog.edit.setText(text)
             self.assertEqual((dialog.btn_accept.isEnabled(), dialog.value()), (enabled, text.strip()))
+
+    def test_controls_have_names(self):
+        """화면 읽기 프로그램이 읽을 이름"""
+        for dialog in (ConfirmDialog("제목", "지울까요?", "지우기"), TextDialog("저장", "이름", "저장"),
+                       ColorDialog("현재 가사", QColor("#35D07F"), ["#FFFFFF"])):
+            self.assertEqual(unnamed_controls(self._open(dialog)), [], type(dialog).__name__)
+
+    def test_buttons_come_last(self):
+        """Tab 키와 화면 읽기 프로그램이 내용을 먼저 지나고, 취소와 실행이 마지막에 옴"""
+        dialog = self._open(TextDialog("저장", "이름", "저장", "낮"))
+        dialog.activateWindow()
+        dialog.edit.setFocus()
+        for expected in (dialog.btn_cancel, dialog.btn_accept, dialog.edit):
+            dialog.focusNextChild()
+            self.assertIs(dialog.focusWidget(), expected)
+        self.assertEqual(dialog.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)[-2:],
+                         [dialog.btn_cancel, dialog.btn_accept])
 
     def test_stays_in_front_without_window(self):
         """관리 창이 닫혀 있을 때(트레이) 연 창은 다른 프로그램에 가려지지 않음"""
