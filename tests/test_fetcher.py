@@ -53,6 +53,18 @@ RACES = [
      ("lrclib", "t"), .9, 1.4, ()),
     ("재검색보다 정식 소스 우선", {"netease": (.9, synced("n")), "title": (.1, synced("t"))},
      ("netease", "n"), .9, 1.4, ()),
+    ("가사가 같은 싱크 등록본을 기다림", {"netease": (.1, None), "lrclib": (.1, plain("p")), "copy": (.6, synced("c"))},
+     ("lrclib", "c"), .7, 1.2, ("title",)),
+    ("정식 소스의 싱크 가사가 등록본보다 우선", {"netease": (.6, synced("n")), "lrclib": (.1, plain("p")), "copy": (.1, synced("c"))},
+     ("netease", "n"), .6, 1.1, ()),
+    ("등록본을 찾는 시간도 3초까지만", {"lrclib": (.1, plain("p")), "copy": (9, synced("c"))},
+     ("lrclib", "p"), 3.0, 3.6, ()),
+    ("등록본이 없으면 싱크 없는 가사를 바로", {"lrclib": (.1, plain("p")), "copy": (.2, None)},
+     ("lrclib", "p"), .3, .8, ()),
+    ("등록본을 찾다가 거절당해도 찾은 가사를 사용", {"lrclib": (.1, plain("p")), "copy": (.1, SourceUnavailable)},
+     ("lrclib", "p"), .2, .7, ()),
+    ("싱크 가사가 이미 있으면 찾지 않음", {"netease": (.1, synced("n")), "lrclib": (.4, plain("p"))},
+     ("netease", "n"), .1, .6, ("copy",)),
     ("오류는 실패로 처리", {"netease": (.1, RuntimeError), "lrclib": (.1, RuntimeError)}, None, .1, .8, ()),
     ("응답이 없으면 10초에 포기", {"netease": (14, None)}, "답 없음", 9.9, 10.7, ()),
     ("서버가 답하지 못해도 다른 결과를 사용", {"netease": (0, SourceUnavailable), "lrclib": (.1, synced("l"))},
@@ -83,8 +95,20 @@ class FakeSources:
         sources = self
 
         class Search:
+            unsynced_title = ""   # 싱크 없는 가사를 찾은 제목
+
+            @property
+            def has_unsynced(self):
+                return bool(self.unsynced_title)
+
+            def search_synced_copy(self):
+                return sources.fetch("copy")("", self.unsynced_title)
+
             def fetch(self, artist, title, *_):
-                return sources.fetch("lrclib" if artist == ARTIST else "original")(artist, title)
+                found = sources.fetch("lrclib" if artist == ARTIST else "original")(artist, title)
+                if found and not found["lrc_text"]:
+                    self.unsynced_title = title
+                return found
 
             def search_by_title(self, title):
                 return sources.fetch("title")("", title)
@@ -139,7 +163,9 @@ class SearchOnlineTest(FetcherCase):
         title = extract_cover_source(track.title)[1]
         self.sources.plans[title] = {"original": (.2, synced("o")), "lrclib": (.1, plain("p"))}
         self.assertEqual(self.fetcher.search_online(ARTIST, title, track), ("lrclib", synced("o")))
-
+        # 같은 커버의 싱크 등록본이 원곡보다 먼저
+        self.sources.plans[title]["copy"] = (.3, synced("c"))
+        self.assertEqual(self.fetcher.search_online(ARTIST, title, track), ("lrclib", synced("c")))
 
     def test_song_name_buried_in_video_title(self):
         """영상 제목 그대로는 찾지 못하면 곡명만 골라 두 소스에서 다시 검색. 첫 검색에 있으면 하지 않음"""

@@ -45,6 +45,10 @@ _CLOSE_SEC = 3.0          # 같은 음원으로 볼 길이 차이
 _COVER_SEC = 12.0         # 커버·편곡까지 고려한 길이 차이
 _LOOSE_SEC = 30.0         # 제목이 특징적이어서 같은 노래로 볼 수 있을 때의 길이 차이
 _SAME_LYRICS = 0.5        # 같은 노래의 가사로 볼 겹침 비율 (저장된 444곡에서 같은 노래는 0.7 이상, 다른 노래는 0.26 이하)
+_SAME_SCRIPT = 0.7        # 한글이나 일본어 부분만 비교할 때의 겹침 비율 (저장된 응답 19만 쌍에서 다른 노래가 이를 넘은 경우는 없음)
+_MIN_FRAGMENTS = 60       # 이보다 짧은 가사는 우연히 맞거나 "연주곡" 같은 안내문일 수 있어 같은 노래의 근거로 쓰지 않음
+_MIN_COMPLETE = 0.5       # 일부만 적은 가사가 아니라고 볼 분량 (비교하는 가사에 대한 비율)
+_ORIGINAL_SCRIPTS = (re.compile(r"[가-힣]"), re.compile(r"[ぁ-ヿ一-鿿]"))
 _MIN_CONTAINED_NAME = 4   # 긴 제목 속에서 가수 이름을 찾을 때의 최소 글자 수
 
 _ROMAN_INITIALS = "g kk n d tt r m b pp s ss  j jj ch k t p h".split(" ")
@@ -124,13 +128,35 @@ def _scripts(texts: Iterable[str]) -> set[str]:
     return found
 
 
+def _fragments(lines: Iterable[str], script: Optional[re.Pattern] = None) -> set[str]:
+    """가사를 네 글자씩 나눈 조각. script를 주면 그 문자만 사용"""
+    text = _key("".join(line for line in lines if not is_credit(line)))
+    if script:
+        text = "".join(script.findall(text))
+    return {text[i:i + 4] for i in range(len(text) - 3)}
+
+
+def _overlap(a: set[str], b: set[str]) -> float:
+    """짧은 쪽을 기준으로 겹치는 비율"""
+    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+
+
 def same_lyrics(a: Iterable[str], b: Iterable[str]) -> bool:
     """같은 노래의 가사인지. 줄 나눔과 일부 표기가 달라도 되도록 네 글자 조각이 겹치는 비율로 판단"""
-    def _fragments(lines: Iterable[str]) -> set[str]:
-        text = _key("".join(line for line in lines if not is_credit(line)))
-        return {text[i:i + 4] for i in range(len(text) - 3)}
-    a, b = _fragments(a), _fragments(b)
-    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= _SAME_LYRICS
+    return _overlap(_fragments(a), _fragments(b)) >= _SAME_LYRICS
+
+
+def is_complete_copy(copy: Sequence[str], lyrics: Sequence[str]) -> bool:
+    """copy가 lyrics와 같은 노래의 가사를 빠짐없이 적은 것인지. 제목과 가수를 보지 않고 판단하므로 same_lyrics보다 엄격함.
+
+    원문에 발음이나 번역을 섞어 적은 등록본도 알아보도록 한글 부분과 일본어 부분만 따로 비교하기도 한다.
+    """
+    for script, enough in ((None, _SAME_LYRICS), *((s, _SAME_SCRIPT) for s in _ORIGINAL_SCRIPTS)):
+        found, wanted = _fragments(copy, script), _fragments(lyrics, script)
+        if (len(wanted) >= _MIN_FRAGMENTS and len(found) >= len(wanted) * _MIN_COMPLETE
+                and _overlap(found, wanted) >= enough):
+            return True
+    return False
 
 
 class TrackMatcher:
@@ -197,6 +223,16 @@ class TrackMatcher:
         if self._track.duration > 0:
             return self._closeness(candidate) >= self._closeness(chosen)
         return abs(candidate.duration - chosen.duration) <= _CLOSE_SEC
+
+    def fitting_sync(self, candidates: Iterable[Candidate], chosen: Candidate) -> Optional[Candidate]:
+        """고른 등록본과 가사가 같은 후보 중 싱크가 가장 잘 맞을 것. 길이가 맞지 않으면 None"""
+        # 재생 중인 곡의 길이를 모르면 등록본에 적힌 길이와 비교. 틀리게 적힌 경우가 있어 더 엄격하게 봄
+        playing = self._track.duration
+        length, limit = (playing, _COVER_SEC) if playing > 0 else (chosen.duration, _CLOSE_SEC)
+        fitting = [c for c in candidates
+                   if c.sync_quality and min(length, c.duration) > 0 and abs(c.duration - length) <= limit]
+        return min(fitting, default=None, key=lambda c: (
+            not self.artist_matches(c), round(abs(c.duration - length)), -c.sync_quality))
 
     def accepts(self, candidate: Candidate) -> bool:
         """후보가 재생 중인 곡인지. 가수와 제목이 뒤바뀐 등록본도 가수가 확인되면 허용"""

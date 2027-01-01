@@ -8,9 +8,10 @@ from typing import Optional
 import requests
 
 from src.log import describe
-from src.lyrics.availability import Server, first_found, handle_failure
+from src.lyrics.availability import Server, SourceUnavailable, first_found, handle_failure
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
-from src.lyrics.matching import Candidate, GuessMatcher, TrackMatcher, same_lyrics
+from src.lyrics.matching import Candidate, GuessMatcher, TrackMatcher, is_complete_copy, same_lyrics
+from src.lyrics.normalizer import split_trailing_paren
 from src.lyrics.race import run_in_background
 from src.lyrics.romaji import is_japanese_version, is_romaji
 from src.version import REPO, VERSION
@@ -23,6 +24,7 @@ _SESSION = requests.Session()
 _SESSION.headers["User-Agent"] = f"LyricsOverlay/{VERSION} (https://github.com/{REPO})"
 _TIMEOUT = 8
 _MIN_SAME_SONGS = 3    # 제목이 같은 노래가 하나뿐이라고 볼 최소 등록 수
+_MAX_COPY_SEARCHES = 4  # 가사가 같은 싱크 등록본을 찾을 때 보낼 최대 요청 수
 _JAPANESE_WAIT = 2.0   # 로마자 가사를 찾은 뒤 일본어 가사를 더 찾아보는 시간 (초)
 
 SERVER = Server("lrclib")
@@ -71,6 +73,7 @@ class LrclibSearch:
         self._matcher = matcher
         self._requests: dict[tuple, Future] = {}
         self._lock = threading.Lock()
+        self._unsynced: list[tuple[Candidate, bool]] = []   # 찾은 싱크 없는 등록본과, 가수까지 확인했는지
 
     def fetch(self, artist: str, title: str, album: str = "", duration: float = 0) -> Optional[dict]:
         """
@@ -126,6 +129,40 @@ class LrclibSearch:
             return None
         return self._to_answer(chosen, candidates, matcher)
 
+    @property
+    def has_unsynced(self) -> bool:
+        """지금까지의 검색에서 싱크 없는 가사를 찾은 적이 있는지"""
+        return bool(self._unsynced)
+
+    def search_synced_copy(self) -> Optional[dict]:
+        """찾아 둔 싱크 없는 가사와 가사가 같고 싱크도 있는 등록본을 반환.
+
+        같은 노래가 다른 언어의 제목으로 따로 등록된 경우가 많다 (여로 = Voyage). 제목 대신 가사로 같은
+        노래임을 확인하므로, 등록본에 적힌 제목과 가수, 추정한 곡명, 가사가 같은 등록본의 제목으로 넓게 찾는다.
+        """
+        chosen, is_verified = min(self._unsynced, key=lambda found: not found[1])
+        lyrics = _lines(chosen.data)
+        titles = [chosen.titles[0], *(guess.title for guess in self._matcher.guesses)]
+        queries = [{"track_name": titles[0]}, {"q": chosen.artists[0]}, *({"track_name": t} for t in titles[1:])]
+        unavailable, asked = None, []
+        while queries and len(asked) < _MAX_COPY_SEARCHES:
+            query = queries.pop(0)
+            if query in asked or not all(query.values()):
+                continue
+            asked.append(query)
+            try:
+                copies = [c for c in self._candidates(query) if _is_copy(_lines(c.data), lyrics)]
+            except SourceUnavailable as e:
+                unavailable = e
+                continue
+            if synced := self._matcher.fitting_sync(copies, chosen):
+                return {**synced.data, "verified": is_verified}
+            # 가사가 같은 등록본의 다른 제목은 추정한 것보다 확실하므로 먼저 확인. 덧붙인 괄호는 등록본마다 달라 뺌
+            queries = [{"track_name": (split_trailing_paren(c.titles[0]) or c.titles)[0]} for c in copies] + queries
+        if unavailable:
+            raise unavailable
+        return None
+
     def _request(self, path: str, params: dict) -> Future:
         """요청 시작. 이미 보낸 요청이면 그 응답을 사용"""
         key = (path, *sorted(params.items()))
@@ -157,7 +194,11 @@ class LrclibSearch:
 
     def _to_answer(self, chosen: Candidate, candidates: list[Candidate], matcher: TrackMatcher) -> dict:
         """고른 후보 → 검색 결과. 일본어 가사로 바꿔도 같은 노래이므로 가수는 처음 고른 후보로 확인"""
-        return {**self._in_japanese(chosen, candidates, matcher).data, "verified": matcher.is_verified(chosen)}
+        is_verified = matcher.is_verified(chosen)
+        chosen = self._in_japanese(chosen, candidates, matcher)
+        if not chosen.data["lrc_text"]:
+            self._unsynced.append((chosen, is_verified))
+        return {**chosen.data, "verified": is_verified}
 
     def _in_japanese(self, chosen: Candidate, candidates: list[Candidate], matcher: TrackMatcher) -> Candidate:
         """고른 가사가 로마자면 같은 노래를 일본어로 적은 등록본을 찾아 대신 반환. 없으면 그대로 반환"""
@@ -189,6 +230,11 @@ class LrclibSearch:
             if better:
                 return better
         return chosen
+
+
+def _is_copy(copy: list[str], lyrics: list[str]) -> bool:
+    """같은 노래의 가사를 빠짐없이 적은 것인지 (로마자 가사를 일본어로 적은 경우 포함)"""
+    return is_complete_copy(copy, lyrics) or is_japanese_version(copy, lyrics)
 
 
 def _to_candidates(items: list[dict]) -> list[Candidate]:

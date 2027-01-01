@@ -225,7 +225,7 @@ class LyricsFetcher(QObject):
         """온라인 소스를 동시에 검색해 (소스, 결과) 반환. 없으면 None.
 
         찾지 못했는데 답하지 못한 서버가 있으면 SourceUnavailable.
-        순위: 설정한 소스 순서 → 제목 속 정보로 재검색. 싱크 가사를 우선하고,
+        순위: 설정한 소스 순서 → 싱크 없는 가사와 가사가 같은 등록본 → 제목 속 정보로 재검색. 싱크 가사를 우선하고,
         얼마나 기다릴지는 SearchRace가 정한다. fallbacks=False면 주어진 검색어로만 찾는다.
         """
         matcher = TrackMatcher(track)
@@ -240,17 +240,19 @@ class LyricsFetcher(QObject):
         race = SearchRace(track)
         for rank, source in enumerate(sources):
             race.start(source, source, rank, searches[source])
+        # 설정한 소스 다음 순위는 가사가 같은 싱크 등록본, 그다음이 제목 속 정보로 재검색한 결과
+        copy_rank, next_rank = len(sources), len(sources) + 1
         singer = self._roman_singer(track, artist)
         if singer and fallbacks:
             by_singer = {"lrclib": lambda: lrclib_search.search_guess(singer, title, False, matcher),
                          "netease": lambda: netease.fetch(singer, title, matcher)}
             for rank, source in enumerate(sources):
                 if source in by_singer:
-                    race.start(("singer", source), source, len(sources) + rank, by_singer[source])
+                    race.start(("singer", source), source, next_rank + rank, by_singer[source])
 
         retry_after = ["lrclib"] if "lrclib" in sources else sources
         is_cover = extract_cover_source(track.title) is not None
-        retried = not fallbacks
+        retried = copy_asked = not fallbacks
         while True:
             # lrclib에 없으면 다른 소스를 기다리지 않고 바로 재검색.
             # 커버곡은 싱크 없는 가사만 찾았을 때도 원곡의 싱크 가사를 확인
@@ -260,7 +262,11 @@ class LyricsFetcher(QObject):
                 again = [("lrclib", s) for s in self._fallback_searches(track, artist, title, lrclib_search)]
                 again += self._guess_searches(track, artist, title, lrclib_search, "netease" in sources)
                 for i, (source, search) in enumerate(again):
-                    race.start(("fallback", i), source, len(sources) + i, search)
+                    race.start(("fallback", i), source, next_rank + i, search)
+
+            if not copy_asked and lrclib_search.has_unsynced and not race.found_any("lrc_text"):
+                copy_asked = True
+                race.start("copy", "lrclib", copy_rank, lrclib_search.search_synced_copy)
 
             choice = race.choice()
             if choice:
