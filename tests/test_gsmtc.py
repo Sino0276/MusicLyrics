@@ -848,7 +848,7 @@ class ClosedPlayerTest(GsmtcCase):
         self._refresh(self.session, seconds=.5)
         self.assertEqual(self.log, ["곡", "끝"])
 
-    def test_playback_without_artist_is_not_followed(self):
+    def test_paused_without_artist_is_not_followed(self):
         """곡을 열지 않은 유튜브 뮤직은 가수 없이 이름만 알려 옴. 이것을 따라가 닫은 플레이어의 가사가 남았음"""
         empty, song = FakeSession("YouTube Music", PAUSED), FakeSession("다른 곡", PAUSED)
         empty.artist = ""
@@ -857,14 +857,12 @@ class ClosedPlayerTest(GsmtcCase):
         self._refresh(empty, song)
         self.assertEqual(self.log, ["곡", "끝", "다른 곡"])
 
-    def test_song_without_artist_for_a_moment(self):
-        """따라가던 곡의 가수가 잠깐 비어도 다른 플레이어로 넘어가지 않음"""
-        other = FakeSession("다른 곡", PAUSED, app_id="SpotifyAB.2")
-        self.session.artist = ""
-        self._refresh(self.session, other)
-        self.session.artist = "x"
-        self._refresh(self.session, other, seconds=.3)
+    def test_ad_without_artist(self):
+        """가수 없는 광고가 나오는 동안 멈춰 있는 다른 플레이어로 넘어가거나 닫은 것으로 보지 않음"""
+        self.session.title, self.session.artist = "광고", ""
+        self._refresh(self.session, FakeSession("다른 곡", PAUSED, app_id="SpotifyAB.2"), seconds=.5)
         self.assertEqual(self.log, ["곡"])
+        self.assertIs(self.worker._session, self.session)   # 놓으면 다음 곡이 광고의 길이를 받음
 
     def test_next_song_does_not_get_old_length(self):
         """제목 없이 남은 플레이어에서 다른 곡을 틀면, 아직 남은 이전 곡의 길이를 쓰지 않음"""

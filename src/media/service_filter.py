@@ -243,8 +243,8 @@ class ServiceFilter:
             return Decision.PENDING, UNKNOWN
         key = (app_id, title, artist)
         last = self._last_played.get(app_id)
-        if playing and last and last.key == key and self._clock() - last.at < _BREAK_SEC:
-            self._note_played(key, last.service)   # 창이 가려져도 계속 재생 중
+        if playing and last and last.key == key:
+            self._extend_last(app_id)   # 창이 가려져도 계속 재생 중
         service = self._identify(app_id, title, artist, playing, session)
         if service != UNKNOWN:
             self._log_once(app_id, service)
@@ -268,6 +268,7 @@ class ServiceFilter:
         if key not in self._unknown_since:
             self._unknown_since = {key: now}
         if now - self._unknown_since[key] < _GRACE_SEC:
+            self._extend_last(app_id)   # 창 제목을 기다리는 동안은 쉰 것이 아님
             return Decision.PENDING, UNKNOWN
         service = self._other_than_music(key)
         self._log_once(app_id, service)
@@ -281,9 +282,10 @@ class ServiceFilter:
 
     def _identify(self, app_id: str, title: str, artist: str, playing: bool, session: Any) -> str:
         """서비스 판별. 유튜브 뮤직 여부를 알 수 없으면 UNKNOWN"""
-        if service := service_of_app(app_id):
-            return service
         key = (app_id, title, artist)
+        if service := service_of_app(app_id):
+            # 다른 창의 재생이 유튜브 뮤직이 아닌지 판단할 때 확인한 곡이 필요함 (_other_than_music)
+            return self._remember(key, service) if service == YOUTUBE_MUSIC else service
         song = _normalize(title)
         windows = self._normalized_windows(app_id)
         if not _BROWSER_APP_ID.search(app_id):
@@ -330,6 +332,12 @@ class ServiceFilter:
         """재생 중인 곡의 서비스를 확인했음을 기록"""
         self._last_played[key[0]] = _LastPlayed(service, key, self._clock())
 
+    def _extend_last(self, app_id: str) -> None:
+        """마지막으로 확인한 재생이 아직 이어지고 있음을 기록. 이미 오래 쉬었으면 그대로 둠"""
+        last, now = self._last_played.get(app_id), self._clock()
+        if last and now - last.at < _BREAK_SEC:
+            self._last_played[app_id] = last._replace(at=now)
+
     def _site_of(self, key: tuple, windows: list[BrowserWindow]) -> str | None:
         """창 제목으로 곡을 확인하지 못한 재생의 서비스, 알 수 없으면 None.
 
@@ -339,10 +347,8 @@ class ServiceFilter:
         """
         last = self._last_played.get(key[0])
         shows_youtube = any("youtube" in w.title and "youtube music" not in w.title for w in windows)
-        # 창 제목을 기다린 시간은 쉰 시간으로 세지 않음
-        started = self._unknown_since.get(key, self._clock())
         service = None
-        if last and started - last.at < _BREAK_SEC and (
+        if last and self._clock() - last.at < _BREAK_SEC and (
                 last.key == key or last.service == YOUTUBE or not shows_youtube):
             service = last.service
         elif not shows_youtube:

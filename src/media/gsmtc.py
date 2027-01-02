@@ -351,17 +351,15 @@ class GsmtcWorker(QObject):
                 continue
             title, artist = props.title or "", props.artist or ""
             is_attached = session is self._session
-            if not title and not playing:
-                pending = pending or is_attached   # 곡을 넘기는 중이거나, 플레이어를 닫아 빈 채로 남음
+            if not (title and artist) and not playing:
+                # 곡을 넘기는 중이거나, 플레이어를 닫아 빈 채로 남음. 곡을 열지 않은 유튜브 뮤직은
+                # 가수 없이 "YouTube Music"이라고 알려 오는데, 이것을 따라가면 닫은 곡의 가사가 남음
+                pending = pending or is_attached
                 continue
             # 목록을 다시 읽으면 같은 재생도 새 객체로 오므로 곡으로도 비교
-            if artist:
-                present = present or is_attached or (app_id, title, artist) == self._track_key
+            present = present or is_attached or (app_id, title, artist) == self._track_key
             decision, service = self._filter.decide(app_id, title, artist, playing, watched)
-            if decision is Decision.ALLOW and not artist:
-                # 곡을 열지 않은 유튜브 뮤직("YouTube Music")이나 광고. 따라가면 이전 곡의 가사가 남음
-                pending = pending or is_attached
-            elif decision is Decision.ALLOW:
+            if decision is Decision.ALLOW:
                 allowed.append(_Candidate(
                     session, props, (app_id, title, artist), service, playing))
             elif decision is Decision.PENDING:

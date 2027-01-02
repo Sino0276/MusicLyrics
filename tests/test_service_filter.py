@@ -163,6 +163,25 @@ class ServiceFilterTest(unittest.TestCase):
                     self.assertEqual(self._listen("S2"), (Decision.ALLOW, sf.FLO))
                     self.assertEqual(self._listen("S3"), (Decision.ALLOW, sf.FLO))
 
+    def test_same_song_after_long_break(self):
+        """전에 들은 플로의 곡을 한참 뒤에 다시 틀면, 그사이에 본 유튜브에서 이어진 재생으로 잘못 봄"""
+        self.windows = [FLO_WINDOW, IDLE]
+        self.assertEqual(self._listen("F1", 30), (Decision.ALLOW, sf.FLO))
+        self.windows = [youtube("Vid"), IDLE]
+        self._listen("Vid", 60)
+        self.now += 60.0
+        self.windows = [FLO_WINDOW, IDLE]
+        self.assertEqual(self._listen("F1", 30), (Decision.ALLOW, sf.FLO))
+
+    def test_edge_app_window_counts_as_checked_music(self):
+        """Edge의 앱 창은 앱 ID로 바로 구분하지만, 일반 창의 다른 재생을 막으려면 확인한 곡으로 기억해야 함"""
+        self._listen("Song", app_id="MSEdge.music.youtube.com_/watch")
+        for name, windows, service in (("멈춘 뒤 다른 사이트", ["YouTube Music", "뉴스 - Microsoft Edge"], sf.OTHER),
+                                       ("유튜브의 미리 보기", ["Song | YouTube Music", "YouTube - Microsoft Edge"], sf.YOUTUBE)):
+            with self.subTest(name):
+                self.windows = windows
+                self.assertEqual(self._listen(name, app_id="MSEdge"), (Decision.BLOCK, service))
+
     def test_music_site_hidden_when_app_started(self):
         """플로 탭을 가려 둔 채 앱을 켜면 처음에는 알 수 없지만, 탭으로 돌아오면 바로잡음"""
         self.windows = ["뉴스 — Mozilla Firefox"]
