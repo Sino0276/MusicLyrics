@@ -318,17 +318,24 @@ class CommandTest(GsmtcCase):
 class RepeatTest(GsmtcCase):
     """한 곡 반복 — 곡이 끝나기 직전에 처음으로 옮김"""
 
-    def _watch(self, repeat=True, status=PLAYING, moves=True, end=200.0, left=1.3, seconds=0.9) -> tuple:
-        """끝나기 left초 전부터 지켜본 뒤 (처음으로 옮긴 때의 남은 시간들, 실패 알림 수, 마지막 위치)"""
+    def _watch(self, repeat=True, status=PLAYING, moves=True, answer=True, end=200.0, left=1.3, seconds=0.9,
+               then=None, rate=1.0) -> tuple:
+        """끝나기 left초 전부터 지켜본 뒤 (옮긴 때의 남은 시간들, 곡 이름과 실패 알림의 순서, 마지막 위치).
+
+        then은 (몇 초 뒤, 세션을 받아 할 일)
+        """
         session = FakeSession(status=status, pos=200.0 - left, end=end, updated=now())
-        worker, asked, failed = GsmtcWorker([sf.SPOTIFY]), [], []
-        worker.repeat_failed.connect(lambda: failed.append(1))
+        session.rate = rate
+        sessions = [session]
+        worker, asked, log = GsmtcWorker([sf.SPOTIFY]), [], []
+        worker.track_changed.connect(lambda track: log.append(track.title), Qt.DirectConnection)
+        worker.repeat_failed.connect(lambda: log.append("실패"), Qt.DirectConnection)
 
         async def _change(ticks):
             asked.append((ticks, 200.0 - worker.get_position()))
             if moves:
                 session.pos, session.updated = 0.0, now()
-            return True
+            return answer
 
         session.try_change_playback_position_async = _change
 
@@ -336,39 +343,70 @@ class RepeatTest(GsmtcCase):
             worker._loop = asyncio.get_running_loop()
             worker._running = True
             worker.set_repeat(repeat)
-            with mock.patch.object(gsmtc, "_Manager", create=True) as windows:
-                windows.request_async = mock.AsyncMock(return_value=manager(session))
+            windows = SimpleNamespace(
+                get_sessions=lambda: list(sessions), get_current_session=lambda: None,
+                add_sessions_changed=lambda _: 1, remove_sessions_changed=lambda _: None)
+            with mock.patch.object(gsmtc, "_Manager", create=True) as manager_class:
+                manager_class.request_async = mock.AsyncMock(return_value=windows)
                 watching = asyncio.create_task(worker._watch_media())
+                if then:
+                    await asyncio.sleep(then[0])
+                    then[1](session, sessions)
+                    worker._sessions_dirty = True
                 await asyncio.sleep(seconds)
                 worker._running = False
                 await watching
 
-        with mock.patch.object(gsmtc, "_SEEK_WAIT_SEC", 0.1):
-            asyncio.run(_run())
-        return asked, len(failed), worker.get_position()
+        asyncio.run(_run())
+        return asked, log, worker.get_position()
+
+    @staticmethod
+    def _next_song(session, _sessions):
+        """플레이어가 다음 곡을 처음부터 재생"""
+        session.title, session.pos, session.end, session.updated = "B", 0.0, 180.0, now()
+        session.on_properties_changed(session, None)
 
     def test_goes_back_just_before_the_end(self):
-        asked, failed, position = self._watch()
-        self.assertEqual(([ticks for ticks, _ in asked], failed), ([0], 0))
+        asked, log, position = self._watch()
+        self.assertEqual(([ticks for ticks, _ in asked], log), ([0], ["A"]))
         self.assertAlmostEqual(asked[0][1], 1.0, delta=0.25)
         self.assertLess(position, 2.0)
+
+    def test_fast_playback(self):
+        """배속이면 그만큼 일찍 옮김"""
+        self.assertAlmostEqual(self._watch(left=2.6, rate=2.0)[0][0][1], 2.0, delta=0.4)
 
     def test_does_not_go_back(self):
         for name, case in (("반복 꺼짐", {"repeat": False}), ("일시정지", {"status": PAUSED}),
                            ("곡 길이를 모름", {"end": 0.0}), ("아직 남음", {"left": 60.0})):
             with self.subTest(name):
-                self.assertEqual(self._watch(**case, seconds=0.5)[:2], ([], 0))
+                self.assertEqual(self._watch(**case, seconds=0.5)[:2], ([], ["A"]))
 
-    def test_failure_is_reported_once(self):
-        """광고 중이라 옮기지 못하면 되풀이하지 않음"""
-        asked, failed, _ = self._watch(moves=False, left=0.5, seconds=1.2)
-        self.assertEqual((len(asked), failed), (1, 1))
+    def test_failure_is_reported_after_next_song(self):
+        """옮기지 못하면 되풀이하지 않고, 안내가 바로 지워지지 않게 다음 곡으로 넘어간 뒤에 알림"""
+        for name, case in (("성공했다고 답하지만 그대로", {}), ("거절", {"answer": False})):
+            with self.subTest(name):
+                asked, log, _ = self._watch(moves=False, left=1.1, then=(1.1, self._next_song), seconds=0.5, **case)
+                self.assertEqual((len(asked), log), (1, ["A", "B", "실패"]))
+
+    def test_no_false_failure(self):
+        """곡 제목 그대로 광고가 나왔다가 노래가 이어지거나, 플레이어를 닫은 때"""
+        def _song_resumes(session, _sessions):
+            session.pos, session.updated = 90.0, now()
+
+        with mock.patch.object(gsmtc, "_REPEAT_RESULT_SEC", 0.5), mock.patch.object(gsmtc, "_ENDED_SEC", 0.1):
+            for name, case in (("광고", {"then": (1.1, _song_resumes)}),
+                               ("옮긴 뒤 닫음", {"then": (0.3, lambda _, sessions: sessions.clear())}),
+                               ("옮기기 전에 닫음", {"left": 1.6, "then": (0.1, lambda _, sessions: sessions.clear())})):
+                with self.subTest(name):
+                    log = self._watch(moves=False, **{"left": 1.1, "seconds": 1.2, **case})[1]
+                    self.assertEqual(log, ["A"])
 
     def test_every_time_the_song_ends(self):
         worker = GsmtcWorker([sf.SPOTIFY])
-        worker._track, worker._repeat = TrackInfo("A", "x", duration=200.0), True
-        worker._start_task = lambda work: (work.close(), started.append(1))
+        worker._session, worker._track, worker._repeat = object(), TrackInfo("A", "x", duration=200.0), True
         started = []
+        worker._start_task = lambda work: (work.close(), started.append(1))
         worker._tracker.set_playing(True)
         for position in (199.5, 199.6, 0.0, 100.0, 199.5):
             worker._tracker._set(position)
@@ -706,6 +744,27 @@ class ClosedPlayerTest(GsmtcCase):
 
 
 class LateDurationTest(GsmtcCase):
+    def test_same_length_as_previous_song(self):
+        """길이가 같은 곡이 이어지면 곡 길이를 끝까지 알 수 없어, 한 곡 반복도 되지 않았음"""
+        for name, pass_time in (
+                ("새로 알려 온 길이", lambda s: setattr(s, "updated", now() + timedelta(seconds=4))),
+                ("새 통지 없이 시간이 지남", lambda _: setattr(self, "waited", 21.0))):
+            with self.subTest(name):
+                self.waited = 0.0
+                session, worker, tracks = FakeSession("A", updated=now()), GsmtcWorker([sf.SPOTIFY]), []
+                worker.track_changed.connect(tracks.append, Qt.DirectConnection)
+                clock = time.monotonic
+                with mock.patch.object(gsmtc.time, "monotonic", lambda: clock() + self.waited):
+                    asyncio.run(worker._refresh(manager(session)))
+                    session.title = "B"
+                    session.on_properties_changed(session, None)
+                    asyncio.run(worker._refresh(manager(session)))
+                    self.assertEqual([track.duration for track in tracks], [200.0, 0.0])   # 아직 이전 곡의 것일 수 있음
+                    pass_time(session)
+                    worker._fetch_timeline(session)
+                    asyncio.run(worker._refresh(manager(session)))
+                    self.assertEqual(tracks[-1].duration, 200.0)
+
     def test_length_after_second_notice(self):
         """곡 정보가 한 번 더 온 뒤에 길이가 오면, 처음 알린 객체에 채워지지 않던 문제"""
         for second_notice_first in (True, False):

@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Coroutine, Iterable, Optional
 
 from PySide6.QtCore import QObject, Signal, QThread
@@ -44,6 +45,8 @@ _MAX_FAILURES = 10        # 연달아 이만큼 읽지 못하면 Windows에 처�
 _SEEK_WAIT_SEC = 2.0      # 옮긴 위치를 플레이어가 알려 주기를 기다리는 시간
 _SEEK_NEAR_SEC = 2.0      # 요청한 위치에서 이만큼 안이면 옮겨진 것으로 봄
 _REPEAT_BEFORE_SEC = 1.0  # 한 곡 반복은 끝나기 이만큼 전에 처음으로 옮김. 더 늦으면 플레이어가 다음 곡으로 넘어감
+_REPEAT_RESULT_SEC = 5.0  # 반복하지 못했을 때 다음 곡으로 넘어가는지 지켜보는 시간
+_SAME_LENGTH_SEC = (3.0, 20.0)   # 곡이 바뀌고 이만큼 뒤에 새로 알려 오거나, 새 통지 없이 이만큼 지나도 길이가 이전 곡과 같으면 정말 같은 길이
 _ENDED_SEC = 5.0          # 따라가던 재생이 이만큼 보이지 않으면 플레이어를 닫은 것으로 봄 (목록을 다시 읽거나 곡을 넘기는 동안은 잠깐 비기도 함)
 
 
@@ -125,6 +128,7 @@ class GsmtcWorker(QObject):
         self._track: Optional[TrackInfo] = None
         self._timeline_end = 0.0    # 마지막으로 받은 길이
         self._previous_end = 0.0    # 직전 곡의 길이
+        self._track_since = (time.monotonic(), datetime.now(timezone.utc))   # 곡이 바뀐 시각 (monotonic, UTC)
         self._rename = RenameWatch()
 
         # 현재 연결된 세션 토큰 (정리용)
@@ -266,8 +270,7 @@ class GsmtcWorker(QObject):
                     failures += 1
                     if failures >= _MAX_FAILURES:
                         raise
-                self._repeat_if_ending()
-                await self._wait_for_change(min(_PENDING_POLL_SEC if pending else _POLL_SEC, self._until_repeat()))
+                await self._wait_for_change(min(_PENDING_POLL_SEC if pending else _POLL_SEC, self._repeat_if_ending()))
         finally:
             try:
                 manager.remove_sessions_changed(token)
@@ -399,6 +402,7 @@ class GsmtcWorker(QObject):
             return
         if new_track:
             self._track = None
+            self._track_since = (time.monotonic(), datetime.now(timezone.utc))
             left_session, left_key = self._left
             self._left = (None, None)
             # 그만 따라간 세션에서 다른 곡을 틀어도 이전 곡의 길이가 남아 있을 수 있음
@@ -421,6 +425,8 @@ class GsmtcWorker(QObject):
             self._props_dirty = False
             self._track_key = cand.key
             await self._emit_track(cand.props)
+        elif self._track and not self._track.duration:
+            self._fill_duration(self._timeline_end)   # 이전 곡과 길이가 같아 미뤄 둔 것
         if cand.service != self._service:
             self._service = cand.service
             self.service_changed.emit(cand.service)
@@ -501,10 +507,17 @@ class GsmtcWorker(QObject):
         except Exception:
             pass
 
-    def _fill_duration(self, end: float):
+    def _fill_duration(self, end: float, updated: Optional[datetime] = None):
         """현재 곡의 길이를 채움. 곡이 바뀐 직후에는 이전 곡의 길이가 남아 있으므로 제외"""
-        if self._track is not None and end > 0 and end != self._previous_end:
+        if self._track is not None and end > 0 and (end != self._previous_end or self._is_same_length(updated)):
             self._track.duration = end
+
+    def _is_same_length(self, updated: Optional[datetime]) -> bool:
+        """이전 곡과 같은 길이가 남아 있던 값이 아니라 정말 이 곡의 길이인지"""
+        since, since_utc = self._track_since
+        after_update, after_change = _SAME_LENGTH_SEC
+        return (time.monotonic() - since >= after_change
+                or updated is not None and updated > since_utc + timedelta(seconds=after_update))
 
     def _fetch_timeline(self, session):
         """플레이어가 알려 준 위치를 추정기에 반영"""
@@ -522,7 +535,7 @@ class GsmtcWorker(QObject):
         self._timeline_end = end
         self._rename.timeline(end, updated)
         if not self._rename.is_waiting():   # 다음 곡의 길이일 수 있음
-            self._fill_duration(end)
+            self._fill_duration(end, updated)
 
     async def _seek(self, seconds: float):
         """재생 위치를 옮기고 결과를 확인. 그사이 곡이 바뀌었으면 실패를 알리지 않음"""
@@ -560,40 +573,47 @@ class GsmtcWorker(QObject):
             return session.try_pause_async()
         return session.try_play_async()
 
-    def _until_repeat(self) -> float:
-        """한 곡 반복으로 처음으로 옮길 때까지 남은 시간 (초). 할 일이 없으면 무한대"""
-        end = self._track.duration if self._track else 0.0
-        if not self._repeat or self._repeat_tried or end <= 0:
-            return float("inf")
-        return max(0.0, self._tracker.time_until(end - _REPEAT_BEFORE_SEC))
+    def _repeat_if_ending(self) -> float:
+        """한 곡 반복을 켰고 곡이 곧 끝나면 처음으로 옮김. 그때까지 남은 시간(초)을 반환하고, 할 일이 없으면 무한대.
 
-    def _repeat_if_ending(self) -> None:
-        """한 곡 반복을 켰고 곡이 곧 끝나면 처음으로 옮김. 옮기지 못하면 되풀이하지 않고 다음 곡으로 넘어가게 둠"""
-        end = self._track.duration if self._track else 0.0
-        if end <= 0 or self._tracker.time_until(end - _REPEAT_BEFORE_SEC) > 0:
+        옮기지 못하면 되풀이하지 않고 다음 곡으로 넘어가게 둠
+        """
+        left = float("inf")
+        if self._repeat and self._session is not None and self._track and self._track.duration > 0:
+            left = self._tracker.time_until(self._track.duration) - _REPEAT_BEFORE_SEC
+        if left > 0:
             self._repeat_tried = False
-        elif self._until_repeat() <= 0:
+            return left
+        if not self._repeat_tried:
             self._repeat_tried = True
             self._start_task(self._restart_track())
+        return float("inf")
 
     async def _restart_track(self):
-        """한 곡 반복 — 노래를 처음으로 옮김"""
+        """한 곡 반복 — 노래를 처음으로 옮김. 옮기지 못해 다음 곡으로 넘어갔을 때만 실패를 알림"""
+        track_key = self._track_key
         try:
-            moved = await self._change_position(self._session, 0.0)
+            # 곡이 끝난 뒤까지 기다리면 처음부터 시작한 다음 곡을 옮겨진 것으로 잘못 봄
+            if await self._change_position(self._session, 0.0, _REPEAT_BEFORE_SEC * 0.8):
+                return
         except Exception as e:
             log.warning("한 곡 반복을 하지 못함: %s", describe(e))
-            moved = False
-        if not moved:
-            self.repeat_failed.emit()
+        deadline = time.monotonic() + _REPEAT_RESULT_SEC
+        while self._repeat and time.monotonic() < deadline:
+            if self._track_key != track_key:
+                if self._track_key is not None:   # None이면 플레이어를 닫음
+                    self.repeat_failed.emit()
+                return
+            await asyncio.sleep(0.05)
 
-    async def _change_position(self, session, seconds: float) -> bool:
-        """재생 위치를 옮기고 정말 옮겨졌는지 반환. 유튜브 광고 중에는 무시하면서도 성공했다고 답함"""
+    async def _change_position(self, session, seconds: float, wait: Optional[float] = None) -> bool:
+        """재생 위치를 옮기고 정말 옮겨졌는지 wait초(기본 _SEEK_WAIT_SEC)까지 지켜보고 반환. 유튜브 광고 중에는 무시하면서도 성공했다고 답함"""
         if session is None or not session.get_playback_info().controls.is_playback_position_enabled:
             return False
         before = session.get_timeline_properties().last_updated_time
         if not await session.try_change_playback_position_async(int(seconds * 10_000_000)):
             return False
-        deadline = time.monotonic() + _SEEK_WAIT_SEC
+        deadline = time.monotonic() + (_SEEK_WAIT_SEC if wait is None else wait)
         while time.monotonic() < deadline:
             timeline = session.get_timeline_properties()
             if (timeline.last_updated_time != before
