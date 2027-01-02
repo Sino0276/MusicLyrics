@@ -40,10 +40,12 @@ class AppDialog(QDialog):
         self.activateWindow()
 
     def move_to_cursor_screen(self):
-        """마우스가 있는 모니터의 가운데로 이동"""
+        """마우스가 있는 모니터의 가운데로 이동. 화면보다 크면 제목 표시줄이 보이게 위를 맞춤"""
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         frame = self.frameGeometry()
-        frame.moveCenter(screen.availableGeometry().center())
+        available = screen.availableGeometry()
+        frame.moveCenter(available.center())
+        frame.moveTop(max(frame.top(), available.top()))
         self.move(frame.topLeft())
 
 

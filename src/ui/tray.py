@@ -129,6 +129,8 @@ class SystemTray(QSystemTrayIcon):
         """메뉴를 열 때 재생 중인 곡이 있는지 반영"""
         for action in self._track_actions:
             action.setEnabled(self._ctrl.has_track())
+        # 곡이 없을 때 켜면 어느 플레이어의 반복인지 알 수 없음. 켜 둔 것은 언제든 끌 수 있음
+        self._act_repeat.setEnabled(self._ctrl.has_track() or self._ctrl.is_repeating_one())
 
     def notify(self, message: str, on_click: Callable[[], None] | None = None, is_problem: bool = True):
         """트레이 알림 표시. 누르면 on_click을 실행"""

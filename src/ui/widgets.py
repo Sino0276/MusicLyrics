@@ -39,6 +39,14 @@ def show_name(label: QLabel, name: str):
         set_state(label, "script", script)
 
 
+def show_checked(button: QAbstractButton, checked: bool):
+    """신호 없이 켜짐 표시만 맞춤. 켜짐 표시가 있는 버튼은 clicked 대신 toggled로 받고 표시는 이 함수로 바꿀 것.
+    화면 읽기 프로그램은 누르지 않고 표시만 바꾸므로, clicked로 받으면 아무 일도 일어나지 않음"""
+    button.blockSignals(True)
+    button.setChecked(checked)
+    button.blockSignals(False)
+
+
 def page_title(text: str) -> QLabel:
     """화면 맨 위의 제목"""
     label = QLabel(text)
@@ -205,9 +213,7 @@ class ToggleSwitch(QAbstractButton):
 
     def set_checked(self, value: bool):
         """신호 없이 상태만 맞춤 (단축키 등으로 바뀐 값을 표시할 때)"""
-        self.blockSignals(True)
-        self.setChecked(value)
-        self.blockSignals(False)
+        show_checked(self, value)
         self._slide.stop()
         self._move_knob(float(value))
 

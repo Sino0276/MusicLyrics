@@ -142,8 +142,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 ### 핵심 설계 결정
 
 - **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함. 배속(`playback_rate`)이면 흐른 시간에 배속을 곱하고, 멈춘 동안 0으로 알려 오는 값은 무시
-- **Apple Music과 플로**: 앱은 앱 ID로 판별(`service_filter._MUSIC_APPS`). 플로 PC 앱(Electron)의 정확한 앱 ID는 확인하지 못해 이름으로 넓게 인정하므로, 알게 되면 좁힐 것. 웹 플레이어는 창 제목에 곡명이 나오지 않아 서비스 이름만으로 판별하고(`_MUSIC_SITES`), 유튜브 창이 있으면 미리 보기일 수 있어 인정하지 않음. Apple Music 앱은 가수 칸에 `가수 — 앨범`을 넣어 보내므로 `gsmtc._Props`가 읽을 때 나눔(`apple_music.split_album`)
-- **서비스 추가**: `SERVICES`와 `_MUSIC_APPS`, locales의 `service_<이름>`. 음악 서비스면 `DEFAULT_ALLOWED`에도 넣으면 기존 사용자에게도 한 번 켜 줌(`config.known_services`에 없는 것만, 사용자가 끈 서비스는 그대로)
+- **Apple Music과 플로**: 앱은 앱 ID로 판별(`service_filter._APPS`). 플로 PC 앱은 `com.music-flo.www`(설치 파일에서 확인, 실제 재생은 확인하지 못함)이고, Edge의 앱 창은 앱 ID에 사이트 주소가 들어 있음. 웹 플레이어는 창 제목에 곡명이 나오지 않아 서비스 이름만으로 판별하고(`_MUSIC_SITES`), 유튜브 창이 있으면 미리 보기일 수 있어 인정하지 않음. 가려진 유튜브가 자동으로 튼 다음 영상이 플로로 잡히지 않도록, 15초(`_BREAK_SEC`) 이상 쉬지 않고 이어진 재생은 보이는 창이 바뀌어도 같은 사이트로 봄(`_site_of`). Apple Music 앱은 가수 칸에 `가수 — 앨범`을 넣어 보내므로 `gsmtc._Props`가 읽을 때 나눔(`apple_music.split_album`)
+- **서비스 추가**: `SERVICES`와 `_APPS`, locales의 `service_<이름>`. 음악 서비스면 `DEFAULT_ALLOWED`에도 넣으면 기존 사용자에게도 한 번 켜 줌(`config.known_services`에 없는 것만, 사용자가 끈 서비스는 그대로)
 - **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**. 단, 유튜브 뮤직 창이 비어 있거나 이미 확인한 다른 곡을 표시 중이고, 유튜브 창이 떠 있거나 이번 실행에서 유튜브 뮤직을 확인한 적이 있으면 유튜브 뮤직이 아니라고 보고 허용 목록을 따름(유튜브 미리 보기 등). 유튜브 뮤직은 재생 중에 곡명의 언어를 바꿔(`kaiju` → `怪獣`) 창 제목과 달라지기도 하므로, 창 제목으로 한 번 확인한 재생 세션은 그 프로세스에 유튜브 뮤직 창만 있는 동안(PWA) 계속 유튜브 뮤직으로 봄(`_shows_only_music`)
 - **유튜브 뮤직의 재생 세션**: 프로세스마다 하나만(`ServiceFilter._music_sessions`), 창 제목에 지금 그 곡이 표시될 때만 기록. 제목과 가수가 같다는 이유로 다른 세션을 믿지 말 것. 유튜브 뮤직에서 들은 곡의 영상이 유튜브에서 미리 보기로 재생되면, 그 뒤의 모든 유튜브 영상이 유튜브 뮤직으로 잡혔음. 세션 목록을 다시 읽어 객체가 바뀌면 `forget_session`으로 알리고, 같은 곡의 새 객체가 직후에만 이어받음
 - **처음 보는 브라우저**: 앱 ID가 `_BROWSER_APP_ID`에 없어도 유튜브·유튜브 뮤직 창에 같은 제목이 있으면 그 서비스로 보고, 없으면 기타. Dia·Arc(`TheBrowserCompany`)는 창 종류가 알려지지 않아 창을 띄운 프로세스의 앱 ID로 찾음(`_packaged_windows`). 판별 결과는 앱 ID별로 한 번씩 `app.log`에 남음(제목은 남기지 않음). 일시정지 중이거나 판정을 기다리는 동안은 기록하지 않으므로, `unknown`은 재생 중에 끝내 구분하지 못했다는 뜻
@@ -152,6 +152,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **재생 중에 바뀐 곡명**: 유튜브 뮤직은 시작한 지 2~10초 안에 제목을 다른 언어로 바꾸기도 함(`怪獣` → `Kaiju`). 가수가 같고 제목의 문자 종류가 다르면 `RenameWatch`가 곡 길이가 그대로인지 확인하고, 결론이 날 때까지(길면 20초) 보여 주던 가사를 유지. 같은 곡이면 `config.track_names`(다른 이름 → 저장한 식별자)에 기억해, 다음부터 `TrackInfo.track_id()`가 저장한 식별자를 반환. 새 이름 쪽에만 직접 고른 가사나 싱크가 있으면 그쪽을 쓰고, 양쪽 모두 있으면 합치지 않음. 지금 이름으로 만든 식별자가 필요하면 `name_id()` 사용
 - **멈춘 채로 앱을 켰을 때**: 멈춘 유튜브 뮤직은 창 제목에 곡명이 없음. 앱을 켠 뒤 아무것도 재생되지 않은 동안에만, 전에 가사를 저장한 곡이거나 유튜브 창이 없으면 유튜브 뮤직으로 봄(`ServiceFilter._was_playing_music`). 재생하면 창 제목으로 다시 판별
 - **플레이어를 닫았을 때**: 따라가던 재생이 5초(`gsmtc._ENDED_SEC`) 동안 보이지 않거나 제목 없이 멈춰 있으면 `media_ended`로 알려 가사를 비움. 정지 알림 없이 사라지기도 해, 그대로 두면 가사가 계속 흘러감. 세션 목록을 다시 읽으면 같은 재생도 새 객체로 오므로 앱 ID·제목·가수로도 비교
+- **닫힌 세션**: 창을 닫은 직후에 목록을 읽으면 닫힌 세션이 남아 마지막 곡을 계속 답함. 상태가 `CLOSED`인 세션은 없는 것으로 봄(`GsmtcWorker._refresh`). 곡을 열지 않은 유튜브 뮤직은 가수 없이 `YouTube Music`이라고만 알려 오므로, 가수가 없는 재생은 따라가지 않음(앱이 곡으로 보지 않아 이전 가사가 남음)
 - **늦게 오는 곡 길이**: 곡 정보는 앨범 그림 때문에 한 번 더 오기도 함. 이전 곡과 똑같은 길이는 남아 있던 값일 수 있어, 3초 뒤에 새로 알려 오거나 20초가 지나야 받아들임(`_is_same_length`). 곡 정보가 한 번 더 올 때 `TrackInfo`를 새로 만들면 나중에 온 길이가 앱과 검색에 전해지지 않으므로, 같은 곡이면 알려 둔 객체를 고침(`GsmtcWorker._emit_track`)
 - **가사를 볼 곳이 없으면 검색하지 않음**: 오버레이가 꺼져 있고 재생 중 화면도 보이지 않을 때(`AppController._are_lyrics_shown`). 미룬 검색(`_search_skipped`)은 둘 중 하나가 보이면 시작
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원. `reset_offset`은 저장한 값을 지워 기본 오프셋으로 되돌림
@@ -219,6 +220,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
 - **작은 창**: `QMessageBox`·`QInputDialog`·`QColorDialog` 대신 `dialogs.confirm`·`dialogs.ask_text`·`color_dialog.pick_color` 사용(폴더와 파일 고르기만 Windows 창). 버튼에는 "예" 대신 할 일을 적고, 지우는 일은 `danger=True`(빨간 버튼, Enter를 누르면 취소). 관리 창 없이 열 때는 부모를 None으로 하면 맨 앞에 표시. 테스트에서는 `src.ui.dialogs.confirm` 등을 대신함. 창을 만들 때의 `ensurePolished`를 빼면 띄우지 않고 지운 창의 색이 다음 창에 남음
 - **처음 실행 안내**: `welcome_done`이 False면 시작할 때 표시. 설정 파일이 있는데 이 항목이 없으면 기존 사용자이므로 표시하지 않음. 설정은 고르는 즉시 `AppController`로 적용. 옮겨 보는 단계에서만 오버레이의 잠금을 풀고, 넘어가거나 닫거나 앱을 끝내면 다시 잠금(`guide_moving`). 단계 추가는 `welcome._STEPS`
+- **켜짐 표시가 있는 버튼**: `clicked` 대신 `toggled`에 연결. 화면 읽기 프로그램의 켜고 끄기는 `clicked`를 보내지 않아 눌러도 반응하지 않았음. 코드에서 표시만 맞출 때는 신호가 나가지 않게 `widgets.show_checked` 사용
 - **접근성 이름**: 조작할 수 있는 위젯에는 모두 이름이 있어야 함(테스트로 확인). `SectionCard.add_row`는 이름과 식별자를 자동으로 넣음. 창의 버튼은 내용보다 뒤에 읽히게 함(`FormDialog.fit`)
 - **화면을 실제로 눌러 보기**: `.claude/skills/ui-check`의 시험용 앱과 agent-desktop을 사용. 사용자가 켜 둔 앱은 조작하지 말 것
 - **메뉴**: 트레이와 보관함의 메뉴는 `QMenu` 대신 `menu.PopupMenu` 사용. 항목 자리는 스타일시트, 모양은 `paintEvent`가 그림(항목 높이 40, 아이콘은 `ICONS` 이름). 켜고 끄는 항목은 `add_toggle`로 만들고 메뉴를 열 때(`SystemTray._refresh`) 상태를 맞춤

@@ -4,7 +4,7 @@ from dataclasses import asdict
 from unittest import mock
 
 from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QGuiApplication, QPixmap
+from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QGuiApplication, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QComboBox, QLabel, QPushButton, QScrollArea, QSlider, QSpinBox,
@@ -409,6 +409,29 @@ class AppTest(AppCase):
                                      (tr(f"repeat_{mode.value}"), mode is not RepeatMode.OFF))
                     tray._refresh()
                     self.assertEqual(tray._act_repeat.isChecked(), mode is RepeatMode.ONE)
+                    self.assertEqual(tray._act_repeat.isEnabled(), mode is RepeatMode.ONE or self.app.has_track())
+
+    def test_buttons_work_with_screen_readers(self):
+        """화면 읽기 프로그램은 버튼을 누르지 않고 켜짐 표시만 바꿈. 그래도 눌렀을 때와 똑같이 동작하고, 한 번만 실행됨"""
+        def toggle(button):
+            QAccessible.queryAccessibleInterface(button).actionInterface().doAction(QAccessibleActionInterface.toggleAction())
+
+        sidebar, bar = self.window._sidebar, self.window._now_playing.playback
+        for press in (toggle, lambda button: button.click()):
+            for page_id in ("themes", "now_playing", "now_playing", "settings"):   # 보고 있는 화면을 또 눌러도 그대로
+                press(sidebar._buttons[page_id])
+                self.assertEqual(self.window._current_page_id(), page_id)
+                self.assertEqual([name for name, button in sidebar._buttons.items() if button.isChecked()], [page_id])
+            self._play("곡")
+            self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=0.0))
+            self.app._on_controls_changed(PlaybackControls(repeat=True, repeat_all=True))
+            press(bar.btn_repeat)
+            self.app._gsmtc.set_repeat.assert_called_once_with(RepeatMode.ALL)
+            self.assertFalse(bar.btn_repeat.isChecked())
+            presets = self.window._page_themes._presets
+            for name in ("pink", "pink", "green"):
+                press(presets[name])
+                self.assertEqual([other for other, button in presets.items() if button.isChecked()], [name])
 
     def test_repeat_can_always_be_turned_off(self):
         """반복할 수 없는 곡으로 바뀌어도 화면과 트레이에서 끌 수 있음"""

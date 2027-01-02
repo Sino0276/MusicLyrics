@@ -66,10 +66,12 @@ class ServiceFilterTest(unittest.TestCase):
                 self.assertEqual(self._decide(title, app_id="NewBrowser")[1], service)
 
     def test_music_apps(self):
-        """음악 서비스의 Windows 앱. 이름에 flo가 들어 있을 뿐인 앱은 기타"""
+        """앱 ID로 아는 서비스. 이름에 flo가 들어 있을 뿐인 앱은 기타. Edge의 앱 창은 앱 ID에 주소가 있음"""
         for app_id, service in (
                 ("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", sf.APPLE_MUSIC), ("AppleMusic.exe", sf.APPLE_MUSIC),
-                ("FLO.exe", sf.FLO), ("electron.app.FLO", sf.FLO), ("kr.co.musicmates.pc", sf.FLO),
+                ("com.music-flo.www", sf.FLO), ("FLO.exe", sf.FLO), ("electron.app.FLO", sf.FLO),
+                ("MSEdge.music.youtube.com_/watch", sf.YOUTUBE_MUSIC), ("MSEdge.music.apple.com_/kr", sf.APPLE_MUSIC),
+                ("MSEdge.www.youtube.com_/", sf.YOUTUBE), ("MSEdge.www.music-flo.com_/", sf.FLO),
                 ("Overflow.exe", sf.OTHER), ("FlowMusic.exe", sf.OTHER), ("Floorp-1A2B", sf.OTHER)):
             with self.subTest(app_id):
                 self.assertEqual(self._decide("Song", app_id=app_id)[1], service)
@@ -106,6 +108,55 @@ class ServiceFilterTest(unittest.TestCase):
         self.assertEqual(self._decide("Song"), (Decision.ALLOW, sf.FLO))
         self.windows[1] = youtube_music("Song")
         self.assertEqual(self._decide("Song"), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+
+    def test_hidden_youtube_is_not_taken_for_music_site(self):
+        """유튜브를 튼 채 플로 탭으로 옮기면, 가려진 유튜브가 자동으로 튼 다음 영상이 플로로 잡혔음"""
+        flo = "FLO - 팬이 되는 순간, FLO — Mozilla Firefox"
+        for name, first, other in (("유튜브", [youtube("Vid")], []), ("다른 사이트", ["뉴스 — Mozilla Firefox"], []),
+                                   ("유튜브 뮤직 창도 있음", [youtube("Vid")], [IDLE])):
+            with self.subTest(name):
+                self.filter = self._make()
+                self.windows = [youtube_music("Song A")]
+                self._decide("Song A")   # 확인한 적이 없으면 유튜브 뮤직 창이 있을 때 구분하지 못한 것으로 보고 허용함
+                self.windows = first + other
+                self._decide("Vid")
+                self.windows = [flo] + other
+                self.assertEqual(self._decide("Vid")[0], Decision.BLOCK)
+                self.now += 8.0   # 다음 영상을 틀기까지 세는 시간
+                self._decide("Next")
+                self.now += 4.0
+                self.assertEqual(self._decide("Next")[0], Decision.BLOCK)
+                self.now += 20.0   # 쉬었다가 재생하면 창에 보이는 플로의 곡
+                self._decide("Song")
+                self.now += 4.0
+                self.assertEqual(self._decide("Song"), (Decision.ALLOW, sf.FLO))
+
+    def test_music_site_in_hidden_tab(self):
+        """플로를 듣다가 다른 탭으로 옮겨도 듣던 곡과 이어지는 곡은 플로"""
+        for name, other in (("플로만", []), ("유튜브 뮤직 창도 있음", [IDLE])):
+            with self.subTest(name):
+                self.filter = self._make()
+                self.windows = ["FLO - 팬이 되는 순간, FLO — Mozilla Firefox"] + other
+                self._decide("Song")
+                self.now += 4.0
+                self._decide("Song")
+                self.windows = ["뉴스 — Mozilla Firefox"] + other
+                self.assertEqual(self._decide("Song"), (Decision.ALLOW, sf.FLO))
+                self._decide("Next")
+                self.now += 4.0
+                self.assertEqual(self._decide("Next"), (Decision.ALLOW, sf.FLO))
+                self.now += 60.0   # 오래 멈췄다가 다시 재생
+                self._decide("Next")
+                self.now += 4.0
+                self.assertEqual(self._decide("Next"), (Decision.ALLOW, sf.FLO))
+
+    def test_unknown_is_blocked_without_youtube_music(self):
+        """유튜브 뮤직을 끈 사람에게 구분하지 못한 재생을 보여 주고 유튜브 뮤직 안내까지 띄웠음"""
+        self.filter = self._make([sf.SPOTIFY, sf.APPLE_MUSIC, sf.FLO])
+        self.windows = [youtube_music("Different")]
+        self._decide("Song")
+        self.now = 4.0
+        self.assertEqual(self._decide("Song"), (Decision.BLOCK, sf.OTHER))
 
     def test_result_is_logged_once_without_title(self):
         self.windows = [youtube("Secret")]

@@ -9,7 +9,7 @@ from src.i18n import tr
 from src.media.base import PlaybackControls, RepeatMode
 from src.ui import theme
 from src.ui.icons import paint_icon
-from src.ui.widgets import IconButton
+from src.ui.widgets import IconButton, show_checked
 
 _PLAY_SIZE = 40
 _ICON_SIZE = 20
@@ -56,7 +56,7 @@ class PlaybackBar(QWidget):
         self.btn_previous.clicked.connect(self.previous_clicked)
         self.btn_toggle.clicked.connect(self.toggle_clicked)
         self.btn_next.clicked.connect(self.next_clicked)
-        self.btn_repeat.clicked.connect(self._on_repeat_clicked)
+        self.btn_repeat.toggled.connect(self._on_repeat_clicked)
 
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -99,7 +99,7 @@ class PlaybackBar(QWidget):
         if mode is not self._repeat:
             self._repeat = mode
             self._show_controls()
-        self.btn_repeat.setChecked(mode is not RepeatMode.OFF)
+        show_checked(self.btn_repeat, mode is not RepeatMode.OFF)
         self.btn_repeat.set_icon("repeat_one" if mode is RepeatMode.ONE else "repeat", tr(f"repeat_{mode.value}"))
 
     def _on_repeat_clicked(self):

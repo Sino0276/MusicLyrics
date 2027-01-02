@@ -57,6 +57,13 @@ class WelcomeTest(AppCase):
             self.app._tray.hide()
             self.assertEqual(show.called, not done)
 
+    def test_fits_small_screen(self):
+        """화면 배율 200%인 1920×1080에서는 작업 표시줄을 빼고 492만 쓸 수 있어, 제목 표시줄이 화면 밖으로 나갔음"""
+        for language in ("ko", "en", "ja"):
+            with self.subTest(language):
+                self.app.set_language(language)
+                self.assertLessEqual(self.dialog.height(), 492 - 32)   # 32는 제목 표시줄
+
     def test_services(self):
         """고르는 즉시 반영하고, 하나도 없으면 넘어갈 수 없음"""
         toggles = self.dialog._toggles

@@ -7,7 +7,7 @@ from typing import Callable
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter
-from PySide6.QtWidgets import QComboBox, QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from src.config import AppConfig
 from src.i18n import LANGUAGES, I18n, tr
@@ -144,14 +144,19 @@ class WelcomeDialog(FormDialog):
         language.add_row(tr("language_label"), self._cmb_language)
         column.addWidget(language)
 
-        services = SectionCard()
+        # 한 줄로 늘어놓으면 글자를 크게 쓰는 화면에서 창이 화면보다 높아짐
+        cards = QHBoxLayout()
+        cards.setSpacing(8)
+        half = (len(SERVICES) + 1) // 2
         self._toggles = {}
-        for service in SERVICES:
-            toggle = self._toggles[service] = ToggleSwitch(service in self._cfg.allowed_services)
-            toggle.toggled.connect(self._on_services_changed)
-            services.add_row(tr(f"service_{service}"), toggle,
-                             tr("service_youtube_music_hint") if service == "youtube_music" else "")
-        column.addWidget(services)
+        for names in (SERVICES[:half], SERVICES[half:]):
+            card = SectionCard()
+            for service in names:
+                toggle = self._toggles[service] = ToggleSwitch(service in self._cfg.allowed_services)
+                toggle.toggled.connect(self._on_services_changed)
+                card.add_row(tr(f"service_{service}"), toggle)
+            cards.addWidget(card)
+        column.addLayout(cards)
 
     def _build_move(self, column: QVBoxLayout):
         """오버레이가 있는 자리, 옮겼는지, 잠겨 있는지"""

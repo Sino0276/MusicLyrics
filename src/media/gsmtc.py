@@ -18,7 +18,7 @@ from .apple_music import split_album
 from .base import PlaybackControls, RepeatMode, TrackInfo
 from .position import PositionTracker
 from .rename import RenameWatch, Verdict
-from .service_filter import APPLE_MUSIC, DEFAULT_ALLOWED, Decision, ServiceFilter, music_app
+from .service_filter import APPLE_MUSIC, DEFAULT_ALLOWED, Decision, ServiceFilter, service_of_app
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class _Props:
     def read(cls, app_id: str, props: Any) -> "_Props":
         """Windows의 곡 정보를 옮겨 담음. 가수 칸에 앨범까지 넣는 앱은 나눔"""
         artist, album = props.artist or "", props.album_title or ""
-        if music_app(app_id) == APPLE_MUSIC:
+        if service_of_app(app_id) == APPLE_MUSIC:
             artist, album = split_album(artist, album)
         return cls(props.title or "", artist, album, props.thumbnail)
 
@@ -337,9 +337,11 @@ class GsmtcWorker(QObject):
         for watched in self._sessions:
             session = watched.session
             try:
+                status = session.get_playback_info().playback_status
+                if status == _PlaybackStatus.CLOSED:
+                    continue   # 목록을 조금 일찍 읽으면 닫힌 세션이 남아, 마지막 곡을 계속 답함
                 props = await watched.props()
-                playing = (session.get_playback_info().playback_status
-                           == _PlaybackStatus.PLAYING)
+                playing = status == _PlaybackStatus.PLAYING
                 app_id = session.source_app_user_model_id or ""
             except Exception:
                 # 닫히는 중인 세션 — 다음 주기에 목록을 다시 읽음
@@ -353,9 +355,13 @@ class GsmtcWorker(QObject):
                 pending = pending or is_attached   # 곡을 넘기는 중이거나, 플레이어를 닫아 빈 채로 남음
                 continue
             # 목록을 다시 읽으면 같은 재생도 새 객체로 오므로 곡으로도 비교
-            present = present or is_attached or (app_id, title, artist) == self._track_key
+            if artist:
+                present = present or is_attached or (app_id, title, artist) == self._track_key
             decision, service = self._filter.decide(app_id, title, artist, playing, watched)
-            if decision is Decision.ALLOW:
+            if decision is Decision.ALLOW and not artist:
+                # 곡을 열지 않은 유튜브 뮤직("YouTube Music")이나 광고. 따라가면 이전 곡의 가사가 남음
+                pending = pending or is_attached
+            elif decision is Decision.ALLOW:
                 allowed.append(_Candidate(
                     session, props, (app_id, title, artist), service, playing))
             elif decision is Decision.PENDING:
@@ -395,6 +401,7 @@ class GsmtcWorker(QObject):
         self._track_key = None
         self._service = None
         self._missing_since = None
+        self.repeat_changed.emit(self._own_repeat())   # 닫은 플레이어의 반복 상태가 켜진 채로 보이지 않게 함
 
     def _watch(self, sessions: list):
         """지켜볼 세션을 바꿈"""

@@ -7,6 +7,7 @@ from src.i18n import tr
 from src.ui import theme
 from src.ui.icons import paint_icon
 from src.ui.now_playing import MiniPlayer
+from src.ui.widgets import show_checked
 
 _WIDTH = 192
 _BUTTON_HEIGHT = 40
@@ -56,7 +57,7 @@ class Sidebar(QWidget):
         layout.setContentsMargins(8, 16, 8, 8)
         layout.setSpacing(4)
         for page_id, button in self._buttons.items():
-            button.clicked.connect(lambda _, chosen=page_id: self.page_chosen.emit(chosen))
+            button.toggled.connect(lambda _, chosen=page_id: self.page_chosen.emit(chosen))
             layout.addWidget(button)
         layout.addStretch()
         layout.addWidget(self.mini_player)
@@ -70,4 +71,4 @@ class Sidebar(QWidget):
     def select(self, page_id: str):
         """보고 있는 화면을 표시"""
         for other, button in self._buttons.items():
-            button.setChecked(other == page_id)
+            show_checked(button, other == page_id)

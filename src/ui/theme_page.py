@@ -20,6 +20,7 @@ from src.ui.overlay_colors import OUTLINE_OFFSETS, PRESETS, OverlayColors
 from src.ui.icons import paint_icon
 from src.ui.widgets import (
     IconButton, SectionCard, ToggleSwitch, ignore_wheel, leave_undo_to_window, note,
+    show_checked,
 )
 
 _CATEGORIES = ("presets", "effects", "font", "colors")
@@ -322,7 +323,7 @@ class ThemePage(CategoryView):
             else:
                 button = PresetButton(choice.title, choice.look)
                 presets.append(button)
-            button.clicked.connect(lambda _, c=choice: self._use(c))
+            button.toggled.connect(lambda _, c=choice: self._use(c))
         self._presets = dict(zip(PRESETS, presets))
         for i, button in enumerate([*self._theme_buttons(), self._btn_save]):
             self._grid.addWidget(button, i // _PRESET_COLUMNS, i % _PRESET_COLUMNS)
@@ -459,7 +460,7 @@ class ThemePage(CategoryView):
         if looks.choices(self._cfg) != self._choices:
             self._fill_grid()
         for button, chosen in zip(self._theme_buttons(), looks.selected(self._cfg, self._choices)):
-            button.setChecked(chosen)
+            show_checked(button, chosen)
         self._cmb_font.select(self._cfg.font_family)
         self._cmb_weight.blockSignals(True)
         self._cmb_weight.setCurrentIndex(max(0, self._cmb_weight.findData(self._cfg.font_weight)))

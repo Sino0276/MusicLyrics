@@ -18,7 +18,7 @@ from src.media.service_filter import ServiceFilter
 from tests.support import qt_app, record, wait_until
 from tests.test_service_filter import FIREFOX, IDLE, browser_windows, youtube, youtube_music
 
-PLAYING, PAUSED = 4, 5
+CLOSED, PLAYING, PAUSED = 0, 4, 5
 
 
 def controls(**changes) -> SimpleNamespace:
@@ -38,6 +38,7 @@ class FakeSession:
 
     def __init__(self, title="A", status=PLAYING, pos=0.0, end=200.0, updated=None, app_id="SpotifyAB"):
         self.title, self.status, self.pos, self.end = title, status, pos, end
+        self.artist = "x"
         self.updated = updated
         self.rate = 1.0
         self.source_app_user_model_id = app_id
@@ -61,7 +62,7 @@ class FakeSession:
 
     async def try_get_media_properties_async(self):
         self.reads += 1
-        return SimpleNamespace(title=self.title, artist="x", album_title="", thumbnail=None)
+        return SimpleNamespace(title=self.title, artist=self.artist, album_title="", thumbnail=None)
 
     def get_playback_info(self):
         return SimpleNamespace(playback_status=self.status, playback_rate=self.rate, controls=controls())
@@ -93,7 +94,7 @@ def manager(*sessions):
 class GsmtcCase(unittest.TestCase):
     def setUp(self):
         qt_app()
-        patcher = mock.patch.object(gsmtc, "_PlaybackStatus", SimpleNamespace(PLAYING=PLAYING), create=True)
+        patcher = mock.patch.object(gsmtc, "_PlaybackStatus", SimpleNamespace(PLAYING=PLAYING, CLOSED=CLOSED), create=True)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -511,6 +512,12 @@ class PlayerRepeatTest(GsmtcCase):
         self._run(self.spotify)
         self.assertEqual((self.modes[-1], self.spotify.asked), (RepeatMode.OFF, []))
 
+    def test_closing_player_clears_repeat(self):
+        """반복을 켜 둔 Spotify를 닫아도 트레이에 반복이 켜진 것으로 보였음"""
+        self.spotify.mode = 1
+        self._run(self.spotify, self.worker._stop_following)
+        self.assertEqual(self.modes, [RepeatMode.ONE, RepeatMode.OFF])
+
     def test_without_library(self):
         """반복용 라이브러리가 설치되지 않아도 한 곡 반복은 됨"""
         with mock.patch.object(gsmtc, "_PLAYER_REPEAT", {}):
@@ -830,6 +837,32 @@ class ClosedPlayerTest(GsmtcCase):
                 self.session = FakeSession("곡")
                 self._refresh(self.session)
                 self.assertEqual(self.log, ["끝", "곡"])
+
+    def test_closed_session_left_in_list(self):
+        """멈춘 채로 창을 닫으면 목록에 남은 닫힌 세션이 마지막 곡을 계속 답해, 가사가 사라지지 않았음"""
+        self.session.status = PAUSED
+        self._refresh(self.session)
+        self.session.status = CLOSED
+        self._refresh(self.session, seconds=.5)
+        self.assertEqual(self.log, ["곡", "끝"])
+
+    def test_playback_without_artist_is_not_followed(self):
+        """곡을 열지 않은 유튜브 뮤직은 가수 없이 이름만 알려 옴. 이것을 따라가 닫은 플레이어의 가사가 남았음"""
+        empty, song = FakeSession("YouTube Music", PAUSED), FakeSession("다른 곡", PAUSED)
+        empty.artist = ""
+        self._refresh(empty, seconds=.5)
+        self.assertEqual(self.log, ["곡", "끝"])
+        self._refresh(empty, song)
+        self.assertEqual(self.log, ["곡", "끝", "다른 곡"])
+
+    def test_song_without_artist_for_a_moment(self):
+        """따라가던 곡의 가수가 잠깐 비어도 다른 플레이어로 넘어가지 않음"""
+        other = FakeSession("다른 곡", PAUSED, app_id="SpotifyAB.2")
+        self.session.artist = ""
+        self._refresh(self.session, other)
+        self.session.artist = "x"
+        self._refresh(self.session, other, seconds=.3)
+        self.assertEqual(self.log, ["곡"])
 
     def test_next_song_does_not_get_old_length(self):
         """제목 없이 남은 플레이어에서 다른 곡을 틀면, 아직 남은 이전 곡의 길이를 쓰지 않음"""
