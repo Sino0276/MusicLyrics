@@ -19,7 +19,7 @@ from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, note, text_s
 
 _STEPS = ("listen", "move", "keys")
 _KEYS = ("toggle_overlay", "lock_position", "choose_lyrics")   # 가장 자주 쓰는 단축키만 소개
-_WIDTH = 480
+_WIDTH = 496   # 일본어로 된 서비스 이름도 두 열에 들어가는 너비
 _DOT = 8
 _MAP_HEIGHT = 152
 

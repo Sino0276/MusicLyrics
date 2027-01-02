@@ -3,7 +3,7 @@ from unittest import mock
 
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from src.config import ThemeConfig
 from src.i18n import I18n, system_language, tr
@@ -63,6 +63,10 @@ class WelcomeTest(AppCase):
             with self.subTest(language):
                 self.app.set_language(language)
                 self.assertLessEqual(self.dialog.height(), 492 - 32)   # 32는 제목 표시줄
+                self.dialog.show()
+                for label in self.dialog.findChildren(QLabel):
+                    if label.isVisible() and not label.wordWrap():
+                        self.assertGreaterEqual(label.width(), label.sizeHint().width(), label.text())
 
     def test_services(self):
         """고르는 즉시 반영하고, 하나도 없으면 넘어갈 수 없음"""

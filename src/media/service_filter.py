@@ -62,8 +62,8 @@ _IDLE_MUSIC_TITLE = re.compile(
 
 # 곡 전환 직후에는 창 제목이 늦게 바뀌므로 이 시간만큼 기다린 뒤 실패로 판정
 _GRACE_SEC = 3.0
-# 이만큼 쉬지 않고 이어진 재생은 같은 사이트의 것으로 봄. 유튜브가 다음 영상을 자동으로 틀기까지 걸리는 시간보다 길어야 함
-_BREAK_SEC = 15.0
+# 쉰 시간이 이보다 짧으면 이어진 재생으로 봄. 유튜브가 다음 영상을 자동으로 틀기까지 걸리는 시간보다 길어야 함
+_BREAK_SEC = 12.0
 # 기억해 둘 판정 개수 상한
 _MAX_REMEMBERED = 500
 # 한 번에 확인할 창 개수 상한. 찾는 도중에 창 순서가 계속 바뀌어도 끝나게 함
@@ -86,7 +86,7 @@ class _MusicSession:
 
 
 class _LastPlayed(NamedTuple):
-    """브라우저가 마지막으로 재생한 것 (유튜브 뮤직 제외)"""
+    """브라우저에서 마지막으로 확인한 재생 (유튜브나 웹 플레이어)"""
     service: str
     key: tuple
     at: float   # 마지막으로 재생 중이던 시각
@@ -221,7 +221,7 @@ class ServiceFilter:
         self._unknown_since: dict[tuple, float] = {}
         self._is_known_song = is_known_song   # (제목, 아티스트)의 가사를 전에 저장했는지
         self._paused_music: dict[tuple, bool] = {}   # 멈춘 채로 발견한 곡 → 저장한 곡인지
-        self._last_played: dict[str, _LastPlayed] = {}   # 브라우저의 앱 ID → 마지막 재생
+        self._last_played: dict[str, _LastPlayed] = {}   # 브라우저의 앱 ID → 마지막으로 확인한 재생
         self._has_played = False   # 앱을 켠 뒤 무엇이든 재생된 적이 있는지
         self._logged: set[tuple[str, str]] = set()   # 오류 기록에 남긴 (앱 ID, 서비스)
 
@@ -242,9 +242,11 @@ class ServiceFilter:
         if not title:
             return Decision.PENDING, UNKNOWN
         key = (app_id, title, artist)
+        last = self._last_played.get(app_id)
+        if playing and last and last.key == key and self._clock() - last.at < _BREAK_SEC:
+            self._note_played(key, last.service)   # 창이 가려져도 계속 재생 중
         service = self._identify(app_id, title, artist, playing, session)
         if service != UNKNOWN:
-            self._note_played(key, service, playing)
             self._log_once(app_id, service)
             allowed = service in self._allowed
             return (Decision.ALLOW if allowed else Decision.BLOCK), service
@@ -268,7 +270,6 @@ class ServiceFilter:
         if now - self._unknown_since[key] < _GRACE_SEC:
             return Decision.PENDING, UNKNOWN
         service = self._other_than_music(key)
-        self._note_played(key, service, playing)
         self._log_once(app_id, service)
         if service != UNKNOWN:
             # 창 제목이 늦게 바뀐 경우에 바로잡을 수 있도록 이 판정은 기억하지 않음
@@ -298,6 +299,8 @@ class ServiceFilter:
             self._trust_session(session, key, playing, showing)
             return self._remember(key, YOUTUBE_MUSIC)
         if song in map(_youtube_video, youtube_titles):
+            if playing:
+                self._note_played(key, YOUTUBE)
             return self._remember(key, YOUTUBE)
         # 2) 유튜브 뮤직 앱의 재생은 창 제목과 곡명이 달라도 유튜브 뮤직
         remembered = self._remembered.get(key)
@@ -308,41 +311,45 @@ class ServiceFilter:
         # 3) 유튜브 창 제목에 곡명이 들어 있거나 이전에 확인한 재생
         if any(song in title for title in youtube_titles):
             return self._remember(key, YOUTUBE)
+        # 4) 다른 음악 사이트. 유튜브 뮤직 창도 있으면 창 제목이 늦게 바뀌는 중일 수 있어 나중에 판단 (_other_than_music)
+        if playing and not music_windows and remembered in (None, OTHER):
+            if site := self._site_of(key, windows):
+                # 이어진 재생으로 짐작한 것은 기억하지 않아, 쉬었다가 재생하면 다시 판단
+                return self._remember(key, site) if site == _music_site(windows) else site
         # 유튜브 뮤직에서 들은 곡과 제목, 가수가 같은 영상일 수 있으므로 다른 세션이면 기억을 믿지 않음
         if remembered and (remembered != YOUTUBE_MUSIC or session is None):
+            if playing and remembered in _MUSIC_SITES:
+                self._note_played(key, remembered)
             return remembered
-        # 4) 유튜브 뮤직 창이 아예 없으면 다른 사이트의 재생.
-        # 있으면 창 제목이 늦게 바뀌는 중일 수 있어 나중에 판단 (_other_than_music)
-        if music_windows:
-            return UNKNOWN
-        site = self._site_of(key, windows) if playing else None
-        # 웹 플레이어가 보이는데도 인정하지 않은 것은 확실하지 않으므로, 쉬었다가 재생하면 다시 판단
-        if site is None and (not playing or _music_site(windows)):
-            return OTHER
-        return self._remember(key, site or OTHER)
+        # 5) 유튜브 뮤직 창이 아예 없으면 다른 사이트의 재생
+        if not music_windows:
+            return self._remember(key, OTHER)
+        return UNKNOWN
 
-    def _note_played(self, key: tuple, service: str, playing: bool) -> None:
-        """브라우저가 재생 중인 것을 기록. 유튜브 뮤직은 창 제목과 세션으로 따로 구분하므로 제외"""
-        if playing and service not in (UNKNOWN, YOUTUBE_MUSIC):
-            self._last_played[key[0]] = _LastPlayed(service, key, self._clock())
+    def _note_played(self, key: tuple, service: str) -> None:
+        """재생 중인 곡의 서비스를 확인했음을 기록"""
+        self._last_played[key[0]] = _LastPlayed(service, key, self._clock())
 
     def _site_of(self, key: tuple, windows: list[BrowserWindow]) -> str | None:
-        """재생 중인 웹 플레이어의 서비스, 알 수 없으면 None.
+        """창 제목으로 곡을 확인하지 못한 재생의 서비스, 알 수 없으면 None.
 
-        창 제목에는 곡명이 없어 그 창의 재생인지 확인할 수 없다. 유튜브를 튼 채 플로 탭으로 옮기면 가려진
-        유튜브의 다음 영상이 플로로 보이므로, 쉬지 않고 이어진 재생은 창이 바뀌어도 같은 사이트로 본다.
-        유튜브 창이 보이면 미리 보기일 수 있어 새 곡을 웹 플레이어로 인정하지 않는다.
+        웹 플레이어의 창 제목에는 곡명이 없어 그 창의 재생인지 확인할 수 없다. 유튜브를 튼 채 플로 탭으로
+        옮기면 가려진 유튜브의 다음 영상이 플로로 보이므로, 확인한 재생에서 쉬지 않고 이어졌으면 창이
+        바뀌어도 같은 서비스로 본다. 유튜브 창이 보이면 미리 보기일 수 있어 새 곡을 웹 플레이어로 인정하지 않는다.
         """
         last = self._last_played.get(key[0])
-        if last and last.key == key and last.service in _MUSIC_SITES:
-            return last.service   # 오래 멈췄다가 다시 재생해도 같은 곡
-        if last and self._clock() - last.at >= _BREAK_SEC:
-            last = None
-        if any("youtube" in w.title and "youtube music" not in w.title for w in windows):
-            return None
-        if last:
-            return last.service if last.service in _MUSIC_SITES else None
-        return _music_site(windows)
+        shows_youtube = any("youtube" in w.title and "youtube music" not in w.title for w in windows)
+        # 창 제목을 기다린 시간은 쉰 시간으로 세지 않음
+        started = self._unknown_since.get(key, self._clock())
+        service = None
+        if last and started - last.at < _BREAK_SEC and (
+                last.key == key or last.service == YOUTUBE or not shows_youtube):
+            service = last.service
+        elif not shows_youtube:
+            service = _music_site(windows)
+        if service:
+            self._note_played(key, service)
+        return service
 
     def _identify_unknown_app(self, key: tuple, song: str, windows: list[BrowserWindow]) -> str:
         """목록에 없는 앱. 처음 보는 브라우저일 수 있으므로 유튜브 창의 제목이 재생 제목과 같은지만 확인"""

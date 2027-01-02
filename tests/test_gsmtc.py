@@ -517,6 +517,8 @@ class PlayerRepeatTest(GsmtcCase):
         self.spotify.mode = 1
         self._run(self.spotify, self.worker._stop_following)
         self.assertEqual(self.modes, [RepeatMode.ONE, RepeatMode.OFF])
+        self.worker._stop_following()   # 허용하지 않은 재생만 있으면 0.5초마다 불림
+        self.assertEqual(len(self.modes), 2)
 
     def test_without_library(self):
         """반복용 라이브러리가 설치되지 않아도 한 곡 반복은 됨"""

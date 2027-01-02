@@ -398,10 +398,11 @@ class GsmtcWorker(QObject):
         if self._session is not None:
             self._left = (self._session, self._track_key)
         self._detach_session()
-        self._track_key = None
+        was_following, self._track_key = self._track_key is not None, None
         self._service = None
         self._missing_since = None
-        self.repeat_changed.emit(self._own_repeat())   # 닫은 플레이어의 반복 상태가 켜진 채로 보이지 않게 함
+        if was_following:
+            self.repeat_changed.emit(self._own_repeat())   # 닫은 플레이어의 반복 상태가 켜진 채로 보이지 않게 함
 
     def _watch(self, sessions: list):
         """지켜볼 세션을 바꿈"""
