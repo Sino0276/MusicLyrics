@@ -10,6 +10,7 @@ requires-python = ">=3.13"
 dependencies = [
     "PySide6>=6.7",
     "winrt-Windows.Media.Control>=4!10.0.28000.3231",     # 재생 중인 곡 감지
+    "winrt-Windows.Media>=4!10.0.28000.3231",             # 플레이어의 반복 기능 (없으면 한 곡 반복만 직접 처리)
     "winrt-Windows.Storage.Streams>=4!10.0.28000.3231",   # 앨범 표지 읽기
     "requests>=2.31",
     # 아래는 없어도 실행되지만 해당 기능이 꺼짐

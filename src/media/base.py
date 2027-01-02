@@ -1,6 +1,13 @@
 """미디어 감지 계층의 공유 데이터 타입"""
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Optional
+
+
+class RepeatMode(Enum):
+    OFF = "off"
+    ALL = "all"     # 재생 목록 전체
+    ONE = "one"     # 한 곡
 
 
 @dataclass(frozen=True)
@@ -9,7 +16,8 @@ class PlaybackControls:
     toggle: bool = False     # 재생과 일시정지
     previous: bool = False
     next: bool = False
-    seek: bool = False       # 재생 위치 옮기기 (한 곡 반복에도 필요)
+    repeat: bool = False     # 한 곡 반복. 플레이어의 반복 기능이나 재생 위치 옮기기가 필요
+    repeat_all: bool = False # 전체 반복. 플레이어의 반복 기능이 필요
 
 
 @dataclass

@@ -17,7 +17,7 @@ from src.history import SettingsHistory
 from src.i18n import I18n, tr
 
 from src.config import AppConfig, save_config, set_startup_registry
-from src.media.base import PlaybackControls, TrackInfo
+from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
 from src.lyrics import cache as lyric_cache
@@ -102,7 +102,7 @@ class AppController(QObject):
 
         # 서버가 답하지 못한 곡을 잠시 뒤 다시 검색
         self._is_playing = True
-        self._is_repeating = False   # 한 곡 반복
+        self._repeat = RepeatMode.OFF   # 지금의 반복 상태. 플레이어에서 바꿔도 따라감
         self._retries = 0   # 이 곡을 다시 찾은 횟수
         self._retry_timer = QTimer()
         self._retry_timer.setSingleShot(True)
@@ -130,6 +130,7 @@ class AppController(QObject):
         self._gsmtc.seek_failed.connect(self._on_seek_failed)
         self._gsmtc.controls_changed.connect(self._on_controls_changed)
         self._gsmtc.command_failed.connect(self._on_command_failed)
+        self._gsmtc.repeat_changed.connect(self._on_repeat_changed)
         self._gsmtc.repeat_failed.connect(self._on_repeat_failed)
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
@@ -704,14 +705,20 @@ class AppController(QObject):
     def next_track(self):
         self._gsmtc.next_track()
 
-    def set_repeat(self, enabled: bool):
-        """재생 중 화면/트레이 — 한 곡 반복. 켠 것을 잊고 지내지 않도록 저장하지 않고, 앱을 끄면 꺼짐"""
-        self._is_repeating = enabled
-        self._gsmtc.set_repeat(enabled)
-        self._main_window.set_repeat(enabled)
+    def set_repeat(self, mode: RepeatMode):
+        """재생 중 화면의 버튼 — 반복 상태를 바꿈. 화면은 바뀌었다고 알려 오면 고침"""
+        self._gsmtc.set_repeat(mode)
 
-    def is_repeating(self) -> bool:
-        return self._is_repeating
+    def toggle_repeat_one(self):
+        """트레이 — 한 곡 반복을 켜거나 끔"""
+        self.set_repeat(RepeatMode.OFF if self.is_repeating_one() else RepeatMode.ONE)
+
+    def is_repeating_one(self) -> bool:
+        return self._repeat is RepeatMode.ONE
+
+    def _on_repeat_changed(self, mode: RepeatMode):
+        self._repeat = mode
+        self._main_window.set_repeat(mode)
 
     def sync_to_line(self, index: int, ago: float = 0.0):
         """재생 중 화면에서 줄을 두 번 눌렀을 때 — 처음 누른 순간(ago초 전)에 그 줄이 시작하도록 맞춤"""

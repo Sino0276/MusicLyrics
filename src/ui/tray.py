@@ -72,7 +72,7 @@ class SystemTray(QSystemTrayIcon):
         self._theme_menu = menu.add_menu("themes", tr("tray_theme"))
         menu.addSeparator()
         self._act_repeat = menu.add_toggle(   # 관리 창을 닫아 두어도 끌 수 있게 함
-            "repeat", tr("play_repeat"), lambda: ctrl.set_repeat(not ctrl.is_repeating()))
+            "repeat_one", tr("repeat_one"), ctrl.toggle_repeat_one)
         # 재생 중인 곡이 있을 때만 사용할 수 있는 항목
         self._track_actions = [
             menu.add("choose", tr("picker_open"), ctrl.choose_current_lyrics, display_name(keys.choose_lyrics)),
@@ -94,7 +94,7 @@ class SystemTray(QSystemTrayIcon):
         """메뉴를 열 때 지금 상태를 반영"""
         self._act_overlay.setChecked(self._ctrl.is_overlay_visible())
         self._act_lock.setChecked(self._overlay_cfg.click_through)
-        self._act_repeat.setChecked(self._ctrl.is_repeating())
+        self._act_repeat.setChecked(self._ctrl.is_repeating_one())
         self._fill_themes()
         self._update_track_actions()
         self._show_update_action()

@@ -1,4 +1,4 @@
-"""재생 조작 버튼 — 이전 곡, 재생·일시정지, 다음 곡, 한 곡 반복"""
+"""재생 조작 버튼 — 이전 곡, 재생·일시정지, 다음 곡, 반복"""
 from dataclasses import astuple
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from src.i18n import tr
-from src.media.base import PlaybackControls
+from src.media.base import PlaybackControls, RepeatMode
 from src.ui import theme
 from src.ui.icons import paint_icon
 from src.ui.widgets import IconButton
@@ -42,11 +42,12 @@ class PlaybackBar(QWidget):
     toggle_clicked = Signal()
     previous_clicked = Signal()
     next_clicked = Signal()
-    repeat_clicked = Signal(bool)   # 켤지 끌지
+    repeat_clicked = Signal(object)   # 바꿀 상태 (RepeatMode)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._is_playing = True
+        self._repeat = RepeatMode.OFF
         self.btn_previous = IconButton("previous", "", icon_size=_ICON_SIZE)
         self.btn_toggle = _PlayButton("pause", "", _PLAY_SIZE, _ICON_SIZE)
         self.btn_next = IconButton("next", "", icon_size=_ICON_SIZE)
@@ -55,7 +56,7 @@ class PlaybackBar(QWidget):
         self.btn_previous.clicked.connect(self.previous_clicked)
         self.btn_toggle.clicked.connect(self.toggle_clicked)
         self.btn_next.clicked.connect(self.next_clicked)
-        self.btn_repeat.clicked.connect(self.repeat_clicked)
+        self.btn_repeat.clicked.connect(self._on_repeat_clicked)
 
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -91,15 +92,26 @@ class PlaybackBar(QWidget):
         self.btn_toggle.setEnabled(controls.toggle)
         self.btn_previous.setEnabled(controls.previous)
         self.btn_next.setEnabled(controls.next)
-        self.btn_repeat.setEnabled(controls.seek or self.btn_repeat.isChecked())
+        self.btn_repeat.setEnabled(controls.repeat or self._repeat is not RepeatMode.OFF)
 
-    def set_repeat(self, enabled: bool):
-        self.btn_repeat.setChecked(enabled)
-        self._show_controls()
+    def set_repeat(self, mode: RepeatMode):
+        """지금의 반복 상태. 플레이어에서 바꿨을 때도 따름"""
+        if mode is not self._repeat:
+            self._repeat = mode
+            self._show_controls()
+        self.btn_repeat.setChecked(mode is not RepeatMode.OFF)
+        self.btn_repeat.set_icon("repeat_one" if mode is RepeatMode.ONE else "repeat", tr(f"repeat_{mode.value}"))
+
+    def _on_repeat_clicked(self):
+        """꺼짐 → 전체(지원하면) → 한 곡 → 꺼짐. 버튼의 모양은 플레이어가 바뀌었다고 알려 오면 바꿈"""
+        steps = [RepeatMode.OFF, *([RepeatMode.ALL] if self._controls.repeat_all else []), RepeatMode.ONE]
+        following = steps[(steps.index(self._repeat) + 1) % len(steps)] if self._repeat in steps else RepeatMode.ONE
+        self.set_repeat(self._repeat)   # 누르면 Qt가 켜짐 표시를 먼저 바꾸므로 되돌림
+        self.repeat_clicked.emit(following)
 
     def retranslate(self):
         """언어를 바꿨을 때 버튼 이름 갱신"""
         self.set_playing(self._is_playing)
         self.btn_previous.set_name(tr("play_previous"))
         self.btn_next.set_name(tr("play_next"))
-        self.btn_repeat.set_name(tr("play_repeat"))
+        self.set_repeat(self._repeat)

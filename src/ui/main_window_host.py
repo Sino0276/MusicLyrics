@@ -6,7 +6,7 @@
 from operator import attrgetter
 from typing import Callable
 
-from src.media.base import PlaybackControls, TrackInfo
+from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.sync.engine import LyricState
 from src.ui.main_window import MainWindow
 from src.ui.undo_bar import Place
@@ -80,8 +80,8 @@ class MainWindowHost:
         """플레이어가 받아 주는 조작. 곡보다 먼저 오기도 하므로 곡이 바뀌어도 버리지 않음"""
         self._keep("set_controls", controls)
 
-    def set_repeat(self, enabled: bool):
-        self._keep("set_repeat", enabled)
+    def set_repeat(self, mode: RepeatMode):
+        self._keep("set_repeat", mode)
 
     def set_service_warning(self, visible: bool):
         self._keep("set_service_warning", visible)

@@ -10,7 +10,7 @@ from unittest import mock
 from PySide6.QtCore import Qt
 
 from src.media import gsmtc, rename, service_filter as sf
-from src.media.base import PlaybackControls, TrackInfo
+from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.position import PositionTracker
 from src.media.service_filter import ServiceFilter
@@ -24,7 +24,8 @@ def controls(**changes) -> SimpleNamespace:
     """플레이어가 받아 주는 조작. 따로 정하지 않으면 모두 가능"""
     names = ("is_play_pause_toggle_enabled", "is_play_enabled", "is_pause_enabled", "is_previous_enabled",
              "is_next_enabled", "is_playback_position_enabled")
-    return SimpleNamespace(**{name: changes.get(name, True) for name in names})
+    values = {name: changes.get(name, True) for name in names}
+    return SimpleNamespace(**values, is_repeat_enabled=changes.get("is_repeat_enabled", False))
 
 
 def now() -> datetime:
@@ -294,7 +295,7 @@ class CommandTest(GsmtcCase):
         return asked, len(failed), shown[-1]
 
     def test_commands(self):
-        everything = PlaybackControls(True, True, True, True)
+        everything = PlaybackControls(True, True, True, repeat=True)
         only_separate = controls(is_play_pause_toggle_enabled=False)
         for name, args, expected in [
             ("재생·일시정지", ("toggle_playback",), ["try_toggle_play_pause"]),
@@ -322,7 +323,7 @@ class CommandTest(GsmtcCase):
                          is_pause_enabled=False)
         for status, can_toggle in ((PAUSED, True), (PLAYING, False)):
             self.assertEqual(self._send("toggle_playback", video, status)[2],
-                             PlaybackControls(toggle=can_toggle, seek=True))
+                             PlaybackControls(toggle=can_toggle, repeat=True))
 
 
 class RepeatTest(GsmtcCase):
@@ -352,7 +353,7 @@ class RepeatTest(GsmtcCase):
         async def _run():
             worker._loop = asyncio.get_running_loop()
             worker._running = True
-            worker.set_repeat(repeat)
+            worker.set_repeat(RepeatMode.ONE if repeat else RepeatMode.OFF)
             windows = SimpleNamespace(
                 get_sessions=lambda: list(sessions), get_current_session=lambda: None,
                 add_sessions_changed=lambda _: 1, remove_sessions_changed=lambda _: None)
@@ -440,6 +441,80 @@ class RepeatTest(GsmtcCase):
             worker._tracker._set(position)
             worker._repeat_if_ending()
         self.assertEqual(len(started), 2)
+
+
+class PlayerRepeatTest(GsmtcCase):
+    """플레이어의 반복 기능 — 있으면(Spotify) 그것을 쓰고, 없을 때만(브라우저) 직접 처리"""
+
+    def setUp(self):
+        super().setUp()
+        self.worker, self.modes, self.shown = GsmtcWorker([sf.SPOTIFY, sf.OTHER]), [], []
+        self.worker.repeat_changed.connect(self.modes.append)
+        self.worker.controls_changed.connect(self.shown.append)
+        self.spotify = self._player("SpotifyAB", True)
+
+    def _player(self, app_id, has_repeat) -> FakeSession:
+        session = FakeSession(app_id=app_id, pos=199.5, updated=now())
+        session.asked, session.mode, session.can = [], 0 if has_repeat else None, has_repeat
+        session.get_playback_info = lambda: SimpleNamespace(
+            playback_status=PLAYING, playback_rate=1.0, auto_repeat_mode=session.mode,
+            controls=controls(is_repeat_enabled=session.can))
+
+        async def _change(mode):
+            session.asked.append(int(mode))
+            session.mode = int(mode)
+            session.on_playback_changed(session)
+            return True
+
+        session.try_change_auto_repeat_mode_async = _change
+        return session
+
+    def _run(self, session, *steps):
+        """세션을 따라가며 차례로 실행"""
+        async def _steps():
+            self.worker._loop, self.worker._wake = asyncio.get_running_loop(), asyncio.Event()
+            self.worker._sessions_dirty = True
+            await self.worker._refresh(manager(session))
+            for step in steps:
+                step()
+                await asyncio.sleep(0.02)
+        asyncio.run(_steps())
+
+    def test_uses_player_repeat(self):
+        choose = [lambda mode=mode: self.worker.set_repeat(mode) for mode in (RepeatMode.ALL, RepeatMode.ONE)]
+        self._run(self.spotify, *choose, lambda: self.assertEqual(self.worker._repeat_if_ending(), float("inf")))
+        self.assertEqual(self.spotify.asked, [2, 1])   # Windows의 값: 2는 전체, 1은 한 곡
+        self.assertEqual(self.modes, [RepeatMode.OFF, RepeatMode.ALL, RepeatMode.ONE])
+        self.assertEqual((self.shown[-1].repeat, self.shown[-1].repeat_all), (True, True))
+        self.assertFalse(self.worker._repeat or self.worker._repeat_tried)   # 직접 처리하지 않음
+
+    def test_follows_changes_made_in_player(self):
+        """플레이어에서 바꾼 것도 따르고, 곡이 바뀌는 순간 반복을 못 한다고 알려 와도 그대로 둠"""
+        def _between_songs():
+            self.spotify.mode, self.spotify.can = None, False
+            self.spotify.on_playback_changed(self.spotify)
+            self.worker.set_repeat(RepeatMode.OFF)
+
+        self.spotify.mode = 1
+        self._run(self.spotify, _between_songs)
+        self.assertEqual(self.modes, [RepeatMode.ONE, RepeatMode.OFF])   # 직접 처리하는 쪽으로 바뀌지 않고 플레이어에 요청
+        self.assertEqual(self.spotify.asked, [0])
+
+    def test_browser_repeat_is_separate(self):
+        """브라우저에서 켠 한 곡 반복은 플레이어의 반복을 건드리지 않음"""
+        browser = self._player("어떤브라우저", False)
+        self._run(browser, lambda: self.worker.set_repeat(RepeatMode.ONE))
+        self.assertEqual((browser.asked, self.modes[-1], self.worker._repeat), ([], RepeatMode.ONE, True))
+        self.assertEqual((self.shown[-1].repeat, self.shown[-1].repeat_all), (True, False))
+        self.spotify.title = "B"
+        self._run(self.spotify)
+        self.assertEqual((self.modes[-1], self.spotify.asked), (RepeatMode.OFF, []))
+
+    def test_without_library(self):
+        """반복용 라이브러리가 설치되지 않아도 한 곡 반복은 됨"""
+        with mock.patch.object(gsmtc, "_PLAYER_REPEAT", {}):
+            self._run(self.spotify, lambda: self.worker.set_repeat(RepeatMode.ONE))
+        self.assertEqual((self.spotify.asked, self.modes[-1], self.worker._repeat), ([], RepeatMode.ONE, True))
 
 
 class PositionTest(GsmtcCase):

@@ -14,7 +14,7 @@ from PySide6.QtCore import QObject, Signal, QThread
 
 from src.log import describe
 
-from .base import PlaybackControls, TrackInfo
+from .base import PlaybackControls, RepeatMode, TrackInfo
 from .position import PositionTracker
 from .rename import RenameWatch, Verdict
 from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
@@ -33,6 +33,12 @@ try:
     _AVAILABLE = True
 except ImportError:
     _AVAILABLE = False
+
+try:
+    from winrt.windows.media import MediaPlaybackAutoRepeatMode as _AutoRepeat
+    _PLAYER_REPEAT = {RepeatMode.OFF: _AutoRepeat.NONE, RepeatMode.ALL: _AutoRepeat.LIST, RepeatMode.ONE: _AutoRepeat.TRACK}
+except ImportError:
+    _PLAYER_REPEAT = {}   # 플레이어의 반복 기능을 쓰지 못해 한 곡 반복을 직접 처리
 
 # 세션 재판정 주기 (초). 곡 변경은 이벤트로 바로 감지하고, 이 주기는 이벤트가 없는 변화를 확인
 _POLL_SEC = 0.5
@@ -111,7 +117,8 @@ class GsmtcWorker(QObject):
     media_ended = Signal()            # 따라가던 재생이 사라짐 (플레이어를 닫음)
     seek_failed = Signal()            # 재생 위치를 옮기지 못함
     controls_changed = Signal(object) # 플레이어가 받아 주는 조작 (PlaybackControls)
-    command_failed = Signal()         # 재생·일시정지·이전 곡·다음 곡을 하지 못함
+    repeat_changed = Signal(object)   # 지금의 반복 상태 (RepeatMode). 플레이어에서 바꿔도 알림
+    command_failed = Signal()         # 재생·일시정지·이전 곡·다음 곡·반복을 하지 못함
     repeat_failed = Signal()          # 한 곡 반복을 켰지만 처음으로 옮기지 못함
 
     def __init__(self, allowed_services: Iterable[str] = DEFAULT_ALLOWED,
@@ -148,7 +155,8 @@ class GsmtcWorker(QObject):
         self._missing_since: Optional[float] = None   # 따라가던 재생이 보이지 않기 시작한 시각
         self._seek_task: Optional[asyncio.Task] = None
         self._tasks: set[asyncio.Task] = set()   # 진행 중인 조작. 참조가 없으면 도중에 사라질 수 있음
-        self._repeat = False         # 한 곡 반복
+        self._repeat_apps: set[str] = set()   # 반복 기능이 있는 플레이어의 앱 ID
+        self._repeat = False         # 반복 기능이 없는 플레이어에서 직접 처리하는 한 곡 반복
         self._repeat_tried = False   # 이번에 곡이 끝날 때 이미 처음으로 옮겨 봤는지
 
     # ------------------------------------------------------------------
@@ -186,10 +194,12 @@ class GsmtcWorker(QObject):
     def next_track(self) -> None:
         self._request(lambda session: session.try_skip_next_async())
 
-    def set_repeat(self, enabled: bool) -> None:
-        """한 곡 반복. 브라우저는 반복 조작을 받지 않으므로 곡이 끝나기 직전에 처음으로 옮김"""
-        self._repeat = enabled
-        self._request_refresh()
+    def set_repeat(self, mode: RepeatMode) -> None:
+        """반복 상태를 바꿈. 결과는 repeat_changed로 알림"""
+        try:
+            self._loop.call_soon_threadsafe(self._set_repeat, mode)
+        except (AttributeError, RuntimeError):
+            self.command_failed.emit()   # 시작 전이거나 종료 중
 
     def _request(self, command: Callable[[Any], Any]) -> None:
         """따라가는 세션에 조작을 요청 (메인 스레드에서 호출)"""
@@ -574,13 +584,44 @@ class GsmtcWorker(QObject):
             return session.try_pause_async()
         return session.try_play_async()
 
+    def _set_repeat(self, mode: RepeatMode) -> None:
+        """플레이어의 반복 기능을 쓰고, 없으면(브라우저 등) 곡이 끝나기 직전에 처음으로 옮기게 함"""
+        if self._has_player_repeat():
+            self._start_task(self._send(
+                lambda session: session.try_change_auto_repeat_mode_async(_PLAYER_REPEAT[mode])))
+            return
+        self._repeat = mode is RepeatMode.ONE
+        self.repeat_changed.emit(self._own_repeat())
+        self._request_refresh()
+
+    def _own_repeat(self) -> RepeatMode:
+        return RepeatMode.ONE if self._repeat else RepeatMode.OFF
+
+    def _has_player_repeat(self) -> bool:
+        """따라가는 플레이어에 반복 기능이 있는지. 닫힌 세션은 앱 ID를 읽다 오류가 나므로 기억해 둔 것을 사용"""
+        return self._track_key is not None and self._track_key[0] in self._repeat_apps
+
+    def _read_repeat(self, session, playback) -> Optional[RepeatMode]:
+        """지금의 반복 상태. 알 수 없으면 None.
+
+        곡이 바뀌는 순간에는 반복도 못 한다고 알려 오므로, 반복 기능이 있는 앱인지는 기억해 둠
+        """
+        app_id = session.source_app_user_model_id
+        if _PLAYER_REPEAT and playback.controls.is_repeat_enabled:
+            self._repeat_apps.add(app_id)
+        if app_id not in self._repeat_apps:
+            return self._own_repeat()
+        mode = playback.auto_repeat_mode
+        return next((ours for ours, theirs in _PLAYER_REPEAT.items() if theirs == mode), None)
+
     def _repeat_if_ending(self) -> float:
-        """한 곡 반복을 켰고 곡이 곧 끝나면 처음으로 옮김. 그때까지 남은 시간(초)을 반환하고, 할 일이 없으면 무한대.
+        """직접 처리하는 한 곡 반복을 켰고 곡이 곧 끝나면 처음으로 옮김. 그때까지 남은 시간(초)을 반환하고, 할 일이 없으면 무한대.
 
         옮기지 못하면 되풀이하지 않고 다음 곡으로 넘어가게 둠
         """
         left = float("inf")
-        if self._repeat and self._session is not None and self._track and self._track.duration > 0:
+        handles_repeat = self._repeat and self._session is not None and not self._has_player_repeat()
+        if handles_repeat and self._track and self._track.duration > 0:
             left = self._tracker.time_until(self._track.duration) - _REPEAT_BEFORE_SEC
         if left > 0:
             self._repeat_tried = False
@@ -638,16 +679,22 @@ class GsmtcWorker(QObject):
             is_playing = (pb.playback_status == _PlaybackStatus.PLAYING)
             rate = pb.playback_rate
             can = pb.controls
+            repeat = self._read_repeat(session, pb)
+            has_repeat = session.source_app_user_model_id in self._repeat_apps
             controls = PlaybackControls(
                 toggle=(can.is_play_pause_toggle_enabled
                         or (can.is_pause_enabled if is_playing else can.is_play_enabled)),
-                previous=can.is_previous_enabled, next=can.is_next_enabled, seek=can.is_playback_position_enabled)
+                previous=can.is_previous_enabled, next=can.is_next_enabled,
+                repeat=can.is_repeat_enabled if has_repeat else can.is_playback_position_enabled,
+                repeat_all=has_repeat and can.is_repeat_enabled)
         except Exception:
             return
         self._tracker.set_playing(is_playing)
         self._tracker.set_rate(rate)
         self.playback_changed.emit(is_playing)
         self.controls_changed.emit(controls)
+        if repeat is not None:
+            self.repeat_changed.emit(repeat)
 
     @staticmethod
     async def _read_thumbnail(thumbnail_ref) -> Optional[bytes]:

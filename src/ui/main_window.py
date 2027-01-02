@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLay
 
 from src.config import AppConfig, ThemeConfig
 from src.i18n import tr, I18n
-from src.media.base import PlaybackControls, TrackInfo
+from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.ui import theme
 from src.ui.help_page import HelpPage
 from src.ui.library import LibraryPage
@@ -359,9 +359,9 @@ class MainWindow(QMainWindow):
         """플레이어가 받아 주는 조작만 누를 수 있게 함"""
         self._now_playing.playback.set_controls(controls)
 
-    def set_repeat(self, enabled: bool):
-        """한 곡 반복을 켰는지"""
-        self._now_playing.playback.set_repeat(enabled)
+    def set_repeat(self, mode: RepeatMode):
+        """지금의 반복 상태"""
+        self._now_playing.playback.set_repeat(mode)
 
     def set_can_undo_sync(self, enabled: bool):
         """줄을 눌러 맞춘 싱크를 되돌릴 수 있는지"""

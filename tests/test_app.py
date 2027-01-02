@@ -15,7 +15,7 @@ from src.config import AppConfig, SavedTheme, ThemeConfig
 from src.i18n import tr
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
-from src.media.base import PlaybackControls, TrackInfo
+from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.ui import looks, theme
 from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
@@ -361,12 +361,12 @@ class AppTest(AppCase):
         self.assertFalse(bar.isHidden())
         buttons = bar.btn_previous, bar.btn_toggle, bar.btn_next, bar.btn_repeat
         self.assertFalse(any(button.isEnabled() for button in buttons))
-        self.app._on_controls_changed(PlaybackControls(True, True, True, True))
+        self.app._on_controls_changed(PlaybackControls(True, True, True, True, True))
         self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=0.0))
         for button in buttons:
             button.click()
         self.assertEqual(self.app._gsmtc.mock_calls, [
-            mock.call.previous_track(), mock.call.toggle_playback(), mock.call.next_track(), mock.call.set_repeat(True)])
+            mock.call.previous_track(), mock.call.toggle_playback(), mock.call.next_track(), mock.call.set_repeat(RepeatMode.ALL)])
         for playing, name in ((False, "play_resume"), (True, "play_pause")):
             self.app._on_playback_changed(playing)
             self.assertEqual(bar.btn_toggle.accessibleName(), tr(name))
@@ -376,7 +376,7 @@ class AppTest(AppCase):
 
     def test_buttons_do_not_blink_between_songs(self):
         """곡이 바뀌는 순간에만 아무 조작도 받지 않는다고 알려 오는 것은 무시하고, 계속 그러면 흐리게 함"""
-        bar, everything = self.window._now_playing.playback, PlaybackControls(True, True, True, True)
+        bar, everything = self.window._now_playing.playback, PlaybackControls(True, True, True, True, True)
         self._play("곡")
         for last, enabled in ((everything, True), (PlaybackControls(toggle=True), False), (everything, True)):
             self.app._on_controls_changed(everything)
@@ -388,19 +388,41 @@ class AppTest(AppCase):
                 bar._lost_timer.timeout.emit()
             self.assertEqual((bar.btn_next.isEnabled(), bar.btn_toggle.isEnabled()), (enabled, True))
 
-    def test_repeat_can_be_turned_off_anywhere(self):
-        """위치를 옮길 수 없는 곡으로 바뀌어도 끌 수 있고, 트레이와 화면의 상태가 같음"""
+    def test_repeat(self):
+        """버튼은 플레이어가 할 수 있는 상태를 차례로 고르고, 모양은 바뀌었다고 알려 온 뒤에 바꿈"""
         bar, tray = self.window._now_playing.playback, self.app._tray
         self._play("곡")
-        tray._act_repeat.trigger()
-        tray._refresh()
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=0.0))
+        for name, controls, steps in (
+                ("반복 기능이 있는 플레이어", PlaybackControls(repeat=True, repeat_all=True),
+                 (RepeatMode.ALL, RepeatMode.ONE, RepeatMode.OFF)),
+                ("브라우저", PlaybackControls(repeat=True), (RepeatMode.ONE, RepeatMode.OFF))):
+            self.app._on_controls_changed(controls)
+            for mode in steps:
+                with self.subTest(name, mode=mode):
+                    before = bar.btn_repeat.accessibleName(), bar.btn_repeat.isChecked()
+                    bar.btn_repeat.click()
+                    self.app._gsmtc.set_repeat.assert_called_with(mode)
+                    self.assertEqual((bar.btn_repeat.accessibleName(), bar.btn_repeat.isChecked()), before)
+                    self.app._on_repeat_changed(mode)
+                    self.assertEqual((bar.btn_repeat.accessibleName(), bar.btn_repeat.isChecked()),
+                                     (tr(f"repeat_{mode.value}"), mode is not RepeatMode.OFF))
+                    tray._refresh()
+                    self.assertEqual(tray._act_repeat.isChecked(), mode is RepeatMode.ONE)
+
+    def test_repeat_can_always_be_turned_off(self):
+        """반복할 수 없는 곡으로 바뀌어도 화면과 트레이에서 끌 수 있음"""
+        bar = self.window._now_playing.playback
+        self._play("곡")
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=0.0))
+        self.app._on_repeat_changed(RepeatMode.ONE)
         self.app._on_controls_changed(PlaybackControls(toggle=True))
-        self.assertEqual((bar.btn_repeat.isChecked(), bar.btn_repeat.isEnabled(), tray._act_repeat.isChecked()),
-                         (True, True, True))
+        self.assertTrue(bar.btn_repeat.isEnabled())
         bar.btn_repeat.click()
-        tray._refresh()
-        self.assertEqual((self.app.is_repeating(), bar.btn_repeat.isEnabled(), tray._act_repeat.isChecked()),
-                         (False, False, False))
+        self.app._tray._act_repeat.trigger()
+        self.assertEqual(self.app._gsmtc.set_repeat.mock_calls, [mock.call(RepeatMode.OFF)] * 2)
+        self.app._on_repeat_changed(RepeatMode.OFF)
+        self.assertFalse(bar.btn_repeat.isEnabled())
 
     def test_clicking_a_line_moves_the_song(self):
         """재생 중 화면에서 한 번 누른 줄로 노래를 옮김. 맞춰 둔 싱크를 더하고, 싱크 값은 바꾸지 않음"""
@@ -1012,8 +1034,8 @@ class WindowNotOpenedTest(AppCase):
             "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
             "플레이어를 닫음": lambda: (self._lyrics("가", True), self.app._on_media_ended()),
             "멈춘 곡, 한 곡 반복": lambda: (
-                self.app._on_playback_changed(False), self.app._on_controls_changed(PlaybackControls(True, seek=True)),
-                self._lyrics("가"), self.app.set_repeat(True)),
+                self.app._on_playback_changed(False), self.app._on_controls_changed(PlaybackControls(True, repeat=True)),
+                self._lyrics("가"), self.app._on_repeat_changed(RepeatMode.ONE)),
             "번역 키 문제": lambda: (
                 self.app._translator._set_key_problem("deepl", "k", "auth"), self._lyrics("가")),
             "구분 실패": lambda: (self.app._on_service_changed("unknown"), self._lyrics("가")),
