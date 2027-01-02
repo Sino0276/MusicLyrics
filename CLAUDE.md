@@ -206,7 +206,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 창에 바로 그리면 배경까지 흐려지므로 흐린 부분만 `LyricsView._paint_edge`에서 따로 그림. 외곽선은 줄 그림에 미리 들어 있음
 - **관리 창 색**: 위젯에 색을 직접 적지 않음. 글자는 `text_style(위젯, 역할, 크기)`, 상태는 `set_state`, 직접 그리는 위젯은 `theme.colors()`를 사용. 기본 테마는 원래 색 그대로이고, 다른 테마는 `window_colors`가 읽을 수 있는 명암비로 맞춤
 - **관리 창 모양**: 강조색은 하나(`accent`)만 쓰고, 주의·위험만 `warning`·`danger`. 묶음은 테두리 대신 `SectionCard`의 바탕으로 나누고, 켜고 끄는 설정은 모두 `ToggleSwitch` 줄(`SettingsPage._add_toggle`)로 만듦. 설명은 줄의 `hint`나 `add_note`. 자주 쓰지 않거나 되돌릴 수 없는 동작은 메뉴 안에 둠
-- **아이콘**: 문구에 `⚙`·`♫` 같은 기호를 넣지 않음(PC에 따라 색 있는 그림으로 보임, 테스트로 확인). `icons.GLYPHS`에 추가해 `IconButton`·`LabeledButton`·`paint_icon`으로 그리고, 아이콘만 있는 버튼에는 이름을 넣음
+- **아이콘**: 문구에 `⚙`·`♫` 같은 기호를 넣지 않음(PC에 따라 색 있는 그림으로 보임, 테스트로 확인). `icons.GLYPHS`에 추가해 `IconButton`·`LabeledButton`·`paint_icon`으로 그리고, 아이콘만 있는 버튼에는 이름을 넣음. 재생 조작 아이콘은 글꼴의 모양이 각져서 `icons._SHAPES`에서 둥글게 직접 그림
 - **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
 - **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음
 - **설정 파일의 사본**: 저장할 때마다 `config.backup.json`에도 같은 내용을 씀(지운 API 키가 사본에 남지 않게 항상 함께). 설정 파일이 깨졌거나 비어 있거나 읽을 수 없으면 사본으로 되살리고, 사본도 깨졌으면 기본값으로 시작. 이때 읽지 못한 파일을 `config.broken.json`으로 옮기기 전에는 저장하지 않음(`_keep_original`, 잠겼을 뿐 멀쩡할 수 있음). 어느 쪽이었는지는 `config.recovery`에 남아 시작할 때 트레이로 알림. 설정 파일이 아예 없으면 사용자가 초기화한 것이므로 사본을 쓰지 않음

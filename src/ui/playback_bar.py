@@ -12,6 +12,7 @@ from src.ui.icons import paint_icon
 from src.ui.widgets import IconButton
 
 _PLAY_SIZE = 40
+_ICON_SIZE = 20
 _LOST_MS = 500   # 할 수 없게 된 조작의 버튼을 흐리게 하기까지 기다리는 시간
 
 
@@ -33,7 +34,7 @@ class _PlayButton(IconButton):
             p.setPen(QColor(colors.background))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(area.adjusted(3, 3, -3, -3))
-        paint_icon(p, area, self.icon_name(), colors.background, 16)
+        paint_icon(p, area, self._icon, colors.background, self._icon_size)
 
 
 class PlaybackBar(QWidget):
@@ -46,10 +47,10 @@ class PlaybackBar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._is_playing = True
-        self.btn_previous = IconButton("previous", "")
-        self.btn_toggle = _PlayButton("pause", "", _PLAY_SIZE)
-        self.btn_next = IconButton("next", "")
-        self.btn_repeat = IconButton("repeat", "")
+        self.btn_previous = IconButton("previous", "", icon_size=_ICON_SIZE)
+        self.btn_toggle = _PlayButton("pause", "", _PLAY_SIZE, _ICON_SIZE)
+        self.btn_next = IconButton("next", "", icon_size=_ICON_SIZE)
+        self.btn_repeat = IconButton("repeat", "", icon_size=_ICON_SIZE)
         self.btn_repeat.setCheckable(True)
         self.btn_previous.clicked.connect(self.previous_clicked)
         self.btn_toggle.clicked.connect(self.toggle_clicked)

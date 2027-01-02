@@ -241,15 +241,12 @@ class ToggleSwitch(QAbstractButton):
 class IconButton(QPushButton):
     """아이콘만 있는 버튼. 이름은 도움말 풍선과 화면 읽기 프로그램에 쓰임"""
 
-    def __init__(self, icon: str, name: str, size: int = 32, parent=None):
+    def __init__(self, icon: str, name: str, size: int = 32, icon_size: int = 16, parent=None):
         super().__init__(parent)
-        self._icon = icon
+        self._icon, self._icon_size = icon, icon_size
         self.setFixedSize(size, size)
         self.setCursor(Qt.PointingHandCursor)
         self.set_name(name)
-
-    def icon_name(self) -> str:
-        return self._icon
 
     def set_name(self, name: str):
         self.setToolTip(name)
@@ -276,7 +273,7 @@ class IconButton(QPushButton):
         color = colors.text if active else colors.secondary if self.isEnabled() else colors.dim
         if self.isChecked():   # 켜 둔 기능 (한 곡 반복 등)
             color = colors.accent
-        paint_icon(p, area, self._icon, color, 16)
+        paint_icon(p, area, self._icon, color, self._icon_size)
 
 
 class LabeledButton(QPushButton):
