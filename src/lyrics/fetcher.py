@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 _WARM_UPS = {"netease": netease.warm_up, "lrclib": lrclib.warm_up}
 _RECHECK_SEC = 7 * 24 * 3600   # 저장된 곡에서 더 나은 가사를 찾지 못했을 때 다시 찾아보는 간격
 _DURATION_WAIT_SEC = 10        # 저장된 가사를 다시 확인할 때 곡 길이를 기다리는 시간
+_COPY_DELAY = 1.0   # 싱크 없는 가사를 찾았을 때, 같은 가사의 싱크 등록본을 찾기 전에 다른 소스를 기다리는 시간 (초)
 
 # 재검색 결과
 CHANGED = "changed"       # 새 가사로 바꿈
@@ -264,9 +265,12 @@ class LyricsFetcher(QObject):
                 for i, (source, search) in enumerate(again):
                     race.start(("fallback", i), source, next_rank + i, search)
 
-            if not copy_asked and lrclib_search.has_unsynced and not race.found_any("lrc_text"):
+            # 다른 소스에 싱크 가사가 있으면 필요 없으므로 잠시 기다려 봄
+            if (not copy_asked and lrclib_search.has_unsynced and not race.has_synced
+                    and (race.age >= _COPY_DELAY or not race.is_pending(*sources))):
                 copy_asked = True
-                race.start("copy", "lrclib", copy_rank, lrclib_search.search_synced_copy)
+                race.start("copy", "lrclib", copy_rank,
+                           lambda: lrclib_search.search_synced_copy(lambda: race.is_over), is_extra=True)
 
             choice = race.choice()
             if choice:

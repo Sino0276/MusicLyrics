@@ -1,11 +1,11 @@
 """싱크 없는 가사만 찾았을 때, 가사가 같은 싱크 등록본 찾기 (가사는 시험용으로 지은 문장)"""
 import threading
 import time
+import unicodedata
 import unittest
 from unittest import mock
 
 from src.lyrics import cache
-from src.lyrics.availability import SourceUnavailable
 from src.lyrics.matching import Candidate, TrackMatcher, is_complete_copy
 from src.lyrics.sources import lrclib
 from src.media.base import TrackInfo
@@ -18,6 +18,9 @@ OTHER_KOREAN = ["버스가 늦어서 정류장에 오래 서 있었다", "우산
                 "친구가 빌려 간 책을 돌려받지 못했다", "내일은 도서관이 문을 닫는 날이라고 한다", "라면 물이 끓는 동안 창밖을 보았다"]
 ROMANIZED = ["achim iljjik changmuneul yeolgo", "eoje sa dun hwabune mureul", "golmok kkeut gageeseo",
              "doraoneun gireneun goyangireul", "jeonyeogi doemyeon dasi", "chaeksang wie nochin sigyega"]
+ENGLISH = ["paper lanterns floating over the quiet river", "someone left a window open on the second floor",
+           "counting every step between the station and home", "maybe tomorrow there will be another letter",
+           "orange coffee cups are waiting on the table"]
 JAPANESE = [*SHORT_JAPANESE, "まどのそとにはあめがふっていてだれもいない", "つくえのうえにはてがみがひとつおいてある",
             "ゆうがたになればまたでんわをかけてみよう"]
 
@@ -44,7 +47,14 @@ class CompleteCopyTest(unittest.TestCase):
             ("발음을 섞어 적음", KOREAN, mixed, True),
             ("서로 다른 말을 섞어 적음", mixed, [line for pair in zip(KOREAN, OTHER_KOREAN) for line in pair], False),
             ("다른 노래", OTHER_KOREAN, KOREAN, False),
-            ("일부만 적음", KOREAN[:2], KOREAN, False),
+            ("절반만 같은 노래", [*KOREAN[:3], *OTHER_KOREAN[:3]], KOREAN, False),
+            ("한 줄만 다름", [*KOREAN[:5], OTHER_KOREAN[0]], KOREAN, True),
+            ("일본어에 번역을 섞어 적음", JAPANESE, [line for pair in zip(JAPANESE, KOREAN * 2) for line in pair], True),
+            ("영어 가사의 절반", [*ENGLISH[:3], *ROMANIZED], ENGLISH, False),
+            ("일부만 적음", KOREAN[:3], KOREAN, False),
+            ("영어 후렴만 같은 한국어판과 일본어판", [*KOREAN, *ENGLISH], [*JAPANESE, *ENGLISH], False),
+            ("영어 가사", ENGLISH, ENGLISH, True),
+            ("영어 가사의 일부", ENGLISH[:3], ENGLISH, False),
             ("안내문", ["연주곡입니다"], ["연주곡입니다"], False),
             ("빈 가사", [], [], False),
         ):
@@ -132,13 +142,59 @@ class SyncedCopyTest(ServerCase):
         self.assertLessEqual(len(set(self.queries)), lrclib._MAX_COPY_SEARCHES)
 
     def test_refused_while_looking_for_a_copy(self):
-        """답하지 못해도 찾은 가사는 보여 주고, 다음에 다시 확인하도록 저장"""
+        """덤으로 찾는 검색이 거절당해도, 찾은 가사는 정상적으로 찾은 것으로 저장"""
         self.found = {"여로": [unsynced("Tabi", "여로", KOREAN)]}
         self.refused = {"Tabi"}
         self.assertEqual(self._search("Tabi", "여로", 200), ("lrclib", None))
-        self.assertFalse(cache.is_review_due("tabi::여로", 3600))
         with mock.patch.object(cache.time, "time", return_value=time.time() + 1000):
-            self.assertTrue(cache.is_review_due("tabi::여로", 3600))
+            self.assertFalse(cache.is_review_due("tabi::여로", 3600))
+
+    def test_other_language_version(self):
+        """한국어판의 싱크 가사를 일본어판에 쓰지 않음"""
+        self.found = {"paper boats": [unsynced("LUMI", "Paper Boats (Japanese Ver.)", [*JAPANESE, *ENGLISH])],
+                      "LUMI": [synced("LUMI", "Paper Boats", [*KOREAN, *ENGLISH])]}
+        self.found["Paper Boats (Japanese Ver.)"] = self.found["paper boats"]
+        self.assertEqual(self._search("LUMI", "paper boats", 200), ("lrclib", None))
+
+    def test_same_singer_first(self):
+        """제목이 같은 다른 가수의 것보다, 제목이 달라도 같은 가수가 부른 것을 사용"""
+        self.found = {"여로": [unsynced("Tabi", "여로", KOREAN), synced("다른 가수", "여로", KOREAN, 211)],
+                      "Tabi": [synced("Tabi", "Voyage", KOREAN[:5] + [KOREAN[5] + "!"])]}
+        self.assertIn("!", self._search("Tabi", "여로", 200)[1])
+
+    def _copy_search(self, artist, found_artist, lyrics) -> lrclib.LrclibSearch:
+        """제목 검색에서 싱크 없는 가사를 찾은 상태"""
+        self.found = {"여로": [unsynced(found_artist, "여로", lyrics)]}
+        search = lrclib.LrclibSearch(TrackMatcher(TrackInfo("여로", artist, duration=200)))
+        search.search_by_title("여로")
+        self.queries.clear()
+        return search
+
+    def test_when_to_look_for_a_copy(self):
+        """가수를 확인하지 못했거나 비교할 수 없이 짧은 가사로는 찾지 않음"""
+        for name, artist, lyrics, expected in (("가수 확인", "Tabi", KOREAN, True), ("다른 가수", "Someone", KOREAN, False),
+                                               ("안내문", "Tabi", ["연주곡입니다"], False)):
+            with self.subTest(name):
+                self.assertEqual(self._copy_search("Tabi", artist, lyrics).has_unsynced, expected)
+
+    def test_stops_when_lyrics_are_shown(self):
+        """가사를 이미 보여 줬으면 남은 요청을 보내지 않음"""
+        self.assertIsNone(self._copy_search("Tabi", "Tabi", KOREAN).search_synced_copy(lambda: True))
+        self.assertEqual(self.queries, [])
+
+    def test_same_title_in_other_case(self):
+        """서버는 대소문자를 구분하지 않으므로 같은 제목을 다시 묻지 않음"""
+        search = self._copy_search("Tabi", "Tabi", KOREAN)
+        self.found["Tabi"] = [unsynced("Tabi", title, KOREAN) for title in ("VOYAGE", "Voyage", "voyage")]
+        self.assertIsNone(search.search_synced_copy())
+        self.assertEqual(self.queries, ["Tabi", "VOYAGE"])
+
+    def test_title_written_on_a_mac(self):
+        """자음과 모음이 풀린 이름은 서버가 찾지 못하므로 합쳐서 검색"""
+        search = self._copy_search("Tabi", "Tabi", KOREAN)
+        self.found["Tabi"] = [unsynced("Tabi", unicodedata.normalize("NFD", "항해"), KOREAN)]
+        self.found["항해"] = [synced("Tabi", "항해", KOREAN)]
+        self.assertTrue(search.search_synced_copy()["lrc_text"])
 
     def test_source_order_is_kept(self):
         """순위가 높은 NetEase의 싱크 가사가 있으면 그쪽을 사용"""
@@ -146,14 +202,3 @@ class SyncedCopyTest(ServerCase):
         self.servers.netease = {"result": {"songs": [netease_song(1, "여로", "Tabi", duration=200)]}}
         self.servers.netease_lyrics = {1: lrc(KOREAN[:5])}
         self.assertEqual(self._search("Tabi", "여로", 200), ("netease", lrc(KOREAN[:5])))
-
-    def test_unavailable_only_when_nothing_found(self):
-        search = lrclib.LrclibSearch(TrackMatcher(TrackInfo("여로", "Tabi", duration=200)))
-        self.found = {"여로": [unsynced("Tabi", "여로", KOREAN)]}
-        self.assertIsNotNone(search.search_by_title("여로"))
-        self.assertIsNone(search.search_synced_copy())
-        self.refused = {"Tabi"}
-        search = lrclib.LrclibSearch(TrackMatcher(TrackInfo("여로", "Tabi", duration=200)))
-        search.search_by_title("여로")
-        with self.assertRaises(SourceUnavailable):
-            search.search_synced_copy()

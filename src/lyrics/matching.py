@@ -47,7 +47,7 @@ _LOOSE_SEC = 30.0         # 제목이 특징적이어서 같은 노래로 볼 �
 _SAME_LYRICS = 0.5        # 같은 노래의 가사로 볼 겹침 비율 (저장된 444곡에서 같은 노래는 0.7 이상, 다른 노래는 0.26 이하)
 _SAME_SCRIPT = 0.7        # 한글이나 일본어 부분만 비교할 때의 겹침 비율 (저장된 응답 19만 쌍에서 다른 노래가 이를 넘은 경우는 없음)
 _MIN_FRAGMENTS = 60       # 이보다 짧은 가사는 우연히 맞거나 "연주곡" 같은 안내문일 수 있어 같은 노래의 근거로 쓰지 않음
-_MIN_COMPLETE = 0.5       # 일부만 적은 가사가 아니라고 볼 분량 (비교하는 가사에 대한 비율)
+_COMPLETE = 0.75          # 가사 전체를 비교할 때, 빠진 부분이 없다고 볼 비율
 _ORIGINAL_SCRIPTS = (re.compile(r"[가-힣]"), re.compile(r"[ぁ-ヿ一-鿿]"))
 _MIN_CONTAINED_NAME = 4   # 긴 제목 속에서 가수 이름을 찾을 때의 최소 글자 수
 
@@ -149,14 +149,23 @@ def same_lyrics(a: Iterable[str], b: Iterable[str]) -> bool:
 def is_complete_copy(copy: Sequence[str], lyrics: Sequence[str]) -> bool:
     """copy가 lyrics와 같은 노래의 가사를 빠짐없이 적은 것인지. 제목과 가수를 보지 않고 판단하므로 same_lyrics보다 엄격함.
 
-    원문에 발음이나 번역을 섞어 적은 등록본도 알아보도록 한글 부분과 일본어 부분만 따로 비교하기도 한다.
+    원문에 발음이나 번역을 섞어 적은 등록본도 알아보도록 한글 부분이나 일본어 부분만 맞아도 인정한다.
+    영어가 섞인 노래의 한국어판과 일본어판을 혼동하지 않도록, 그 부분이 있는 가사는 전체가 비슷해도 그 부분이 맞아야 한다.
     """
-    for script, enough in ((None, _SAME_LYRICS), *((s, _SAME_SCRIPT) for s in _ORIGINAL_SCRIPTS)):
-        found, wanted = _fragments(copy, script), _fragments(lyrics, script)
-        if (len(wanted) >= _MIN_FRAGMENTS and len(found) >= len(wanted) * _MIN_COMPLETE
-                and _overlap(found, wanted) >= enough):
-            return True
-    return False
+    def _coverage(script: Optional[re.Pattern] = None) -> Optional[float]:
+        """lyrics의 내용이 copy에 들어 있는 비율. 비교하기에 너무 짧으면 None"""
+        wanted = _fragments(lyrics, script)
+        return len(_fragments(copy, script) & wanted) / len(wanted) if len(wanted) >= _MIN_FRAGMENTS else None
+
+    originals = [c for c in map(_coverage, _ORIGINAL_SCRIPTS) if c is not None]
+    if originals:
+        return max(originals) >= _SAME_SCRIPT
+    return (_coverage() or 0) >= _COMPLETE
+
+
+def is_comparable(lyrics: Sequence[str]) -> bool:
+    """같은 가사인지 비교할 수 있을 만큼 긴 가사인지"""
+    return len(_fragments(lyrics)) >= _MIN_FRAGMENTS
 
 
 class TrackMatcher:

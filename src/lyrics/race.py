@@ -96,6 +96,8 @@ class SearchRace:
         self._track = track
         title = compose(track.title)
         self._is_korean = re.search(r"[가-힣]", title) is not None and not is_cover(title)
+        self._started = time.monotonic()
+        self.is_over = False   # 보여 줄 가사를 정했는지. 더 찾고 있는 검색이 멈출 수 있게 함
         self._arrived: queue.Queue = queue.Queue()
         self._pending: dict[Hashable, _Entry] = {}
         self._done: dict[Hashable, _Entry] = {}
@@ -111,10 +113,24 @@ class SearchRace:
         """답하지 못한 서버 중 하나라도 답할 수 있을 때까지의 시간 (초)"""
         return min(self._unanswered, default=0.0)
 
+    @property
+    def age(self) -> float:
+        """첫 검색을 시작한 뒤 지난 시간 (초)"""
+        return time.monotonic() - self._started
+
+    @property
+    def has_synced(self) -> bool:
+        """보여 줄 만한 싱크 가사를 찾았는지 (다른 노래로 보이는 것은 제외)"""
+        return self._best_synced()[0] is not None
+
     def start(self, key: Hashable, source: str, rank: int,
-              search: Callable[[], Optional[dict]]) -> None:
-        """검색 시작. 결과는 {"lrc_text", "plain_text", "verified"} 또는 None"""
-        self._pending[key] = _Entry(source, rank, time.monotonic())
+              search: Callable[[], Optional[dict]], is_extra: bool = False) -> None:
+        """검색 시작. 결과는 {"lrc_text", "plain_text", "verified"} 또는 None.
+
+        is_extra는 가사를 이미 찾은 뒤에 더 찾아보는 검색으로, 처음부터 잰 시간이 PLAIN_WAIT를 넘으면 SYNCED_WAIT까지만 기다린다.
+        """
+        now = time.monotonic()
+        self._pending[key] = _Entry(source, rank, max(self._started, now - SYNCED_WAIT) if is_extra else now)
         run_in_background(search).add_done_callback(
             lambda f: self._arrived.put((key, f.exception(), None if f.exception() else f.result())))
 
@@ -154,6 +170,7 @@ class SearchRace:
             wait = PLAIN_WAIT
         if best is None or any(e.age() < wait for e in rivals):
             return None
+        self.is_over = True
         return best.source, best.result
 
     def _found(self, field: str) -> list[_Entry]:

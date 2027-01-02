@@ -190,6 +190,8 @@ class ServiceFilterTest(unittest.TestCase):
         self.windows = [IDLE, youtube("다른 노래 모음")]
         self.assertEqual(self._decide("노래", session=music), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
         # 다른 재생이 생겨 세션 목록을 다시 읽어도 유지
+        self.windows[0] = youtube_music("Kaiju")
+        self.filter.forget_session(music)
         music = Session()
         self._decide("노래", session=music)
         self.assertEqual(self._decide("다음 곡", session=music), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
@@ -197,6 +199,72 @@ class ServiceFilterTest(unittest.TestCase):
         self.assertEqual(self._decide("Preview", session=video)[0], Decision.PENDING)
         self.now += 3.1
         self.assertEqual(self._decide("Preview", session=video), (Decision.BLOCK, sf.YOUTUBE))
+
+    def _play_on_youtube(self, title, session):
+        """유튜브에서 재생한 것이 기다린 뒤에 차단되는지 확인"""
+        self.assertEqual(self._decide(title, session=session)[0], Decision.PENDING)
+        self.now += 3.1
+        self.assertEqual(self._decide(title, session=session), (Decision.BLOCK, sf.YOUTUBE))
+
+    def test_known_song_previewed_on_youtube(self):
+        """유튜브 뮤직에서 들은 곡과 제목·가수가 같은 영상이 유튜브에서 재생되면, 그 뒤의 모든 영상이 유튜브 뮤직으로 잡혔음"""
+        home = "(82) YouTube — Mozilla Firefox"
+        for name, window in (("유튜브 뮤직을 멈춤", IDLE), ("다른 곡을 듣는 중", youtube_music("Song B"))):
+            with self.subTest(name):
+                self.filter, music, video = self._make(), Session(), Session()
+                self.windows = [youtube_music("Song A"), home]
+                self._decide("Song A", session=music)
+                self.windows[0] = window
+                self._decide("Song A" if window == IDLE else "Song B", window != IDLE, session=music)
+                self._play_on_youtube("Song A", video)
+                self._play_on_youtube("Shorts", video)
+                # 유튜브 뮤직은 계속 확인됨
+                self.assertEqual(self._decide("Song A", window == IDLE, session=music), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+
+    def test_same_song_on_both(self):
+        """같은 곡을 두 곳에서 재생해도 유튜브의 다음 영상은 차단. 어느 쪽을 먼저 확인해도 마찬가지"""
+        for music_first in (True, False):
+            with self.subTest(music_first=music_first):
+                self.filter, music, video = self._make(), Session(), Session()
+                self.windows = [youtube_music("Song A"), "YouTube — Mozilla Firefox"]
+                for session in (music, video) if music_first else (video, music):
+                    self._decide("Song A", session=session)
+                self.windows[0] = youtube_music("Song B")
+                self.assertEqual(self._decide("Song B", session=music), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+                self._play_on_youtube("Shorts", video)
+                self.assertEqual(self._decide("송 비", session=music), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+
+    def test_known_song_previewed_after_sessions_are_reread(self):
+        """유튜브 재생이 시작되면 세션 목록을 다시 읽음. 이어받는 것은 유튜브 뮤직이 재생하던 곡뿐"""
+        music = Session()
+        self.windows = [youtube_music("Song A"), "YouTube — Mozilla Firefox"]
+        self._decide("Song A", session=music)
+        self.windows[0] = youtube_music("Song B")
+        self._decide("Song B", session=music)
+        self.windows[0] = IDLE
+        self._decide("Song B", False, session=music)
+        self.filter.forget_session(music)
+        self.assertEqual(self._decide("Song A", session=(video := Session()))[0], Decision.PENDING)
+        self.assertEqual(self._decide("Song B", False, session=(music := Session())), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+        self._play_on_youtube("Shorts", video)
+        # 멈춰 둔 곡과 같은 영상을 유튜브에서 재생하거나, 유튜브 뮤직의 세션이 사라진 뒤에 재생
+        self.filter.forget_session(music)
+        self._play_on_youtube("Song B", Session())
+
+    def test_title_is_only_the_service_name(self):
+        """영상 제목이 아직 없어 "YouTube"로 재생되면, 유튜브 뮤직 창의 이름과 겹쳐 유튜브 뮤직으로 잡혔음"""
+        self.windows = [IDLE, "YouTube — Mozilla Firefox"]
+        self.assertEqual(self._decide("YouTube", session=Session()), (Decision.BLOCK, sf.YOUTUBE))
+        self.windows = [youtube_music("22")]   # 숫자뿐인 곡명은 그대로 확인
+        self.assertEqual(self._decide("22"), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+
+    def test_music_in_hidden_tab(self):
+        """유튜브 뮤직을 일반 탭에서 듣다가 다른 탭으로 옮겨도 듣던 곡은 유지"""
+        self.shared_process, music = True, Session()
+        self.windows = [youtube_music("Song A")]
+        self._decide("Song A", session=music)
+        self.windows = [youtube("Vid")]
+        self.assertEqual(self._decide("Song A", session=music), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
 
     def test_session_is_not_trusted_in_shared_process(self):
         """유튜브와 유튜브 뮤직이 한 브라우저에 있으면 재생 세션도 하나라, 세션만으로 허용하지 않음"""

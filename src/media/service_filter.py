@@ -11,8 +11,8 @@ import re
 import sys
 import time
 import unicodedata
-import weakref
 from ctypes import wintypes
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Iterable, NamedTuple
 
@@ -39,7 +39,7 @@ _BROWSER_WINDOW_CLASSES = {"MozillaWindowClass", "Chrome_WidgetWin_1"}
 
 # 곡명 없이 서비스와 브라우저 이름만 남은 유튜브 뮤직 창 제목 (재생하지 않을 때의 모습)
 _IDLE_MUSIC_TITLE = re.compile(
-    r"(youtube music|mozilla firefox|google chrome|microsoft edge|naver whale|whale|brave|opera|vivaldi|dia|arc"
+    r"(youtube( music)?|mozilla firefox|google chrome|microsoft edge|naver whale|whale|brave|opera|vivaldi|dia|arc"
     r"|[\W\d_])+")
 
 # 곡 전환 직후에는 창 제목이 늦게 바뀌므로 이 시간만큼 기다린 뒤 실패로 판정
@@ -54,6 +54,15 @@ class BrowserWindow(NamedTuple):
     """브라우저 창 하나"""
     title: str
     process: int
+
+
+@dataclass
+class _MusicSession:
+    """유튜브 뮤직의 재생 세션과 마지막으로 확인한 곡"""
+    session: Any          # 사라지면 None
+    key: tuple
+    playing: bool
+    lost_at: float = 0.0  # 세션이 사라진 시각
 
 
 class Decision(Enum):
@@ -168,8 +177,8 @@ class ServiceFilter:
         self._clock = clock
         # 확인된 판정: 일시정지/탭 전환으로 창 제목에서 곡명이 사라져도 유지
         self._remembered: dict[tuple, str] = {}
-        # 유튜브 뮤직으로 확인된 재생 세션 → 그 창의 프로세스
-        self._music_sessions: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
+        # 유튜브 뮤직 창의 프로세스 → 그 프로세스의 재생 세션. 브라우저는 프로세스마다 세션이 하나
+        self._music_sessions: dict[int, _MusicSession] = {}
         # 판별되지 않은 곡을 처음 본 시각
         self._unknown_since: dict[tuple, float] = {}
         self._is_known_song = is_known_song   # (제목, 아티스트)의 가사를 전에 저장했는지
@@ -181,13 +190,19 @@ class ServiceFilter:
         """허용 목록 교체 (다른 스레드에서 호출 가능 — 참조 교체만 수행)"""
         self._allowed = frozenset(allowed)
 
+    def forget_session(self, session: Any) -> None:
+        """더는 쓰지 않는 세션 객체. 세션 목록을 다시 읽으면 객체가 바뀌므로, 같은 곡을 재생하는 새 객체가 이어받음"""
+        for owner in self._music_sessions.values():
+            if owner.session is session:
+                owner.session, owner.lost_at = None, self._clock()
+
     def decide(self, app_id: str, title: str, artist: str,
                playing: bool, session: Any = None) -> tuple[Decision, str]:
         """(허용 여부, 서비스) 반환. session은 재생 세션을 구분하는 객체"""
         self._has_played = self._has_played or playing
         if not title:
             return Decision.PENDING, UNKNOWN
-        service = self._identify(app_id, title, artist, session)
+        service = self._identify(app_id, title, artist, playing, session)
         if service != UNKNOWN:
             self._log_once(app_id, service)
             allowed = service in self._allowed
@@ -220,7 +235,7 @@ class ServiceFilter:
         # 구분 실패 → 가사가 안 나오는 것보다 보여 주는 쪽을 택함
         return Decision.ALLOW, UNKNOWN
 
-    def _identify(self, app_id: str, title: str, artist: str, session: Any) -> str:
+    def _identify(self, app_id: str, title: str, artist: str, playing: bool, session: Any) -> str:
         """서비스 판별. 유튜브 뮤직 여부를 알 수 없으면 UNKNOWN"""
         if "spotify" in app_id.lower():
             return SPOTIFY
@@ -234,22 +249,25 @@ class ServiceFilter:
         youtube_titles = [w.title for w in windows if "youtube" in w.title and w not in music_windows]
 
         # 1) 창 제목에서 곡명이 확인되면 이전 판정보다 우선
-        if any(song in w.title for w in music_windows):
-            self._trust_session(session, [w for w in music_windows if _music_song(w.title) == song])
+        showing = [w for w in music_windows if _music_song(w.title) == song]
+        # 영상 제목이 나오기 전의 "YouTube"처럼 서비스 이름뿐인 제목은 창 제목에 들어 있어도 근거가 되지 않음
+        if showing or not _IDLE_MUSIC_TITLE.fullmatch(song) and any(song in w.title for w in music_windows):
+            self._trust_session(session, key, playing, showing)
             return self._remember(key, YOUTUBE_MUSIC)
         if song in map(_youtube_video, youtube_titles):
             return self._remember(key, YOUTUBE)
         # 2) 유튜브 뮤직 앱의 재생은 창 제목과 곡명이 달라도 유튜브 뮤직
-        if self._remembered.get(key) == YOUTUBE_MUSIC:
-            self._trust_session(session, music_windows)   # 세션 목록을 다시 읽으면 객체가 바뀜
-            return YOUTUBE_MUSIC
-        if self._is_music_session(session, windows):
+        remembered = self._remembered.get(key)
+        process = self._music_process(session, key, playing, windows)
+        if process is not None and (remembered == YOUTUBE_MUSIC or self._shows_only_music(process, windows)):
+            self._music_sessions[process].key = key
             return self._remember(key, YOUTUBE_MUSIC)
         # 3) 유튜브 창 제목에 곡명이 들어 있거나 이전에 확인한 재생
         if any(song in title for title in youtube_titles):
             return self._remember(key, YOUTUBE)
-        if key in self._remembered:
-            return self._remembered[key]
+        # 유튜브 뮤직에서 들은 곡과 제목, 가수가 같은 영상일 수 있으므로 다른 세션이면 기억을 믿지 않음
+        if remembered and (remembered != YOUTUBE_MUSIC or session is None):
+            return remembered
         # 4) 유튜브 뮤직 창이 아예 없으면 다른 사이트의 재생
         if not music_windows:
             return self._remember(key, OTHER)
@@ -281,21 +299,41 @@ class ServiceFilter:
         """브라우저 창 목록 (제목은 비교용으로 바꿈)"""
         return [w._replace(title=_normalize(w.title)) for w in self._list_windows(app_id)]
 
-    def _trust_session(self, session: Any, music_windows: list[BrowserWindow]) -> None:
-        """유튜브 뮤직의 곡을 재생한 세션으로 기록"""
-        if session is not None and music_windows:
-            self._music_sessions[session] = music_windows[0].process
+    def _trust_session(self, session: Any, key: tuple, playing: bool, showing: list[BrowserWindow]) -> None:
+        """지금 창 제목에 표시된 곡을 재생하는 세션을 그 유튜브 뮤직의 세션으로 기록"""
+        if session is None or not showing:
+            return
+        owner = self._music_sessions.get(showing[0].process)
+        # 유튜브에서 같은 곡을 재생해도 먼저 확인한 세션을 유지. 잘못 골랐으면 유튜브 뮤직의 곡이 바뀔 때 바로잡힘
+        if owner is None or owner.session is None or owner.key != key:
+            self._music_sessions[showing[0].process] = _MusicSession(session, key, playing)
 
-    def _is_music_session(self, session: Any, windows: list[BrowserWindow]) -> bool:
-        """유튜브 뮤직만 띄운 프로세스(PWA)의 재생 세션인지.
+    def _music_process(self, session: Any, key: tuple, playing: bool, windows: list[BrowserWindow]) -> int | None:
+        """유튜브 뮤직의 재생 세션이면 그 창의 프로세스, 아니면 None"""
+        if session is None:
+            return None
+        for process in {w.process for w in windows} & self._music_sessions.keys():
+            owner = self._music_sessions[process]
+            # 목록을 다시 읽어 객체만 바뀐 세션은 이어받음. 유튜브에서 재생하는 같은 곡과 혼동하지 않도록
+            # 직후에만, 유튜브 뮤직 창이 비어 있으면 멈춘 세션만 인정
+            is_idle = any("youtube music" in w.title and _IDLE_MUSIC_TITLE.fullmatch(w.title)
+                          for w in windows if w.process == process)
+            if (owner.session is None and (owner.key, owner.playing) == (key, playing)
+                    and not (playing and is_idle) and self._clock() - owner.lost_at < _GRACE_SEC):
+                owner.session = session
+            if owner.session is session:
+                owner.playing = playing
+                return process
+        return None
+
+    @staticmethod
+    def _shows_only_music(process: int, windows: list[BrowserWindow]) -> bool:
+        """유튜브 뮤직만 띄운 프로세스(PWA)인지.
 
         유튜브 뮤직은 재생 중에 곡명의 언어를 바꾸기도 해(kaiju → 怪獣) 창 제목과 잠시 다를 수 있다.
-        브라우저는 프로세스마다 재생 세션이 하나이므로, 같은 프로세스에 다른 창이 있으면
-        그 창의 재생일 수 있어 세션만으로 판단하지 않는다.
+        같은 프로세스에 다른 창이 있으면 그 창의 재생일 수 있어 세션만으로 판단하지 않는다.
         """
-        process = self._music_sessions.get(session) if session is not None else None
-        titles = [w.title for w in windows if w.process == process]
-        return bool(titles) and all("youtube music" in title for title in titles)
+        return all("youtube music" in w.title for w in windows if w.process == process)
 
     def _was_playing_music(self, key: tuple) -> bool:
         """앱을 켜기 전부터 멈춰 있던 재생이 유튜브 뮤직의 것인지.

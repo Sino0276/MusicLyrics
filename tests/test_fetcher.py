@@ -59,6 +59,10 @@ RACES = [
      ("netease", "n"), .6, 1.1, ()),
     ("등록본을 찾는 시간도 3초까지만", {"lrclib": (.1, plain("p")), "copy": (9, synced("c"))},
      ("lrclib", "p"), 3.0, 3.6, ()),
+    ("늦게 찾은 싱크 없는 가사는 1.5초만 더 기다림", {"lrclib": (2.5, plain("p")), "copy": (9, synced("c"))},
+     ("lrclib", "p"), 4.0, 4.6, ()),
+    ("다른 소스에 싱크 가사가 있으면 등록본을 찾지 않음", {"netease": (.5, synced("n")), "lrclib": (.1, plain("p"))},
+     ("netease", "n"), .5, 1.0, ("copy",)),
     ("등록본이 없으면 싱크 없는 가사를 바로", {"lrclib": (.1, plain("p")), "copy": (.2, None)},
      ("lrclib", "p"), .3, .8, ()),
     ("등록본을 찾다가 거절당해도 찾은 가사를 사용", {"lrclib": (.1, plain("p")), "copy": (.1, SourceUnavailable)},
@@ -101,7 +105,7 @@ class FakeSources:
             def has_unsynced(self):
                 return bool(self.unsynced_title)
 
-            def search_synced_copy(self):
+            def search_synced_copy(self, _is_over):
                 return sources.fetch("copy")("", self.unsynced_title)
 
             def fetch(self, artist, title, *_):

@@ -3,15 +3,15 @@ import logging
 import threading
 import time
 from concurrent.futures import Future
-from typing import Optional
+from typing import Callable, Optional
 
 import requests
 
 from src.log import describe
 from src.lyrics.availability import Server, SourceUnavailable, first_found, handle_failure
 from src.lyrics.lrc_parser import parse_lrc, sync_quality
-from src.lyrics.matching import Candidate, GuessMatcher, TrackMatcher, is_complete_copy, same_lyrics
-from src.lyrics.normalizer import split_trailing_paren
+from src.lyrics.matching import Candidate, GuessMatcher, TrackMatcher, is_comparable, is_complete_copy, same_lyrics
+from src.lyrics.normalizer import compose, split_trailing_paren
 from src.lyrics.race import run_in_background
 from src.lyrics.romaji import is_japanese_version, is_romaji
 from src.version import REPO, VERSION
@@ -73,7 +73,7 @@ class LrclibSearch:
         self._matcher = matcher
         self._requests: dict[tuple, Future] = {}
         self._lock = threading.Lock()
-        self._unsynced: list[tuple[Candidate, bool]] = []   # 찾은 싱크 없는 등록본과, 가수까지 확인했는지
+        self._unsynced: list[Candidate] = []   # 찾은 싱크 없는 등록본 (가수까지 확인한 것)
 
     def fetch(self, artist: str, title: str, album: str = "", duration: float = 0) -> Optional[dict]:
         """
@@ -131,41 +131,43 @@ class LrclibSearch:
 
     @property
     def has_unsynced(self) -> bool:
-        """지금까지의 검색에서 싱크 없는 가사를 찾은 적이 있는지"""
+        """지금까지의 검색에서 가수까지 확인한 싱크 없는 가사를 찾은 적이 있는지"""
         return bool(self._unsynced)
 
-    def search_synced_copy(self) -> Optional[dict]:
-        """찾아 둔 싱크 없는 가사와 가사가 같고 싱크도 있는 등록본을 반환.
+    def search_synced_copy(self, is_over: Callable[[], bool] = lambda: False) -> Optional[dict]:
+        """찾아 둔 싱크 없는 가사와 가사가 같고 싱크도 있는 등록본을 반환. is_over가 True면 더 찾지 않음.
 
         같은 노래가 다른 언어의 제목으로 따로 등록된 경우가 많다 (여로 = Voyage). 제목 대신 가사로 같은
-        노래임을 확인하므로, 등록본에 적힌 제목과 가수, 추정한 곡명, 가사가 같은 등록본의 제목으로 넓게 찾는다.
+        노래임을 확인하므로, 등록본에 적힌 제목과 가수, 가사가 같은 등록본의 제목, 추정한 곡명으로 넓게 찾는다.
+        덤으로 찾는 것이므로 서버가 답하지 못해도 검색이 실패했다고 알리지 않는다.
         """
-        chosen, is_verified = min(self._unsynced, key=lambda found: not found[1])
+        chosen = self._unsynced[0]
         lyrics = _lines(chosen.data)
-        titles = [chosen.titles[0], *(guess.title for guess in self._matcher.guesses)]
-        queries = [{"track_name": titles[0]}, {"q": chosen.artists[0]}, *({"track_name": t} for t in titles[1:])]
-        unavailable, asked = None, []
-        while queries and len(asked) < _MAX_COPY_SEARCHES:
-            query = queries.pop(0)
-            if query in asked or not all(query.values()):
-                continue
-            asked.append(query)
-            try:
-                copies = [c for c in self._candidates(query) if _is_copy(_lines(c.data), lyrics)]
-            except SourceUnavailable as e:
-                unavailable = e
-                continue
-            if synced := self._matcher.fitting_sync(copies, chosen):
-                return {**synced.data, "verified": is_verified}
-            # 가사가 같은 등록본의 다른 제목은 추정한 것보다 확실하므로 먼저 확인. 덧붙인 괄호는 등록본마다 달라 뺌
-            queries = [{"track_name": (split_trailing_paren(c.titles[0]) or c.titles)[0]} for c in copies] + queries
-        if unavailable:
-            raise unavailable
+        first = [("track_name", chosen.titles[0]), ("q", chosen.artists[0])]
+        titles = [guess.title for guess in self._matcher.guesses]
+        copies: list[Candidate] = []
+        asked: set[tuple] = set()
+        while (first or titles) and len(asked) < _MAX_COPY_SEARCHES and not is_over():
+            field, text = first.pop(0) if first else ("track_name", titles.pop(0))
+            text = compose(text)
+            if text and (field, text.casefold()) not in asked:
+                asked.add((field, text.casefold()))
+                try:
+                    found = [c for c in self._candidates({field: text}) if _is_copy(_lines(c.data), lyrics)]
+                except SourceUnavailable:
+                    continue
+                copies += found
+                # 추정한 곡명보다 확실하므로 먼저 확인. 덧붙인 괄호는 등록본마다 달라 뺌
+                titles = [(split_trailing_paren(c.titles[0]) or c.titles)[0] for c in found] + titles
+            # 같은 제목의 다른 가수보다 그 가수의 등록본이 잘 맞으므로 둘 다 찾아본 뒤에 고름
+            if not first and (synced := self._matcher.fitting_sync(copies, chosen)):
+                return {**synced.data, "verified": True}
         return None
 
     def _request(self, path: str, params: dict) -> Future:
         """요청 시작. 이미 보낸 요청이면 그 응답을 사용"""
-        key = (path, *sorted(params.items()))
+        # 서버는 검색어의 대소문자를 구분하지 않음
+        key = (path, *sorted((name, str(value).casefold()) for name, value in params.items()))
         with self._lock:
             if key not in self._requests:
                 self._requests[key] = run_in_background(lambda: _get(path, params))
@@ -196,8 +198,9 @@ class LrclibSearch:
         """고른 후보 → 검색 결과. 일본어 가사로 바꿔도 같은 노래이므로 가수는 처음 고른 후보로 확인"""
         is_verified = matcher.is_verified(chosen)
         chosen = self._in_japanese(chosen, candidates, matcher)
-        if not chosen.data["lrc_text"]:
-            self._unsynced.append((chosen, is_verified))
+        lines = _lines(chosen.data)
+        if is_verified and not chosen.data["lrc_text"] and (is_comparable(lines) or is_romaji(lines)):
+            self._unsynced.append(chosen)
         return {**chosen.data, "verified": is_verified}
 
     def _in_japanese(self, chosen: Candidate, candidates: list[Candidate], matcher: TrackMatcher) -> Candidate:

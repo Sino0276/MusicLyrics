@@ -305,6 +305,7 @@ class GsmtcWorker(QObject):
         """지켜볼 세션을 바꿈"""
         for watched in self._sessions:
             watched.close()
+            self._filter.forget_session(watched)
         self._sessions = []
         for session in sessions:
             try:
