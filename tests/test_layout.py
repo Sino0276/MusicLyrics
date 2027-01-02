@@ -1,6 +1,7 @@
 """글꼴과 배치 규칙 — 프리텐다드가 실제로 쓰이고, 크기와 간격이 8의 배수(좁은 곳은 4)인지"""
 from unittest import mock
 
+from PySide6.QtCore import QPoint, QRect
 from PySide6.QtGui import QFont, QRawFont
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -88,7 +89,7 @@ class GridTest(AppCase):
                 self.assertGreaterEqual(button.width(), button.sizeHint().width(), (lang, button.text()))
 
     def test_song_info_does_not_overlap(self):
-        """가장 작은 창에서 제목이 길고 버튼이 모두 보여도 앨범 그림과 글이 겹치지 않음"""
+        """가장 작은 창에서 제목이 길고 버튼이 모두 보여도 앨범 그림과 글이 겹치지 않고, 가사 자리도 남음"""
         self.addCleanup(I18n.instance().set_language, "ko")
         page = self.window._now_playing
         self.window._switch_page("now_playing")
@@ -100,14 +101,22 @@ class GridTest(AppCase):
                 self.window.lyrics_view.load(["줄"], pick_lines=True)
                 self.window.set_can_undo_sync(True)
                 QTest.qWait(1)
-                shown = [w for w in (page.art, page.lbl_title, page.lbl_artist, page.lbl_status, page.playback,
-                                     page.btn_pick, page.btn_retranslate, page.btn_undo_sync, page._lbl_sync_hint)]
+                shown = [page.art, page.lbl_title, page.lbl_artist, page.playback, page.lbl_status, page.btn_undo_sync]
+
+                def _area(widget):
+                    return QRect(widget.mapTo(page._info, QPoint()), widget.size())
                 for above, below in zip(shown, shown[1:]):
                     with self.subTest(lang, title=title, widget=below.accessibleName() or type(below).__name__):
-                        self.assertLess(above.geometry().bottom(), below.geometry().top())
+                        self.assertLess(_area(above).bottom(), _area(below).top())
                         needed = below.heightForWidth(below.width()) if isinstance(below, QLabel) else 0
                         self.assertGreaterEqual(below.height(), needed)
-                self.assertLessEqual(shown[-1].geometry().bottom(), page._info.height())
+                self.assertLessEqual(_area(shown[-1]).bottom(), page._info.height())
+                # 네모 버튼과 재생 버튼이 한 줄에 겹치지 않고 들어감
+                row = [_area(w) for w in (page.btn_pick, page.btn_retranslate, page.playback)]
+                self.assertTrue(row[0].right() < row[1].left() and row[1].right() < row[2].left())
+                self.assertLess(row[2].right(), page._info.width())
+                self.assertGreaterEqual(page.playback.width(), page.playback.sizeHint().width())
+                self.assertGreaterEqual(self.window.lyrics_view.width(), 232)
 
     def _views(self):
         """모든 화면과 분류를 차례로 보여 줌"""

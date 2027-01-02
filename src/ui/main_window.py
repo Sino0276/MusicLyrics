@@ -45,7 +45,11 @@ class MainWindow(QMainWindow):
         self._flash_timer = QTimer(self)   # 잠시 보여 준 안내를 원래 상태로 되돌림
         self._flash_timer.setSingleShot(True)
         self._flash_timer.setInterval(_FLASH_MS)
-        self._flash_timer.timeout.connect(self._show_track)
+        self._flash_timer.timeout.connect(self._end_flash)
+        self._status_timer = QTimer(self)   # 가사가 보이면 상태 글을 잠시 뒤 감춤
+        self._status_timer.setSingleShot(True)
+        self._status_timer.setInterval(_FLASH_MS)
+        self._status_timer.timeout.connect(self._hide_status)
         self._page_library: LibraryPage | None = None
         self._page_settings: SettingsPage | None = None
         self._page_themes: ThemePage | None = None
@@ -283,6 +287,10 @@ class MainWindow(QMainWindow):
             page.show_category(place.category)
         self._switch_page(place.page)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sidebar.fit(self.width())
+
     def changeEvent(self, event):
         """"트레이로 최소화"를 켰으면 최소화할 때 작업 표시줄에도 남기지 않음"""
         super().changeEvent(event)
@@ -331,11 +339,26 @@ class MainWindow(QMainWindow):
         title = self._track.title if self._track else tr("no_track")
         artist = self._track.artist if self._track else ""
         self._now_playing.show_track(title, artist, playing=self._track is not None)
-        self._now_playing.lbl_status.setText(self._status)
+        self._show_status(self._status)
+        self._status_timer.start()
         # 곡이 없을 때는 이유가 따로 있을 때만 덧붙임. 좁은 자리이므로 짧게
         blocked = "" if self._track else self._blocked_service
         reason = tr("blocked_brief", service=tr(f"service_{blocked}")) if blocked else ""
         self._sidebar.mini_player.show_text(title, artist or reason)
+
+    def _show_status(self, text: str):
+        self._status_timer.stop()
+        self._now_playing.lbl_status.setText(text)
+        self._now_playing.lbl_status.show()
+
+    def _hide_status(self):
+        """읽을 가사가 있으면 상태 글을 감춤. 가사가 없을 때는 검색 중이거나 표시하지 않는 이유이므로 남겨 둠"""
+        self._now_playing.lbl_status.setVisible(not self.lyrics_view.has_lyrics())
+
+    def _end_flash(self):
+        """잠시 보여 준 안내를 원래 상태로 되돌림"""
+        self._show_track()
+        self._hide_status()
 
     def _album_arts(self) -> tuple:
         return self._now_playing.art, self._sidebar.mini_player.art
@@ -358,7 +381,7 @@ class MainWindow(QMainWindow):
 
     def flash_status(self, msg: str):
         """상태 줄에 안내를 잠시 보여 준 뒤 원래 상태로 되돌림"""
-        self._now_playing.lbl_status.setText(msg)
+        self._show_status(msg)
         self._flash_timer.start()
 
     def shows_lyrics(self) -> bool:
@@ -406,7 +429,7 @@ class MainWindow(QMainWindow):
         self.lyrics_view.set_style(LyricsStyle(
             theme=ThemeConfig(colors.accent, colors.text, colors.background, 100),
             font_size=_LYRICS_FONT_SIZE, motion=motion_of(self._cfg.overlay),
-            fade=self._cfg.overlay.edge_fade))
+            fade=self._cfg.overlay.edge_fade, deep_fade=True))
         if self._page_themes:
             self._page_themes.refresh()
 

@@ -245,11 +245,11 @@ class ToggleSwitch(QAbstractButton):
 
 
 class IconButton(QPushButton):
-    """아이콘만 있는 버튼. 이름은 도움말 풍선과 화면 읽기 프로그램에 쓰임"""
+    """아이콘만 있는 버튼. 이름은 도움말 풍선과 화면 읽기 프로그램에 쓰임. filled면 평소에도 네모난 바탕을 칠함"""
 
-    def __init__(self, icon: str, name: str, size: int = 32, icon_size: int = 16, parent=None):
+    def __init__(self, icon: str, name: str, size: int = 32, icon_size: int = 16, filled: bool = False, parent=None):
         super().__init__(parent)
-        self._icon, self._icon_size = icon, icon_size
+        self._icon, self._icon_size, self._filled = icon, icon_size, filled
         self.setFixedSize(size, size)
         self.setCursor(Qt.PointingHandCursor)
         self.set_name(name)
@@ -270,13 +270,18 @@ class IconButton(QPushButton):
         p.setRenderHint(QPainter.Antialiasing)
         area = QRectF(self.rect())
         active = self.isEnabled() and (self.underMouse() or self.isDown() or self.hasFocus())
-        if active:
+        strength = (0.16 if self.isDown() else 0.09) if active else 0
+        if self._filled:
+            strength = strength * 1.5 or 0.08
+        if strength:
             p.setPen(Qt.NoPen)
             fill = QColor(colors.text)
-            fill.setAlphaF(0.16 if self.isDown() else 0.09)
+            fill.setAlphaF(strength)
             p.setBrush(fill)
             p.drawRoundedRect(area, 8, 8)
-        color = colors.text if active else colors.secondary if self.isEnabled() else colors.dim
+        color = colors.text if active or self._filled else colors.secondary
+        if not self.isEnabled():
+            color = colors.dim
         if self.isChecked():   # 켜 둔 기능 (한 곡 반복 등)
             color = colors.accent
         paint_icon(p, area, self._icon, color, self._icon_size)

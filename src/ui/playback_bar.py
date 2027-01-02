@@ -60,10 +60,9 @@ class PlaybackBar(QWidget):
 
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(4)
         for button in (self.btn_previous, self.btn_toggle, self.btn_next, self.btn_repeat):
             row.addWidget(button)
-        row.addStretch()
         self._controls = PlaybackControls()
         self._lost_timer = QTimer(self)   # 곡이 바뀌는 순간에는 잠깐 아무 조작도 받지 않는다고 알려 옴
         self._lost_timer.setSingleShot(True)

@@ -34,6 +34,10 @@ _SIDE = 8           # 좌우 여백. 강하게 움직일 때 커진 글자가 �
 _LINE_PAD = 4       # 줄 위아래의 여백
 _WHEEL_STEP = 60    # 마우스 휠 한 칸에 넘기는 높이
 _FADE_RATIO = 0.25  # 위아래 끝에서 흐리게 할 높이 (위젯 높이에 대한 비율)
+_DEEP_FADE_RATIO = 0.40   # 강하게 흐릴 때의 높이
+# 흐리게 할 때의 투명도 (바깥 끝에서의 거리, 진하기). 강하게는 현재 줄에서 멀어질수록 빠르게 사라짐
+_FADE_STOPS = ((0, 0), (1, 1))
+_DEEP_FADE_STOPS = ((0, 0), (0.25, 0.10), (0.6, 0.45), (1, 1))
 _LEVEL_STEPS = 24   # 줄의 강조가 한 단계(보통 → 앞뒤 줄 → 현재 줄) 바뀔 때의 중간 장면 수
 _MAX_SCALE = 1.03   # 강하게 움직일 때 글자가 커지는 최대 비율
 _SPRITE_MARGIN = 6  # 줄 그림의 여백. 외곽선과 커진 글자가 잘리지 않게 함
@@ -50,6 +54,7 @@ class LyricsStyle:
     font_weight: str = "current"  # regular: 모두 보통, current: 현재 줄만 굵게, bold: 모두 굵게
     motion: int = 0               # 애니메이션 강도 (1~100). 0이면 끔
     fade: bool = False            # 이어지는 가사가 있는 위아래 끝을 흐리게
+    deep_fade: bool = False       # 흐리게 할 때 더 넓고 강하게 (높이가 넉넉한 재생 중 화면)
 
     @classmethod
     def from_config(cls, cfg: OverlayConfig, **changes) -> "LyricsStyle":
@@ -215,6 +220,9 @@ class LyricsView(QWidget):
         """가사 대신 표시 중인 안내. 없으면 빈 문자열"""
         return "\n".join(filter(None, (self._message[0], self._message[2]))) if self._message else ""
 
+    def has_lyrics(self) -> bool:
+        return bool(self._lines)
+
     def _reset(self):
         """이전 곡의 내용과 위치를 비움"""
         self._animation.stop()
@@ -327,7 +335,7 @@ class LyricsView(QWidget):
         """위아래에서 흐리게 할 수 있는 높이. 따라가는 동안에는 현재 줄을 가리지 않게 함"""
         if not self._style.fade:
             return 0.0, 0.0
-        most = self.height() * _FADE_RATIO
+        most = self.height() * (_DEEP_FADE_RATIO if self._style.deep_fade else _FADE_RATIO)
         if not self._tracking or not 0 <= self._current < len(self._lines):
             return most, most
         line = self._lines[self._current]
@@ -464,8 +472,8 @@ class LyricsView(QWidget):
             inner.drawPixmap(position - origin, picture)
         inner.setCompositionMode(QPainter.CompositionMode_DestinationIn)
         gradient = QLinearGradient(0, (start if solid == end else end) - start, 0, solid - start)
-        gradient.setColorAt(0, Qt.transparent)
-        gradient.setColorAt(1, Qt.black)
+        for place, strength in _DEEP_FADE_STOPS if self._style.deep_fade else _FADE_STOPS:
+            gradient.setColorAt(place, QColor.fromRgbF(0, 0, 0, strength))
         inner.fillRect(QRectF(0, 0, band.width() + 1, end - start + 1), gradient)
         inner.end()
         painter.drawPixmap(origin, layer)

@@ -606,6 +606,31 @@ class AppTest(AppCase):
         self.assertEqual((self.window._now_playing.lbl_status.text(), self.window._flash_timer.isActive()),
                          ("새 상태", False))
 
+    def test_status_hides_while_lyrics_are_shown(self):
+        """가사가 나오면 상태 글을 잠시 뒤 감추고, 가사가 없는 이유는 남겨 둠. 감춰도 위의 그림과 버튼은 그대로"""
+        window, page = self.window, self.window._now_playing
+        window._switch_page("now_playing")
+        window.resize(960, 672)
+        window.show()
+        track_id = self._play("곡").track_id()
+        self.app._on_lyrics_ready(track_id, [LrcLine(0, "줄")], "lrclib")
+        self.assertFalse(page.lbl_status.isHidden())
+        self.assertTrue(window._status_timer.isActive())
+        QTest.qWait(1)
+        before = page.art.geometry(), page.playback.geometry()
+        window._status_timer.timeout.emit()
+        window.set_can_undo_sync(True)
+        QTest.qWait(1)
+        self.assertTrue(page.lbl_status.isHidden())
+        self.assertEqual((page.art.geometry(), page.playback.geometry()), before)
+        window.flash_status("안내")
+        self.assertFalse(page.lbl_status.isHidden())
+        window._flash_timer.timeout.emit()
+        self.assertTrue(page.lbl_status.isHidden())
+        self.app._on_media_blocked("youtube")
+        window._status_timer.timeout.emit()
+        self.assertFalse(page.lbl_status.isHidden())
+
     def test_sync_uses_the_moment_of_the_first_press(self):
         """두 번 누르는 데 걸린 시간만큼 싱크가 늦어지지 않게 함"""
         track_id = self._play("곡").track_id()
@@ -631,7 +656,7 @@ class AppTest(AppCase):
         def _state():
             return self.config.track_offsets.get(track_id), view._current, page.btn_undo_sync.isHidden()
 
-        self.assertEqual((_state(), page._lbl_sync_hint.isHidden()), ((None, 2, True), False))
+        self.assertEqual(_state(), (None, 2, True))
         _click(3)   # 글자가 없는 줄은 누를 수 없음
         self.assertEqual(_state(), (None, 2, True))
         _click(4)
@@ -650,12 +675,11 @@ class AppTest(AppCase):
         self.app._tick()
         self.assertEqual(_state(), (1600, 0, True))
         self.assertEqual(page.lbl_status.text(), tr("offset_later", sec="+1.6"))
-        # 가사를 바꾸거나 싱크가 없으면 되돌리기와 안내를 감추고, 눌러도 바뀌지 않음
+        # 가사를 바꾸거나 싱크가 없으면 되돌리기를 감추고, 눌러도 바뀌지 않음
         _click(1)
         self.app._on_plain_ready(track_id, "첫 줄\n둘째 줄", "lrclib")
         _click(1)
-        self.assertEqual((_state()[0], page.btn_undo_sync.isHidden(), page._lbl_sync_hint.isHidden()),
-                         (1500, True, True))
+        self.assertEqual((_state()[0], page.btn_undo_sync.isHidden()), (1500, True))
 
     def test_choosing_for_another_song_keeps_the_screen(self):
         track_id = self._play("곡").track_id()

@@ -200,6 +200,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달
 - **오버레이 기본 높이**: 160 (`OverlayConfig.height`). 발음과 번역이 붙은 일본어 줄은 대부분 88~96이고 곡 이름과 싱크 표시가 58을 차지하므로, 줄이면 처음 설치한 사람의 가사가 잘림. 그래도 창보다 큰 줄은 가사부터 보이게 위를 맞춤(`LyricsView._target_scroll`)
 - **싱크 없는 가사의 색**: 강조할 줄이 없으므로 모든 줄을 `LyricsView._plain_colors`로 그림. 싱크 가사의 멀리 있는 줄 색을 쓰면 곡 내내 읽기 어려움
+- **재생 중 화면의 배치**: 앨범 그림·제목·버튼 한 줄을 세로 가운데에 둠. 상태 글과 싱크 되돌리기는 그 아래의 남는 자리(`extra`)에 두어, 나타나거나 사라져도 위의 것이 움직이지 않게 함. 가사가 보이면 상태 글은 4초 뒤 감추고(`MainWindow._hide_status`), 가사가 없을 때는 이유이므로 남김. 버튼 한 줄이 236이므로 `_ART_SIZES`의 작은 값을 그보다 줄이지 말 것
+- **왼쪽 메뉴의 너비**: 창 너비에 맞춰 200~248(`Sidebar.fit`). 더 넓히면 가장 작은 창에서 영어 설정 분류 이름이 잘리고 가사 자리가 모자람
 - **그리기 비용**: 줄마다 그려 둔 그림(`LyricsView._sprites`)을 옮기기만 하고 강조가 바뀌는 줄만 새로 그림. 움직이는 동안에는 글자가 있는 세로 띠(`_band`)만 다시 칠함. 줄의 모습을 바꾸는 항목을 추가하면 `_relayout`을 거치게 해 그림을 버릴 것. 창 전체 크기의 그림을 매 장면 만들면 1600×900에서 CPU를 5배 씀
 - **재생 감지 재시작**: 연결하지 못하거나 10번 연달아 읽지 못하면 `GsmtcWorker._keep_watching`이 2·5·15·60초(이후 60초마다) 뒤 다시 연결
 - **일시정지하면 숨기기**: `overlay.hide_when_paused`. 숨긴 동안에도 사용자가 켜 둔 것이므로, 검색할지 정할 때는 `_overlay.isVisible()` 대신 `AppController.is_overlay_visible()`을 사용. 단축키로 직접 표시하거나 잠금을 풀면 숨기지 않음
@@ -212,10 +214,10 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **줄 전환 애니메이션**: `motion_duration`·`motion_curve`가 강도를 시간과 탄력으로 바꿈. 화면 높이보다 멀리 이동하거나 창이 숨겨져 있으면 움직이지 않음. 멈춰 있을 때는 타이머가 돌지 않음
 - **스타일시트 그림**: 화살표와 체크 표시는 `src/ui/icons/*.svg` (Qt 스타일시트는 테두리로 삼각형을 그리지 못함)
 - **내 테마**: `overlay.saved_themes`에 이름별로 저장(색·글꼴·굵기, 애니메이션 제외). 읽을 때는 `read_saved_theme` 사용. 저장할 항목을 늘리면 `SavedTheme`과 `looks.current_look`·`looks.use`를 함께 고칠 것
-- **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 창에 바로 그리면 배경까지 흐려지므로 흐린 부분만 `LyricsView._paint_edge`에서 따로 그림. 외곽선은 줄 그림에 미리 들어 있음
+- **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 재생 중 화면만 더 넓고 강하게 흐림(`LyricsStyle.deep_fade`). 창에 바로 그리면 배경까지 흐려지므로 흐린 부분만 `LyricsView._paint_edge`에서 따로 그림. 외곽선은 줄 그림에 미리 들어 있음
 - **관리 창 색**: 위젯에 색을 직접 적지 않음. 글자는 `text_style(위젯, 역할, 크기)`, 상태는 `set_state`, 직접 그리는 위젯은 `theme.colors()`를 사용. 기본 테마는 원래 색 그대로이고, 다른 테마는 `window_colors`가 읽을 수 있는 명암비로 맞춤
 - **관리 창 모양**: 강조색은 하나(`accent`)만 쓰고, 주의·위험만 `warning`·`danger`. 묶음은 테두리 대신 `SectionCard`의 바탕으로 나누고, 켜고 끄는 설정은 모두 `ToggleSwitch` 줄(`SettingsPage._add_toggle`)로 만듦. 설명은 줄의 `hint`나 `add_note`. 자주 쓰지 않거나 되돌릴 수 없는 동작은 메뉴 안에 둠
-- **아이콘**: 문구에 `⚙`·`♫` 같은 기호를 넣지 않음(PC에 따라 색 있는 그림으로 보임, 테스트로 확인). `icons.ICONS`에 도형으로 추가해(16칸 좌표, 굵기와 둥근 끝은 모두 같음) `IconButton`·`LabeledButton`·`paint_icon`으로 그리고, 아이콘만 있는 버튼에는 이름을 넣음. Windows 아이콘 글꼴은 모양이 각지고 버전마다 달라 쓰지 않음(사용자 결정)
+- **아이콘**: 문구에 `⚙`·`♫` 같은 기호를 넣지 않음(PC에 따라 색 있는 그림으로 보임, 테스트로 확인). `icons.ICONS`에 도형으로 추가해(16칸 좌표, 굵기와 둥근 끝은 모두 같음) `IconButton`(바탕이 있는 네모는 `filled=True`)·`LabeledButton`·`paint_icon`으로 그리고, 아이콘만 있는 버튼에는 이름을 넣음. Windows 아이콘 글꼴은 모양이 각지고 버전마다 달라 쓰지 않음(사용자 결정)
 - **설정 페이지를 다시 만들 때**: 단축키 입력을 기다리던 페이지가 사라질 수 있으므로 `_build_page_settings`가 먼저 `pause_hotkeys(False)`를 부름. 빼면 모든 단축키가 멈춘 채로 남음
 - **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
 - **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음

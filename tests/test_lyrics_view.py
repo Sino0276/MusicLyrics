@@ -255,6 +255,18 @@ class LyricsViewTest(unittest.TestCase):
         view.load(["한 줄"])
         self.assertEqual(view._fade_heights(), (0, 0))
 
+    def test_deep_fade_is_stronger(self):
+        """재생 중 화면의 강한 흐림은 더 넓고, 그래도 현재 줄은 가리지 않음"""
+        view = self.view
+        view.resize(590, 560)
+        heights = []
+        for deep in (False, True):
+            view.set_style(LyricsStyle(fade=True, deep_fade=deep))
+            self._go(25)
+            heights.append(view._fade_heights()[0])
+        self.assertLess(heights[0], heights[1])
+        self.assertLessEqual(heights[1], view._lines[25].top - view._scroll)
+
     def test_fade_keeps_background(self):
         """흐린 끝에서는 글자만 사라지고 뒤의 배경은 그대로. 끄면 글자가 끝까지 보임"""
         parent = QWidget()

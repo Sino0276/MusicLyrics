@@ -9,8 +9,9 @@ from src.ui.icons import paint_icon
 from src.ui.now_playing import MiniPlayer
 from src.ui.widgets import show_checked
 
-_WIDTH = 192
-_BUTTON_HEIGHT = 40
+_WIDTHS = (200, 248)   # 가장 좁은 너비와 넓은 너비
+_WIDTH_RATIO = 0.255    # 창 너비에서 메뉴가 차지하는 비율
+_BUTTON_HEIGHT = 44
 
 
 class NavButton(QAbstractButton):
@@ -35,9 +36,9 @@ class NavButton(QAbstractButton):
             p.setPen(Qt.NoPen)
             p.setBrush(fill)
             p.drawRoundedRect(QRectF(self.rect()), 8, 8)
-        paint_icon(p, QRectF(12, 0, 16, self.height()), self._icon, colors.accent if chosen else colors.secondary)
+        paint_icon(p, QRectF(16, 0, 16, self.height()), self._icon, colors.accent if chosen else colors.secondary)
         p.setPen(QColor(colors.text if chosen or hovered else colors.secondary))
-        p.drawText(self.rect().adjusted(40, 0, -8, 0), Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        p.drawText(self.rect().adjusted(44, 0, -8, 0), Qt.AlignLeft | Qt.AlignVCenter, self.text())
 
 
 class Sidebar(QWidget):
@@ -49,12 +50,12 @@ class Sidebar(QWidget):
         super().__init__(parent)
         self.setObjectName("sidebar")
         self.setAttribute(Qt.WA_StyledBackground)
-        self.setFixedWidth(_WIDTH)
+        self.setFixedWidth(_WIDTHS[1])
         self._buttons = {page_id: NavButton(page_id) for page_id in page_ids}
         self.mini_player = MiniPlayer()
         self.mini_player.clicked.connect(lambda: self.page_chosen.emit("now_playing"))
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 16, 8, 8)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(4)
         for page_id, button in self._buttons.items():
             button.toggled.connect(lambda _, chosen=page_id: self.page_chosen.emit(chosen))
@@ -62,6 +63,11 @@ class Sidebar(QWidget):
         layout.addStretch()
         layout.addWidget(self.mini_player)
         self.retranslate()
+
+    def fit(self, window_width: int):
+        """작은 창에서는 메뉴를 좁혀 내용이 들어갈 자리를 남김"""
+        narrowest, widest = _WIDTHS
+        self.setFixedWidth(max(narrowest, min(widest, round(window_width * _WIDTH_RATIO / 8) * 8)))
 
     def retranslate(self):
         """언어를 바꿨을 때 이름 갱신"""
