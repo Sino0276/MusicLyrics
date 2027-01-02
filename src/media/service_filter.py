@@ -20,13 +20,28 @@ log = logging.getLogger(__name__)
 
 YOUTUBE_MUSIC = "youtube_music"
 SPOTIFY = "spotify"
+APPLE_MUSIC = "apple_music"
+FLO = "flo"
 YOUTUBE = "youtube"
 OTHER = "other"
 UNKNOWN = "unknown"   # 유튜브 뮤직인지 확인할 수 없음 (설정 항목 아님)
 
 # 설정 화면에 노출되는 순서
-SERVICES = [YOUTUBE_MUSIC, SPOTIFY, YOUTUBE, OTHER]
-DEFAULT_ALLOWED = [YOUTUBE_MUSIC, SPOTIFY]
+SERVICES = [YOUTUBE_MUSIC, SPOTIFY, APPLE_MUSIC, FLO, YOUTUBE, OTHER]
+DEFAULT_ALLOWED = [YOUTUBE_MUSIC, SPOTIFY, APPLE_MUSIC, FLO]
+
+# 음악 서비스의 Windows 앱 — 앱 ID로 판별. 플로는 앱 ID가 알려지지 않아 이름이나 회사 이름이 있으면 인정
+_MUSIC_APPS = {
+    SPOTIFY: re.compile(r"spotify", re.IGNORECASE),
+    APPLE_MUSIC: re.compile(r"applemusic", re.IGNORECASE),
+    FLO: re.compile(r"(?<![a-z])flo(?![a-z])|music-?flo|dreamus|musicmate", re.IGNORECASE),
+}
+# 음악 서비스의 웹 플레이어 — 창 제목(비교용으로 바꾼 것)으로 판별. 제목에 곡명은 나오지 않음.
+# 플로의 Windows 앱도 브라우저와 같은 종류의 창이므로, 뒤에 브라우저 이름이 붙은 제목만 인정
+_MUSIC_SITES = {
+    APPLE_MUSIC: re.compile(r"^\W*apple music - (web player|웹 플레이어|ウェブプレイヤー)| - apple music\b"),
+    FLO: re.compile(r"^flo - .*\bflo\b.*\w"),
+}
 
 # 브라우저 앱 ID — Firefox는 설치 경로 해시(16자리 16진수)라 값 대신 형태로 판별
 _BROWSER_APP_ID = re.compile(
@@ -157,6 +172,19 @@ def _music_song(window_title: str) -> str:
     return window_title.partition(" | youtube music")[0]
 
 
+def music_app(app_id: str) -> str | None:
+    """앱 ID로 알 수 있는 음악 서비스. 브라우저나 모르는 앱이면 None"""
+    return next((service for service, pattern in _MUSIC_APPS.items() if pattern.search(app_id)), None)
+
+
+def _music_site(windows: list[BrowserWindow]) -> str | None:
+    """창에 보이는 웹 플레이어의 서비스. 곡명으로 확인할 수 없으므로, 유튜브 창이 있으면 유튜브의 재생일 수 있어 None"""
+    if any("youtube" in w.title and "youtube music" not in w.title for w in windows):
+        return None
+    return next((service for service, pattern in _MUSIC_SITES.items()
+                 if any(pattern.search(w.title) for w in windows)), None)
+
+
 def _youtube_video(window_title: str) -> str:
     """유튜브 창에 표시된 영상 제목 ("(알림 수) 제목 - YouTube — …")"""
     return re.sub(r"^\(\d+\) ", "", window_title.rpartition(" - youtube")[0])
@@ -209,7 +237,7 @@ class ServiceFilter:
             return (Decision.ALLOW if allowed else Decision.BLOCK), service
 
         # 후보가 전부 허용/차단이면 구분할 필요가 없음
-        candidates = {YOUTUBE_MUSIC, YOUTUBE, OTHER}
+        candidates = {YOUTUBE_MUSIC, YOUTUBE, OTHER, *_MUSIC_SITES}
         if candidates <= self._allowed:
             return Decision.ALLOW, OTHER
         if not candidates & self._allowed:
@@ -237,8 +265,8 @@ class ServiceFilter:
 
     def _identify(self, app_id: str, title: str, artist: str, playing: bool, session: Any) -> str:
         """서비스 판별. 유튜브 뮤직 여부를 알 수 없으면 UNKNOWN"""
-        if "spotify" in app_id.lower():
-            return SPOTIFY
+        if service := music_app(app_id):
+            return service
         key = (app_id, title, artist)
         song = _normalize(title)
         windows = self._normalized_windows(app_id)
@@ -265,10 +293,14 @@ class ServiceFilter:
         # 3) 유튜브 창 제목에 곡명이 들어 있거나 이전에 확인한 재생
         if any(song in title for title in youtube_titles):
             return self._remember(key, YOUTUBE)
+        # 4) 다른 음악 사이트. 유튜브 뮤직 창도 있으면 창 제목이 늦게 바뀌는 중일 수 있어 나중에 판단 (_other_than_music)
+        site = _music_site(windows) if playing and not music_windows else None
+        if site and remembered in (None, OTHER):
+            return self._remember(key, site)
         # 유튜브 뮤직에서 들은 곡과 제목, 가수가 같은 영상일 수 있으므로 다른 세션이면 기억을 믿지 않음
         if remembered and (remembered != YOUTUBE_MUSIC or session is None):
             return remembered
-        # 4) 유튜브 뮤직 창이 아예 없으면 다른 사이트의 재생
+        # 5) 유튜브 뮤직 창이 아예 없으면 다른 사이트의 재생
         if not music_windows:
             return self._remember(key, OTHER)
         return UNKNOWN
@@ -361,7 +393,8 @@ class ServiceFilter:
         다만 유튜브 뮤직의 창 제목 형식이 바뀌어도 비어 보일 수 있으므로, 이번 실행에서
         곡명을 확인한 적이 있거나 유튜브 창이 떠 있을 때만 그렇게 판단한다.
         """
-        windows = [w.title for w in self._normalized_windows(app_id)]
+        shown = self._normalized_windows(app_id)
+        windows = [w.title for w in shown]
         songs = {_normalize(title) for (_, title, _), service in self._remembered.items()
                  if service == YOUTUBE_MUSIC}
         for window in windows:
@@ -370,7 +403,7 @@ class ServiceFilter:
                 return UNKNOWN   # 모르는 곡을 재생 중 — 지금 판별하려는 곡일 수 있음
         if any("youtube" in w and "youtube music" not in w for w in windows):
             return YOUTUBE
-        return OTHER if songs else UNKNOWN
+        return _music_site(shown) or (OTHER if songs else UNKNOWN)
 
     def _remember(self, key: tuple, service: str) -> str:
         """판정을 저장 (오래된 것부터 제거)"""

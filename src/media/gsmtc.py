@@ -14,10 +14,11 @@ from PySide6.QtCore import QObject, Signal, QThread
 
 from src.log import describe
 
+from .apple_music import split_album
 from .base import PlaybackControls, RepeatMode, TrackInfo
 from .position import PositionTracker
 from .rename import RenameWatch, Verdict
-from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
+from .service_filter import APPLE_MUSIC, DEFAULT_ALLOWED, Decision, ServiceFilter, music_app
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,23 @@ class _Candidate:
     playing: bool
 
 
+@dataclass
+class _Props:
+    """플레이어가 알려 준 곡 정보"""
+    title: str
+    artist: str
+    album_title: str
+    thumbnail: Any
+
+    @classmethod
+    def read(cls, app_id: str, props: Any) -> "_Props":
+        """Windows의 곡 정보를 옮겨 담음. 가수 칸에 앨범까지 넣는 앱은 나눔"""
+        artist, album = props.artist or "", props.album_title or ""
+        if music_app(app_id) == APPLE_MUSIC:
+            artist, album = split_album(artist, album)
+        return cls(props.title or "", artist, album, props.thumbnail)
+
+
 class _Watched:
     """재생 세션 하나와 마지막으로 읽은 곡 정보.
 
@@ -91,7 +109,8 @@ class _Watched:
         now = time.monotonic()
         if (self._props is None or not self._props.title
                 or now - self._changed_at < _FOLLOW_UP_SEC or now - self._read_at >= _REREAD_SEC):
-            self._props = await self.session.try_get_media_properties_async()
+            props = await self.session.try_get_media_properties_async()
+            self._props = props and _Props.read(self.session.source_app_user_model_id or "", props)
             self._read_at = now
         return self._props
 

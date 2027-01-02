@@ -228,6 +228,15 @@ class ConfigTest(unittest.TestCase):
                 save_config(loaded)   # 쓰지 않는 키는 파일에 남기지 않음
                 self.assertNotIn("genius", config.CONFIG_PATH.read_text(encoding="utf-8"))
 
+    def test_new_services_are_turned_on_once(self):
+        """새로 지원하는 서비스는 켜고, 사용자가 끈 서비스는 다시 켜지 않음"""
+        self._edit(lambda data: (data.update(allowed_services=["youtube_music", "other"]), data.pop("known_services")))
+        loaded = load_config()
+        self.assertEqual(loaded.allowed_services, ["youtube_music", "other", "apple_music", "flo"])
+        loaded.allowed_services.remove("flo")
+        save_config(loaded)
+        self.assertEqual(load_config().allowed_services, ["youtube_music", "other", "apple_music"])
+
 
 if __name__ == "__main__":
     unittest.main()

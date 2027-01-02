@@ -61,8 +61,9 @@ class WelcomeTest(AppCase):
         """고르는 즉시 반영하고, 하나도 없으면 넘어갈 수 없음"""
         toggles = self.dialog._toggles
         toggles["youtube_music"].click()
-        self.assertEqual(self.config.allowed_services, ["spotify"])
-        toggles["spotify"].click()
+        self.assertEqual(self.config.allowed_services, ["spotify", "apple_music", "flo"])
+        for service in ("spotify", "apple_music", "flo"):
+            toggles[service].click()
         self.assertFalse(self.dialog.btn_accept.isEnabled())
         toggles["youtube"].click()
         self.assertTrue(self.dialog.btn_accept.isEnabled())

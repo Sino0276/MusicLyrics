@@ -10,6 +10,7 @@ from unittest import mock
 from PySide6.QtCore import Qt
 
 from src.media import gsmtc, rename, service_filter as sf
+from src.media.apple_music import split_album
 from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.position import PositionTracker
@@ -515,6 +516,39 @@ class PlayerRepeatTest(GsmtcCase):
         with mock.patch.object(gsmtc, "_PLAYER_REPEAT", {}):
             self._run(self.spotify, lambda: self.worker.set_repeat(RepeatMode.ONE))
         self.assertEqual((self.spotify.asked, self.modes[-1], self.worker._repeat), ([], RepeatMode.ONE, True))
+
+
+class AppleMusicTest(GsmtcCase):
+    """Apple Music 앱은 가수 칸에 "가수 — 앨범"을 넣고 앨범 칸은 비워 보냄"""
+
+    def test_album_is_split_from_artist(self):
+        for artist, album, expected in (
+                ("Queen \u2014 Jazz", "", ("Queen", "Jazz")),
+                ("Queen \u2013 Jazz", "", ("Queen", "Jazz")),
+                ("Queen \u2014 Live \u2014 1979", "", ("Queen", "Live \u2014 1979")),
+                ("Queen \u2014 Jazz", "Jazz", ("Queen", "Jazz")),
+                ("A \u2014 B", "Jazz", ("A \u2014 B", "Jazz")),   # 이름에 줄표가 있는 가수
+                ("AC-DC", "", ("AC-DC", "")), ("Queen", "", ("Queen", "")), ("", "", ("", ""))):
+            with self.subTest(artist, album=album):
+                self.assertEqual(split_album(artist, album), expected)
+
+    def test_track_has_only_artist(self):
+        """검색과 저장에 쓰는 곡 정보에도 가수만 들어감. 다른 앱의 가수는 그대로 둠"""
+        for app_id, expected in (("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", ("Queen", "Jazz")),
+                                 ("SpotifyAB", ("Queen \u2014 Jazz", ""))):
+            with self.subTest(app_id):
+                worker, tracks, services = GsmtcWorker(), [], []
+                worker.track_changed.connect(tracks.append)
+                worker.service_changed.connect(services.append)
+                session = FakeSession(app_id=app_id)
+
+                async def _props():
+                    return SimpleNamespace(title="A", artist="Queen \u2014 Jazz", album_title="", thumbnail=None)
+
+                session.try_get_media_properties_async = _props
+                worker._sessions_dirty = True
+                asyncio.run(worker._refresh(manager(session)))
+                self.assertEqual((tracks[-1].artist, tracks[-1].album), expected)
 
 
 class PositionTest(GsmtcCase):

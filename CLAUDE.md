@@ -57,6 +57,7 @@ src/
 │   ├── gsmtc.py             # GsmtcWorker: QThread에서 asyncio로 GSMTC 이벤트 구독
 │   ├── position.py          # PositionTracker: 재생 위치 추정 + 잘못된 위치 통지 무시
 │   ├── rename.py            # RenameWatch: 재생 중에 곡의 이름만 바뀌었는지, 다음 곡인지 구분
+│   ├── apple_music.py       # split_album: Apple Music이 가수와 함께 보내는 앨범을 나눔
 │   └── service_filter.py    # ServiceFilter: 재생 서비스 판별(앱 ID/창 제목 대조) + 허용 목록 적용
 ├── lyrics/
 │   ├── lrc_parser.py        # LRC 형식 파서 → list[LrcLine(time_ms, text)]
@@ -141,6 +142,8 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 ### 핵심 설계 결정
 
 - **GSMTC 외삽**: 플레이어가 알려 준 위치에 `last_updated_time` 이후 흐른 시간을 더해 100ms마다 위치 추정 (Firefox는 약 15초마다만 push). 이미 반영한 통지와 길이·위치가 모두 0인 빈 통지는 무시해 가사가 처음으로 튀지 않게 함. 배속(`playback_rate`)이면 흐른 시간에 배속을 곱하고, 멈춘 동안 0으로 알려 오는 값은 무시
+- **Apple Music과 플로**: 앱은 앱 ID로 판별(`service_filter._MUSIC_APPS`). 플로 PC 앱(Electron)의 정확한 앱 ID는 확인하지 못해 이름으로 넓게 인정하므로, 알게 되면 좁힐 것. 웹 플레이어는 창 제목에 곡명이 나오지 않아 서비스 이름만으로 판별하고(`_MUSIC_SITES`), 유튜브 창이 있으면 미리 보기일 수 있어 인정하지 않음. Apple Music 앱은 가수 칸에 `가수 — 앨범`을 넣어 보내므로 `gsmtc._Props`가 읽을 때 나눔(`apple_music.split_album`)
+- **서비스 추가**: `SERVICES`와 `_MUSIC_APPS`, locales의 `service_<이름>`. 음악 서비스면 `DEFAULT_ALLOWED`에도 넣으면 기존 사용자에게도 한 번 켜 줌(`config.known_services`에 없는 것만, 사용자가 끈 서비스는 그대로)
 - **허용 서비스**: `config.allowed_services`에 있는 서비스만 가사 표시. 브라우저는 PWA도 같은 앱 ID로 잡혀, 곡 제목이 `YouTube Music` 창 제목에 있는지로 유튜브와 구분. 유튜브 뮤직 창은 있는데 3초간 일치하지 않으면 **허용하고 알림**. 단, 유튜브 뮤직 창이 비어 있거나 이미 확인한 다른 곡을 표시 중이고, 유튜브 창이 떠 있거나 이번 실행에서 유튜브 뮤직을 확인한 적이 있으면 유튜브 뮤직이 아니라고 보고 허용 목록을 따름(유튜브 미리 보기 등). 유튜브 뮤직은 재생 중에 곡명의 언어를 바꿔(`kaiju` → `怪獣`) 창 제목과 달라지기도 하므로, 창 제목으로 한 번 확인한 재생 세션은 그 프로세스에 유튜브 뮤직 창만 있는 동안(PWA) 계속 유튜브 뮤직으로 봄(`_shows_only_music`)
 - **유튜브 뮤직의 재생 세션**: 프로세스마다 하나만(`ServiceFilter._music_sessions`), 창 제목에 지금 그 곡이 표시될 때만 기록. 제목과 가수가 같다는 이유로 다른 세션을 믿지 말 것. 유튜브 뮤직에서 들은 곡의 영상이 유튜브에서 미리 보기로 재생되면, 그 뒤의 모든 유튜브 영상이 유튜브 뮤직으로 잡혔음. 세션 목록을 다시 읽어 객체가 바뀌면 `forget_session`으로 알리고, 같은 곡의 새 객체가 직후에만 이어받음
 - **처음 보는 브라우저**: 앱 ID가 `_BROWSER_APP_ID`에 없어도 유튜브·유튜브 뮤직 창에 같은 제목이 있으면 그 서비스로 보고, 없으면 기타. Dia·Arc(`TheBrowserCompany`)는 창 종류가 알려지지 않아 창을 띄운 프로세스의 앱 ID로 찾음(`_packaged_windows`). 판별 결과는 앱 ID별로 한 번씩 `app.log`에 남음(제목은 남기지 않음). 일시정지 중이거나 판정을 기다리는 동안은 기록하지 않으므로, `unknown`은 재생 중에 끝내 구분하지 못했다는 뜻

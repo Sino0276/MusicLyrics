@@ -11,7 +11,7 @@ import time
 from src import protect
 from src.i18n import system_language
 from src.log import describe
-from src.media.service_filter import DEFAULT_ALLOWED
+from src.media.service_filter import DEFAULT_ALLOWED, SERVICES
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +111,8 @@ class AppConfig:
     update_notified: str = ""    # 마지막으로 알린 새 버전. 같은 버전을 다시 알리지 않게 함
     # 가사를 표시할 서비스 (service_filter.SERVICES 중 선택)
     allowed_services: list = field(default_factory=lambda: list(DEFAULT_ALLOWED))
+    # 저장할 때 있던 서비스. 그 뒤에 생긴 서비스만 켜고, 사용자가 끈 서비스는 그대로 두기 위함
+    known_services: list = field(default_factory=lambda: list(SERVICES))
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     lyrics: LyricsConfig = field(default_factory=LyricsConfig)
     translation: TranslationConfig = field(default_factory=TranslationConfig)
@@ -125,6 +127,13 @@ def _update_sources(priority: list) -> None:
     """저장된 소스 순서에서 이제 없는 소스를 빼고, 저장한 뒤에 생긴 소스를 끝에 넣음"""
     kept = [source for source in priority if source in LYRICS_SOURCES]
     priority[:] = kept + [source for source in LYRICS_SOURCES if source not in kept]
+
+
+def _update_services(cfg: AppConfig) -> None:
+    """저장한 뒤에 생긴 음악 서비스를 켬"""
+    cfg.allowed_services += [service for service in DEFAULT_ALLOWED
+                             if service not in cfg.known_services + cfg.allowed_services]
+    cfg.known_services = list(SERVICES)
 
 
 def _apply(target, data: dict) -> None:
@@ -254,7 +263,9 @@ def load_config() -> AppConfig:
         return cfg
     found_plain = _decrypt_keys(data)
     cfg.welcome_done = True   # 이 항목이 없는 파일은 안내가 생기기 전부터 쓰던 것
+    cfg.known_services = ["youtube_music", "spotify", "youtube", "other"]   # 이 항목이 생기기 전의 서비스
     _apply(cfg, data)
+    _update_services(cfg)
     _update_sources(cfg.lyrics.source_priority)
     if found_plain:
         # 예전 버전이 그대로 저장한 키가 파일에 남지 않도록 바로 암호화해 저장

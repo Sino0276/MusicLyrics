@@ -65,6 +65,48 @@ class ServiceFilterTest(unittest.TestCase):
             with self.subTest(title):
                 self.assertEqual(self._decide(title, app_id="NewBrowser")[1], service)
 
+    def test_music_apps(self):
+        """음악 서비스의 Windows 앱. 이름에 flo가 들어 있을 뿐인 앱은 기타"""
+        for app_id, service in (
+                ("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", sf.APPLE_MUSIC), ("AppleMusic.exe", sf.APPLE_MUSIC),
+                ("FLO.exe", sf.FLO), ("electron.app.FLO", sf.FLO), ("kr.co.musicmates.pc", sf.FLO),
+                ("Overflow.exe", sf.OTHER), ("FlowMusic.exe", sf.OTHER), ("Floorp-1A2B", sf.OTHER)):
+            with self.subTest(app_id):
+                self.assertEqual(self._decide("Song", app_id=app_id)[1], service)
+
+    def test_music_sites(self):
+        """웹 플레이어는 곡명이 없는 창 제목으로 구분"""
+        for title, service in (
+                ("FLO - 팬이 되는 순간, FLO — Mozilla Firefox", sf.FLO),
+                ("FLO - 팬이 되는 순간, FLO - Chrome", sf.FLO),
+                ("FLO - 팬이 되는 순간, FLO", sf.OTHER),   # 플로 앱의 창. 브라우저의 재생과 관계없음
+                ("\u200eApple Music - 웹 플레이어 — Mozilla Firefox", sf.APPLE_MUSIC),
+                ("\u200e1989 - Album by Taylor Swift - Apple Music - Google Chrome", sf.APPLE_MUSIC),
+                ("apple music - Google 검색 — Mozilla Firefox", sf.OTHER)):
+            with self.subTest(title):
+                self.filter = self._make()
+                self.windows = [title]
+                self.assertEqual(self._decide("Song")[1], service)
+
+    def test_youtube_is_not_taken_for_music_site(self):
+        """유튜브의 미리 보기는 창 제목에 없으므로, 유튜브 창이 있으면 웹 플레이어로 보지 않음"""
+        flo = "FLO - 팬이 되는 순간, FLO — Mozilla Firefox"
+        self.windows = [flo, "YouTube — Mozilla Firefox"]
+        self.assertEqual(self._decide("Preview"), (Decision.BLOCK, sf.OTHER))
+        self.windows = [flo, youtube("Vid")]
+        self.assertEqual(self._decide("Vid")[1], sf.YOUTUBE)
+        self.windows = [flo]   # 영상을 튼 채 같은 창에서 플로 탭으로 옮김
+        self.assertEqual(self._decide("Vid")[1], sf.YOUTUBE)
+
+    def test_music_site_next_to_youtube_music(self):
+        """유튜브 뮤직 창도 있으면 창 제목이 늦게 바뀌는 중일 수 있어 기다린 뒤 판단"""
+        self.windows = ["FLO - 팬이 되는 순간, FLO — Mozilla Firefox", IDLE]
+        self.assertEqual(self._decide("Song"), (Decision.PENDING, sf.UNKNOWN))
+        self.now = 4.0
+        self.assertEqual(self._decide("Song"), (Decision.ALLOW, sf.FLO))
+        self.windows[1] = youtube_music("Song")
+        self.assertEqual(self._decide("Song"), (Decision.ALLOW, sf.YOUTUBE_MUSIC))
+
     def test_result_is_logged_once_without_title(self):
         self.windows = [youtube("Secret")]
         with self.assertLogs(sf.log, "INFO") as logs:
