@@ -41,9 +41,10 @@ class _RepeatFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         error = record.exc_info[1] if record.exc_info else None
-        # 처리되지 않은 오류는 기록하는 자리가 모두 같으므로, 오류가 난 자리로 구분
-        place = [(frame.filename, frame.lineno) for frame in traceback.extract_tb(error.__traceback__)[-1:]] if error else []
-        key = (record.name, record.lineno, record.getMessage(), type(error), *place)
+        # 처리되지 않은 오류는 기록하는 자리가 모두 같으므로, 오류까지 거쳐 온 자리로 구분
+        path = frozenset((frame.f_code.co_filename, line)
+                         for frame, line in traceback.walk_tb(error.__traceback__ if error else None))
+        key = (record.name, record.lineno, record.getMessage(), type(error), path)
         now = time.monotonic()
         if now - self._last.get(key, float("-inf")) < _REPEAT_SEC:
             return False

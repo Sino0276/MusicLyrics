@@ -22,16 +22,17 @@ _MAX = 10 ** 12
 # 단위 앞에서 달라지는 끝자리의 읽기
 _LAST_DIGIT = {
     "月": {4: "シ", 7: "シチ", 9: "ク"}, "時": {4: "ヨ", 7: "シチ", 9: "ク"}, "時間": {4: "ヨ", 7: "シチ", 9: "ク"},
-    "年": {4: "ヨ"}, "年間": {4: "ヨ"}, "人": {4: "ヨ"}, "円": {4: "ヨ"},
+    "時半": {4: "ヨ", 7: "シチ", 9: "ク"}, "年": {4: "ヨ"}, "年間": {4: "ヨ"}, "年生": {4: "ヨ"},
+    "人": {4: "ヨ"}, "人組": {4: "ヨ"}, "円": {4: "ヨ"}, "畳": {4: "ヨ"},
 }
 # 날짜와 날수
 _DAYS = {2: "フツカ", 3: "ミッカ", 4: "ヨッカ", 5: "イツカ", 6: "ムイカ", 7: "ナノカ", 8: "ヨウカ", 9: "ココノカ",
          10: "トオカ", 14: "ジュウヨッカ", 20: "ハツカ", 24: "ニジュウヨッカ"}
-# 三 뒤에서 달라지는 단위의 읽기
-_AFTER_THREE = {"本": "ボン", "匹": "ビキ", "杯": "バイ", "階": "ガイ", "歩": "ポ", "分": "プン", "泊": "パク",
-                "発": "パツ", "軒": "ゲン", "足": "ゾク"}
+# 三, 千, 万, 何 뒤에서 달라지는 단위의 읽기
+_AFTER_THREE = {"本": "ボン", "匹": "ビキ", "杯": "バイ", "階": "ガイ", "歩": "ポ", "分": "プン", "分間": "プンカン",
+                "泊": "パク", "拍": "パク", "発": "パツ", "軒": "ゲン", "足": "ゾク"}
 # 사전이 단위가 아닌 말로 읽는 것
-_COUNTER_READINGS = {"杯": "ハイ", "話": "ワ"}
+_COUNTER_READINGS = {"杯": "ハイ", "話": "ワ", "本": "ホン", "歩": "ホ", "拍子": "ビョウシ"}
 
 # 기호와 로마자로 적는 단위
 _UNITS = {"%": "パーセント", "mm": "ミリ", "cm": "センチ", "m": "メートル", "km": "キロ", "mg": "ミリグラム", "g": "グラム",
@@ -44,6 +45,7 @@ _NUMBER = re.compile(
     rf"(?:([%％㎜㎝㎞㎎㎏℃]|°C|[kcm]?m|[km]?g)(?![{_LATIN}])|(?![{_LATIN}]|[.,:/．，：／-][{_LATIN}]))")
 
 # 1, 2, 3처럼 늘어놓은 수의 뒤쪽. 영어로 세기도 하므로 읽지 않음
+_YEAR = re.compile(f"[{_KANJI_DIGITS[1:]}][{_KANJI_DIGITS}]{{3}}(?=年)")   # 二〇二四年
 _LISTED = re.compile(r"[0-9０-９]\s*[,，、・\s]\s*$")
 
 
@@ -63,7 +65,7 @@ def to_kanji(number: int) -> str:
     return written
 
 
-def _from_kanji(text: str) -> int | None:
+def from_kanji(text: str) -> int | None:
     """한자로 쓴 수. 二〇二四처럼 자릿수로 쓰지 않은 것은 None"""
     total = group = digit = 0
     sizes = {name: size for size, name, _ in _GROUPS if name}
@@ -83,7 +85,7 @@ def _from_kanji(text: str) -> int | None:
     return total if 0 < total < _MAX and to_kanji(total) == text else None
 
 
-def _read(number: int) -> str:
+def read(number: int) -> str:
     """수의 기본 읽기"""
     reading = ""
     for size, _, name in _GROUPS:
@@ -113,31 +115,40 @@ def write_digits(text: str) -> str:
             if not is_in_sentence or number >= 1000 and number % 1000 or after == "つ" \
                     or _LISTED.search(text[:match.start()]):
                 return match[0]
+        if number == 800 and after == "万":   # 八百万로 쓰면 ヤオヨロズ로 읽음
+            return read(number)
         if number == 0:
             return ("零" if after in ("時", "点") else "ゼロ") + unit
         if number == 1000 and after in ("万", "億"):
             return "一千"
         return to_kanji(number) + unit
+    text = _YEAR.sub(lambda m: to_kanji(int("".join(str(_KANJI_DIGITS.index(c)) for c in m[0]))), text)
     return _NUMBER.sub(_replace, text)
 
 
-def read_number(text: str, reading: str, counter: str, counter_reading: str, before: str) -> tuple[str, str]:
-    """(수, 단위)의 읽기. reading과 counter_reading은 사전의 읽기, before는 수의 앞말"""
-    number = _from_kanji(text)
+def read_number(text: str, reading: str, counter: str, counter_reading: str, before: str,
+                is_listed: bool = False) -> tuple[str, str]:
+    """(수, 단위)의 읽기. reading과 counter_reading은 사전의 읽기, before는 수의 앞말, is_listed는 2、3日의 3인지"""
+    number = from_kanji(text)
+    counter_reading = _COUNTER_READINGS.get(counter, counter_reading)
+    if text[-1] in "三千万何" and counter in _AFTER_THREE and counter_reading[:1] in "カケソハヒフホ":
+        counter_reading = _AFTER_THREE[counter]
     if number is None:
         return reading, counter_reading
-    if len(text) > 1:
-        reading = _read(number)
+    if len(text) > 1 or counter == "羽" or counter and reading == "シ":   # あと四秒를 アトシ로 읽음
+        reading = read(number)
     last = number % 10
+    if counter == "日間":
+        day = _DAYS.get(number, "")
+        return (day[:-1], day[-1] + "カン") if day else (read(number), "ニチカン")
+    if counter == "日" and is_listed:
+        return read(number), "ニチ"
     if counter == "日" and (day := "ツイタチ" if number == 1 and before == "月" else _DAYS.get(number)):
         return day[:-1], day[-1]
     if counter == "月" and counter_reading != "ガツ":   # 一月 ヒトツキ
         return reading, counter_reading
-    counter_reading = _COUNTER_READINGS.get(counter, counter_reading)
     if changed := _LAST_DIGIT.get(counter, {}).get(last):
-        reading = _read(number)[:-len(_DIGITS[last])] + changed
-    elif last == 3 and counter in _AFTER_THREE and counter_reading[:1] in "カケソハヒフホ":
-        counter_reading = _AFTER_THREE[counter]
-    elif last == 4 and counter == "分" and counter_reading == "フン":
-        counter_reading = "プン"
+        reading = read(number)[:-len(_DIGITS[last])] + changed
+    elif last == 4 and counter in ("分", "分間") and counter_reading.startswith("フン"):
+        counter_reading = "プ" + counter_reading[1:]
     return reading, counter_reading

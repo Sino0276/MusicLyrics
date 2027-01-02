@@ -131,15 +131,16 @@ def _sudachi():
     return make()
 
 
-def _attaches(pos: tuple, prev_pos: tuple | None, prev_surface: str) -> bool:
+def _attaches(word: Word, prev: Word | None) -> bool:
     """앞 단어에 붙여 쓸 형태소인지 (조사, 어미, 보조용언, 수를 세는 단위 등)"""
-    if prev_pos is None or pos[1] == "括弧開":
+    if prev is None or word.pos[1] == "括弧開":
         return False
+    pos, prev_pos, prev_surface = word.pos, prev.pos, prev.surface
     if prev_pos[1] == "括弧開":
         return True
     if pos[0] in ("助詞", "助動詞", "接尾辞", "補助記号") or prev_pos[0] == "接頭辞":
         return True
-    if (prev_pos[1] == "数詞" or prev_surface == "何") and (pos[1] == "数詞" or is_counter(pos)):
+    if (prev_pos[1] == "数詞" or prev_surface == "何") and (pos[1] == "数詞" or is_counter(word)):
         return True
     # 生きて+いる, じゃ+ない 처럼 앞말에 기대는 용언
     return (pos[0] in ("動詞", "形容詞") and pos[1] == "非自立可能"
@@ -180,6 +181,9 @@ def _apply_furigana(text: str, tokenizer) -> str:
         kanji, space, kana = m.groups()
         if space:   # 띄어 쓴 괄호는 대개 코러스이므로 사전이 모르는 한자일 때만 독음으로 봄
             return m[0] if _whole_word_reading(kanji, tokenizer) else kana
+        whole, ruby = "".join(w.reading for w in _analyze(kanji, tokenizer)), _to_katakana(kana)
+        if whole != ruby and whole.endswith(ruby):   # 뒷부분에만 단 독음: 十七歳(さい)
+            return kanji
         # 추임새(ららら 등)는 분석기가 독음으로 오해해 지우지 않도록 띄어 둠
         return kana if len(set(kana)) > 1 or len(kana) == 1 else f"{kanji} ({kana})"
     return _FURIGANA.sub(choose, text)
@@ -193,16 +197,16 @@ def japanese_words(text: str) -> list[str] | None:
     text = _apply_furigana(write_digits(modernize(text)), tokenizer)
 
     words: list[str] = []
-    prev_pos, prev_surface = None, ""
+    prev = None
     for word in _analyze(text, tokenizer):
         if not word.surface.strip():
-            prev_pos, prev_surface = None, ""
+            prev = None
             continue
-        if words and _attaches(word.pos, prev_pos, prev_surface):
+        if words and _attaches(word, prev):
             words[-1] += word.reading
         else:
             words.append(word.reading)
-        prev_pos, prev_surface = word.pos, word.surface
+        prev = word
     return words
 
 

@@ -88,6 +88,11 @@ class LyricsTranslator(QObject):
             if api_key != self._cfg.api_key(provider):
                 self._set_key_problem(provider, "", "")
 
+    def _report_key_problem(self, provider: str, api_key: str, kind: str):
+        """키를 고쳐야 풀리는 오류면 알림. 요청하는 사이에 바꾼 키는 제외"""
+        if kind in _KEY_PROBLEMS and api_key == self._cfg.api_key(provider):
+            self._set_key_problem(provider, api_key, kind)
+
     def _set_key_problem(self, provider: str, api_key: str, kind: str):
         """키의 문제를 기억하고, 달라졌을 때만 알림. kind가 비어 있으면 풀린 것"""
         before = self._key_problems.pop(provider, None)
@@ -268,6 +273,7 @@ class LyricsTranslator(QObject):
         """서비스 한 곳에 요청. 같은 키로 방금 실패했으면 요청하지 않고 같은 오류를 돌려줌"""
         kind, retry_at = self._recent_errors.get((provider, api_key), ("", 0.0))
         if kind and time.monotonic() < retry_at:
+            self._report_key_problem(provider, api_key, kind)   # 지웠다가 되돌린 키
             raise TranslationError(kind, provider=provider)
         try:
             if api_key and not _SENDABLE_KEY.fullmatch(api_key):
@@ -281,8 +287,7 @@ class LyricsTranslator(QObject):
             if error.kind in _COOLDOWN_SEC:
                 self._recent_errors[(provider, api_key)] = (
                     error.kind, time.monotonic() + _COOLDOWN_SEC[error.kind])
-            if error.kind in _KEY_PROBLEMS and api_key == self._cfg.api_key(provider):   # 그사이 바꾼 키가 아님
-                self._set_key_problem(provider, api_key, error.kind)
+            self._report_key_problem(provider, api_key, error.kind)
             raise error from e
         if self._key_problems.get(provider, ("",))[0] == api_key:
             self._set_key_problem(provider, "", "")

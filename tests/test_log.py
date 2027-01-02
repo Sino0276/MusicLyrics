@@ -74,11 +74,14 @@ class LogTest(CacheCase):
 
     def test_same_kind_of_error_in_other_place_is_written(self):
         """처리되지 않은 오류는 종류가 같아도 난 자리가 다르면 모두 남김"""
-        def first():
+        def fail():
             raise ValueError
 
+        def first():
+            fail()
+
         def second():
-            raise ValueError
+            fail()
         for job in (first, second, first):
             try:
                 job()

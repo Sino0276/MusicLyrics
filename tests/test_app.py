@@ -599,6 +599,7 @@ class AppTest(AppCase):
         self.config.translation.deepl_api_key = "틀린 키"
         message = tr("translation_error_auth", name="DeepL")
         translator._set_key_problem("deepl", "틀린 키", "auth")
+        self.app._on_retranslated(self.app._current_track_id, "google")   # 바로 이어지는 안내가 덮지 않음
         self.assertIn(message, self._overlay_texts())
         self.window._retranslate()   # 화면을 다시 만들어도 유지
         self.assertEqual(page()._lbl_key_problems.text(), message)
@@ -612,6 +613,19 @@ class AppTest(AppCase):
         self.notify.assert_not_called()
         self.overlay.hide()
         translator._set_key_problem("claude", "", "quota")
+        self.notify.assert_called_once_with(tr("translation_error_quota", name="Claude"))
+
+    def test_key_problem_is_not_shown_on_hidden_overlay(self):
+        """일시정지로 숨었거나 곡이 없어 오버레이에 보이지 않으면 트레이로 알림"""
+        self._play("곡")
+        self.app._on_media_ended()
+        self.app._translator._set_key_problem("deepl", "", "auth")
+        self.notify.assert_called_once_with(tr("translation_error_auth", name="DeepL"))
+        self.notify.reset_mock()
+        self._play("곡")
+        self.config.overlay.hide_when_paused = True
+        self.overlay.hide()   # 사용자가 끈 것이 아니라 숨은 상태
+        self.app._translator._set_key_problem("claude", "", "quota")
         self.notify.assert_called_once_with(tr("translation_error_quota", name="Claude"))
 
     def test_results_are_shown_without_main_window(self):

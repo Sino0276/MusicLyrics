@@ -129,6 +129,19 @@ class FallbackTest(TranslatorCase):
             translator._request("deepl", old.api_key("deepl"), TranslationRequest(["空"], "ja", "ko"))
         self.assertEqual(translator.key_problems(), {})
 
+    def test_restored_bad_key_is_reported_again(self):
+        """틀린 키를 지웠다가 되돌리면, 요청을 쉬는 동안에도 이유를 다시 표시"""
+        translator, seen = self._make(deepl="d"), []
+        record(seen, "problem", translator.key_problem)
+        self.failures = {"deepl": AUTH}
+        self._translate(translator)
+        for key in ("", "d"):
+            translator._cfg.deepl_api_key = key
+            translator.forget_changed_keys()
+            cache.clear_all()
+            self._translate(translator)
+        self.assertEqual([kind for *_, kind in seen], [AUTH, "", AUTH])
+
     def test_unsendable_key(self):
         """한글이나 공백이 섞인 키는 연결 오류가 아니라 잘못된 키로 알림"""
         for key in ("한글키", "a b", "a\u200bb"):

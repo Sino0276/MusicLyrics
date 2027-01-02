@@ -72,6 +72,21 @@ class GridTest(AppCase):
         self.app.updater._on_checked(updater.Release("99.0.0", "https://x", "https://x/setup.exe"), False)
         self.window.show()
 
+    def test_category_names_fit_in_small_window(self):
+        """가장 작은 창에서 경고 표시가 모두 붙어도 분류 이름이 잘리지 않음"""
+        self.addCleanup(I18n.instance().set_language, "ko")
+        for lang in ("ko", "en", "ja"):
+            I18n.instance().set_language(lang)
+            self.window._retranslate()
+            page = self.window._page_settings
+            self.window.set_service_warning(True)
+            self.window.set_key_problems({"deepl": "auth", "claude": "quota"})
+            self.window._stack.setCurrentWidget(page)
+            self.window.resize(self.window.minimumSize())
+            qt_app().processEvents()
+            for button in page._buttons.values():
+                self.assertGreaterEqual(button.width(), button.sizeHint().width(), (lang, button.text()))
+
     def _views(self):
         """모든 화면과 분류를 차례로 보여 줌"""
         for page_id, page in self.window._pages.items():

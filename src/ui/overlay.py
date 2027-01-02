@@ -19,7 +19,7 @@ _GRIP_SIZE = 18
 MIN_W = 200
 MIN_H = 80
 _OFFSET_FLASH_MS = 1800   # 오프셋 조정 직후 강조 표시 시간
-_NOTICE_MS = 3500         # 안내 문구 표시 시간
+NOTICE_MS = 3500         # 안내 문구 표시 시간
 _MIN_GRAB_ALPHA = 40       # 잠금을 푼 동안 배경의 최소 불투명도 (0~255)
 _MIN_VISIBLE = 40          # 일부러 화면 끝에 걸쳐 둔 창으로 보려면 가로세로로 보여야 하는 크기
 _SCREEN_SETTLE_MS = 500    # 화면 구성이 바뀔 때 Windows가 창을 옮기는 것이 끝나기를 기다리는 시간
@@ -214,7 +214,7 @@ class LyricsOverlay(QWidget):
         elif not self._offset_timer.isActive():   # 표시 중인 안내는 끝난 뒤에 되돌림
             self._show_offset_steady()
 
-    def flash_message(self, text: str, duration_ms: int = _NOTICE_MS):
+    def flash_message(self, text: str, duration_ms: int = NOTICE_MS):
         """오프셋 자리에 강조 문구를 잠시 표시"""
         if self._idle:
             return

@@ -29,7 +29,7 @@ from src.sync.engine import SyncEngine
 from src.updater import Updater
 from src.version import VERSION
 from src.ui import looks, theme
-from src.ui.overlay import LyricsOverlay, offset_text
+from src.ui.overlay import NOTICE_MS, LyricsOverlay, offset_text
 from src.ui.lyrics_picker import LyricsPicker
 from src.ui.main_window import MainWindow
 from src.ui.main_window_host import MainWindowHost
@@ -105,6 +105,8 @@ class AppController(QObject):
         self._retry_timer = QTimer()
         self._retry_timer.setSingleShot(True)
         self._retry_timer.timeout.connect(self._retry_fetch)
+        self._key_notice_timer = QTimer()   # 번역 키 문제를 안내하는 동안 동작
+        self._key_notice_timer.setSingleShot(True)
 
         self._wire_signals()
 
@@ -364,8 +366,10 @@ class AppController(QObject):
         if not kind:
             return
         message = tr(f"translation_error_{kind}", name=provider_name(provider))
-        if self._are_lyrics_shown():
-            self._notice(message)
+        # 한 번만 알리므로, 일시정지로 숨었거나 곡이 없어 오버레이에 보이지 않으면 트레이로 알림
+        if self._current_track_id and self._overlay.isVisible():
+            self._overlay.flash_message(message)
+            self._key_notice_timer.start(NOTICE_MS)
         else:
             self._tray.notify(message)
 
@@ -377,7 +381,8 @@ class AppController(QObject):
     def _notice(self, message: str):
         """재생 중인 곡에 대한 안내를 관리 창과 오버레이에 표시"""
         self._main_window.set_status(message)
-        self._overlay.flash_message(message)
+        if not self._key_notice_timer.isActive():   # 바로 이어지는 번역 결과 안내가 키 문제를 덮지 않게 함
+            self._overlay.flash_message(message)
 
     def _on_fetch_failed(self, track_id: str):
         if track_id != self._current_track_id:

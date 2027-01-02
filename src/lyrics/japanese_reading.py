@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from src.lyrics.japanese_number import read_number
+from src.lyrics.japanese_number import from_kanji, read, read_number
 
 KANJI = re.compile(r"[一-鿿々]")
 
@@ -18,7 +18,7 @@ _FIXED = {
     "一途": "イチズ", "一千": "イッセン", "一回": "イッカイ", "正義": "セイギ", "正気": "ショウキ",
     "四方": "シホウ", "春風": "ハルカゼ", "海月": "クラゲ", "塵": "チリ",
     "素振り": "ソブリ", "性根": "ショウネ", "雑言": "ゾウゴン", "瞬く": "マタタク",
-    "求め行く": "モトメユク", "三本": "サンボン", "三百": "サンビャク", "酩酩": "メイメイ", "こんにちは": "コンニチワ", "こんばんは": "コンバンワ",
+    "求め行く": "モトメユク", "酩酩": "メイメイ", "こんにちは": "コンニチワ", "こんばんは": "コンバンワ",
 }
 # 조사로 쓰일 때 소리가 달라지는 글자
 _PARTICLES = {"は": "ワ", "へ": "エ"}
@@ -30,11 +30,17 @@ _STANDALONE = {
 # 一つ, 二つ …
 _NATIVE_NUMBERS = dict(zip("一二三四五六七八九", "ヒト フタ ミッ ヨッ イツ ムッ ナナ ヤッ ココノ".split()))
 # 사전이 단위로 표시하지 않았지만 수와 이어 읽는 말
-_NOUN_COUNTERS = {"人", "曲", "話", "世紀"}
+_NOUN_COUNTERS = {"人", "曲", "話", "世紀", "分", "発", "冊", "拍", "拍子", "軒"}
 # '~한 식으로'의 뜻일 때만 フウ
 _MANNER_BEFORE_KAZE = {"あんな", "こんな", "そんな", "どんな", "いう"}
 # '온 ~에'의 뜻으로 中를 ジュウ로 읽는 앞말
 _THROUGHOUT = {"身体", "体", "世界", "街", "国", "日", "今日", "明日", "晩", "年", "今年"}
+# 사전이 수와 단위를 묶어 인명으로 보기도 하는 단위 (三本 ミモト, 千年 チトセ)
+_NAME_COUNTERS = {"年": "ネン", "日": "ニチ", "本": "ホン", "歩": "ホ", "曲": "キョク", "章": "ショウ", "分": "フン", "円": "エン"}
+_NUMBER_AS_NAME = re.compile(f"([一二三四五六七八九十百千万億]+)([{''.join(_NAME_COUNTERS)}]?)")
+# 수로 세는 말이 아니라 통째로 읽는 말
+_PHRASES = {"三日月": "ミカヅキ", "三日三晩": "ミッカミバン", "三千世界": "サンゼンセカイ", "一石二鳥": "イッセキニチョウ"}
+_LIST_MARKS = tuple("、・〜～~,，")
 _H_TO_P = str.maketrans("ハヒフヘホ", "パピプペポ")
 
 
@@ -48,16 +54,16 @@ class Word:
 _EDGE = Word("", ("", "", "", ""), "")
 
 
-def is_counter(pos: tuple) -> bool:
+def is_counter(word: Word) -> bool:
     """수를 세는 단위(回, 歩, 年 …)인지"""
-    return "助数詞" in pos[1] or "助数詞" in pos[2]
+    return "助数詞" in word.pos[1] or "助数詞" in word.pos[2] or word.surface in _NOUN_COUNTERS
 
 
 def _read_nani(following: Word) -> str:
     """何 — 단위나 だ/で/と/の 앞에서는 ナン, 그 외에는 ナニ"""
     if following.surface[:1] in ("一", "ひ"):    # 何一つ
         return "ナニ"
-    if following.pos[1] == "数詞" or is_counter(following.pos):
+    if following.pos[1] == "数詞" or is_counter(following):
         return "ナン"
     is_function_word = following.pos[0] in ("助詞", "助動詞", "接続詞", "形状詞")
     return "ナン" if is_function_word and following.surface[:1] in tuple("だでとのてなっ") else "ナニ"
@@ -121,25 +127,77 @@ def _join_counter(number: Word, counter: Word) -> None:
         counter.reading = head.translate(_H_TO_P) + counter.reading[1:]
 
 
+def _split_name(word: Word) -> list[Word]:
+    """인명으로 잘못 본 수(三千 ミチ, 三本 ミモト)를 수와 단위로 나눔. 그 밖의 단어는 그대로"""
+    parts = _NUMBER_AS_NAME.findall(word.surface)
+    is_bare = len(word.surface) > 1 and parts == [(word.surface, "")]
+    if word.pos[1] == "数詞" or word.surface == "八百万" or not (is_bare or word.pos[1] == "固有名詞") \
+            or "".join(map("".join, parts)) != word.surface or not all(from_kanji(number) for number, _ in parts):
+        return [word]
+    split = []
+    for number, counter in parts:
+        split.append(Word(number, ("名詞", "数詞", "*", "*"), read(from_kanji(number))))
+        if counter:
+            split.append(Word(counter, ("名詞", "普通名詞", "助数詞可能", "*"), _NAME_COUNTERS[counter]))
+    return split
+
+
+def _join_phrases(words: list[Word]) -> list[Word]:
+    """여러 단어로 나뉜 _PHRASES의 말을 한 단어로 합침"""
+    joined, i = [], 0
+    while i < len(words):
+        for end in range(i + 2, min(i + 4, len(words)) + 1):
+            surface = "".join(word.surface for word in words[i:end])
+            if surface in _PHRASES:
+                joined.append(Word(surface, ("名詞", "普通名詞", "一般", "*"), _PHRASES[surface]))
+                i = end
+                break
+        else:
+            joined.append(words[i])
+            i += 1
+    return joined
+
+
+def _find_numbers(words: list[Word]) -> list[Word]:
+    """수를 인명으로 본 단어를 나누고, 그 때문에 끊긴 수(千三 + 百)를 이음"""
+    found: list[Word] = []
+    for word in (part for word in words for part in _split_name(word)):
+        if found and found[-1].pos[1] == word.pos[1] == "数詞" and from_kanji(found[-1].surface + word.surface):
+            found[-1].surface += word.surface
+        else:
+            found.append(word)
+    return found
+
+
+def _read_numbers(words: list[Word]) -> None:
+    """수와 단위의 읽기를 확정"""
+    for i, number in enumerate(words):
+        if number.pos[1] != "数詞" or not KANJI.search(number.surface):
+            continue
+        before = words[i - 1] if i else _EDGE
+        counter, *rest = words[i + 1:i + 4] or [_EDGE]
+        has_counter = is_counter(counter)
+        if counter.surface == "分" and counter.reading == "ブン" and from_kanji(number.surface) \
+                and not (len(rest) == 2 and rest[0].surface == "の" and rest[1].pos[1] == "数詞"):   # 三分の一
+            counter.reading = "フン"
+        number.reading, reading = read_number(
+            number.surface, number.reading, counter.surface if has_counter else "", counter.reading, before.surface,
+            is_listed=i > 1 and before.surface in _LIST_MARKS and words[i - 2].pos[1] == "数詞")
+        if has_counter:
+            counter.reading = reading
+            _join_counter(number, counter)
+
+
 def resolve(words: list[Word]) -> list[Word]:
     """단어들의 읽기를 문맥에 맞게 확정"""
+    words = _find_numbers(_join_phrases(words))
     for i, word in enumerate(words):
         prev = words[i - 1] if i else _EDGE
         following = words[i + 1] if i + 1 < len(words) else _EDGE
-        fixed = _FIXED.get(word.surface) or _contextual(prev, word, following)
+        fixed = _FIXED.get(word.surface) or _PHRASES.get(word.surface) or _contextual(prev, word, following)
         if fixed:
             word.reading = fixed
         elif word.pos[0] == "接続詞" and word.surface.endswith("は"):   # では, または
             word.reading = word.reading[:-1] + "ワ"
-    for i, number in enumerate(words):
-        if number.pos[1] != "数詞" or not KANJI.search(number.surface):
-            continue
-        counter = words[i + 1] if i + 1 < len(words) else _EDGE
-        has_counter = is_counter(counter.pos) or counter.surface in _NOUN_COUNTERS
-        number.reading, reading = read_number(
-            number.surface, number.reading, counter.surface if has_counter else "", counter.reading,
-            words[i - 1].surface if i else "")
-        if has_counter:
-            counter.reading = reading
-            _join_counter(number, counter)
+    _read_numbers(words)
     return words

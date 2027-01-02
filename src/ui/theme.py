@@ -222,7 +222,7 @@ QToolTip {{
     border: none;
     border-radius: 8px;
     min-height: 32px;
-    padding: 0 12px;
+    padding: 0 8px;
     color: {c.secondary};
 }}
 #categoryBtn:hover {{
