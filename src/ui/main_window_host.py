@@ -67,8 +67,8 @@ class MainWindowHost:
     def clear_now_playing(self, status: str):
         self._keep("clear_now_playing", status, replaces=_TRACK)
 
-    def set_status(self, message: str):
-        self._keep("set_status", message)
+    def set_status(self, message: str, after_flash: bool = False):
+        self._keep("set_status", message, after_flash)
 
     def set_thumbnail(self, data: bytes):
         self._keep("set_thumbnail", data)

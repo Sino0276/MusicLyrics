@@ -166,6 +166,21 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual(config.recovery, recovery)
         self.assertEqual(asdict(load_config()), asdict(self.cfg))   # 읽지 못한 파일은 그대로 남음
 
+    def test_unreadable_settings_are_not_overwritten(self):
+        """잠겨서 기본값으로 시작했으면, 멀쩡할 수 있는 이전 설정을 따로 보관한 뒤에만 새 설정을 저장"""
+        save_config(self.cfg)
+        original = config.CONFIG_PATH.read_bytes()
+        locked = mock.patch("src.config.os.replace", side_effect=PermissionError)
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError), mock.patch("src.config.time.sleep"), locked:
+            defaults = load_config()
+        with locked, self.assertRaises(OSError):
+            save_config(defaults)
+        self.assertEqual(config.CONFIG_PATH.read_bytes(), original)
+        for _ in range(2):   # 풀린 뒤 처음 저장할 때 보관하고, 그다음 저장이 보관한 파일을 덮지 않음
+            save_config(defaults)
+            self.assertEqual(config.CONFIG_PATH.with_suffix(".broken.json").read_bytes(), original)
+        self.assertEqual(load_config().track_offsets, {})
+
     def test_restored_settings_are_used_when_disk_is_full(self):
         """되살린 내용을 파일에 쓰지 못해도 그 설정으로 실행"""
         save_config(self.cfg)

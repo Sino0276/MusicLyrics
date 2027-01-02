@@ -124,12 +124,25 @@ class MatchingTest(unittest.TestCase):
         found = [candidate("Idol", "A", 320, 0), candidate("Idol (Korean Ver.)", "A", 200)]
         self.assertEqual(matcher("A", "Idol", 200).ranked(found)[0].duration, 200)
 
+    def test_mixed_language_version(self):
+        """여러 언어를 섞어 부른 버전과 원곡을 서로 바꿔 고르지 않음"""
+        titles = ("Idol", "Idol (KOR/ENG Ver.)")
+        for playing in titles:
+            for order in (titles, titles[::-1]):
+                with self.subTest(playing, order=order):
+                    ranked = matcher("A", playing, 200).ranked([candidate(title, "A", 200) for title in order])
+                    self.assertEqual([c.titles[0] for c in ranked][:1], [playing])
+        self.assertFalse(matcher("A", titles[1]).accepts(candidate("Idol (Japanese Ver.)", "A")))
+        self.assertEqual(version_language(["Idol (한국어/Korean cover)"]), "")
+
     def test_version_marks(self):
         """여러 표기를 알아보고, 제목에서 표시만 남김없이 뺌"""
         for mark, language in [
             ("KR Ver.", "ko"), ("韩国语版", "ko"), ("韓國語版", "ko"), ("韩语版", "ko"), ("日本语版", "ja"),
             ("日本語ヴァージョン", "ja"), ("中国语版", "zh-CN"), ("中國語版", "zh-CN"), ("国语版", "zh-CN"),
             ("KOR/ENG Ver.", ""), ("KR/JP Version", ""), ("Korean & Japanese Ver.", ""), ("한국어/일본어 버전", ""),
+            ("한국어/Korean Ver.", "ko"), ("日本語/Japanese Ver.", "ja"), ("中国語/中文版", "zh-CN"),   # 같은 언어를 두 번 적음
+            ("日本語／英語版", ""), ("Kor./Eng. Ver.", ""), ("한국어、영어 버전", ""),
             ("日本語/英語版", ""), ("ENG/KOR/JPN Ver.", ""), ("Korean and English Ver.", ""),
         ]:
             title = f"Paper Moon ({mark})"

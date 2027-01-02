@@ -21,6 +21,7 @@ CONFIG_PATH = Path.home() / ".lyrics_overlay" / "config.json"
 RESTORED = "restored"   # 사본으로 되살림
 RESET = "reset"         # 사본도 없어 기본값으로 시작
 recovery = ""
+_unread_original = False   # 읽지 못한 설정 파일이 아직 제자리에 있는지
 
 
 @dataclass
@@ -205,16 +206,17 @@ def _read(path: Path) -> dict:
 
 def _recover() -> dict | None:
     """읽을 수 없는 설정 파일을 따로 보관하고 사본의 내용으로 되살림. 사본도 읽을 수 없으면 None"""
-    global recovery
+    global recovery, _unread_original
     try:
         data = _read(_backup_path())
     except (OSError, ValueError):
         recovery = RESET
-        log.warning("설정 파일을 읽을 수 없어 기본값으로 시작 (이전 파일은 config.broken.json)")
+        log.warning("설정 파일을 읽을 수 없어 기본값으로 시작")
+        _unread_original = True
         try:
-            os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
+            _keep_original()
         except OSError as e:
-            log.warning("읽을 수 없는 설정 파일을 옮기지 못함: %s", describe(e))
+            log.warning("읽을 수 없는 설정 파일을 옮기지 못함: %s", describe(e))   # 저장하기 전에 다시 시도
         return None
     recovery = RESTORED
     log.warning("설정 파일을 읽을 수 없어 사본으로 되살림 (이전 파일은 config.broken.json)")
@@ -227,10 +229,19 @@ def _recover() -> dict | None:
     return data
 
 
+def _keep_original():
+    """읽지 못한 설정 파일을 따로 보관. 잠겼을 뿐 내용은 멀쩡할 수 있으므로, 보관하기 전에는 기본값으로 덮지 않음"""
+    global _unread_original
+    if _unread_original and CONFIG_PATH.exists():
+        os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
+        log.warning("읽을 수 없는 설정 파일을 config.broken.json으로 옮김")
+    _unread_original = False
+
+
 def load_config() -> AppConfig:
     """저장된 설정을 불러오고, 없으면(처음 실행) 기본값과 Windows의 언어. 깨졌으면 사본을 사용"""
-    global recovery
-    recovery = ""
+    global recovery, _unread_original
+    recovery, _unread_original = "", False
     cfg = AppConfig()
     data = None
     if CONFIG_PATH.exists():
@@ -256,6 +267,7 @@ def load_config() -> AppConfig:
 
 def save_config(cfg: AppConfig) -> None:
     """현재 설정을 JSON으로 저장 (API 키는 암호화). 파일이 깨졌을 때 쓸 사본도 같은 내용으로 저장"""
+    _keep_original()
     data = asdict(cfg)
     for section, name in _api_keys(data):
         section[name] = protect.encrypt(section[name])

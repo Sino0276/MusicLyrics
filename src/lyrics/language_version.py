@@ -37,27 +37,33 @@ def _mark(latin: str, hangul: str, kanji: str, extra: str = "") -> str:
 
 
 _MARKS = {language: re.compile(_mark(*names), re.I) for language, names in _NAMES.items()}
+_LANGUAGE_NAMES = {language: rf"{_NOT_IN_WORD}(?:{latin})(?![a-z])|{hangul}|{kanji}"
+                   for language, (latin, hangul, kanji) in _NAMES.items()}
+# 여러 언어를 섞어 부른 버전(KOR/ENG Ver., 한국어/일본어 버전)에서 마지막 언어 앞에 적힌 이름들
+_OTHERS = rf"(?:(?:{'|'.join(_LANGUAGE_NAMES.values())})\.?\s*(?:[/／&＆,，、+＋・·ㆍ|｜]|and(?![a-z]))\s*)+"
+_LIST = re.compile(rf"{_OTHERS}(?:{'|'.join(_mark(*names) for names in _NAMES.values())})", re.I)
 # "Korean cover"는 한국어로 불렀다는 뜻일 수도, 한국인이 불렀다는 뜻일 수도 있어 언어를 정할 때는 쓰지 않음
 _ANY = "|".join(_mark(*names, extra=r"|cover(?![a-z])") for names in _NAMES.values())
-# 여러 언어를 섞어 부른 버전(KOR/ENG Ver., 한국어/일본어 버전)에서 마지막 언어 앞에 적힌 이름들
-_ANY_NAME = "|".join(rf"{_NOT_IN_WORD}(?:{latin})(?![a-z])|{hangul}|{kanji}" for latin, hangul, kanji in _NAMES.values())
-_OTHERS = rf"(?:(?:{_ANY_NAME})\s*(?:[/&,+・·]|and(?![a-z]))\s*)+"
-_MIXED = re.compile(rf"{_OTHERS}(?:{_ANY})", re.I)
 _ANY = rf"(?:{_OTHERS})?(?:{_ANY})"
 _ANY_MARK = re.compile(rf"-{_ANY}\.?-|[(\[（［【「~〜～]?\s*{_ANY}\.?\s*[)\]）］】」~〜～]?", re.I)
 
 
 @lru_cache(maxsize=1024)
-def _language_of(text: str) -> str:
-    if _MIXED.search(text):
-        return ""
-    found = [language for language, mark in _MARKS.items() if mark.search(text)]
-    return found[0] if len(found) == 1 else ""
+def _languages_of(text: str) -> frozenset[str]:
+    listed = "\n".join(part.group() for part in _LIST.finditer(text))
+    return frozenset(language for language, mark in _MARKS.items()
+                     if mark.search(text) or re.search(_LANGUAGE_NAMES[language], listed, re.I))
+
+
+def version_languages(titles: Iterable[str]) -> frozenset[str]:
+    """제목에 적힌 버전의 언어들. 섞어 부른 버전(KOR/ENG Ver.)이면 여럿, 표시가 없으면 빈 집합"""
+    return _languages_of("\n".join(titles))
 
 
 def version_language(titles: Iterable[str]) -> str:
-    """제목에 적힌 버전의 언어. 표시가 없거나 여러 언어가 적혀 있으면 빈 문자열"""
-    return _language_of("\n".join(titles))
+    """한 언어로만 부른 버전이면 그 언어. 표시가 없거나 여러 언어가 적혀 있으면 빈 문자열"""
+    languages = version_languages(titles)
+    return next(iter(languages)) if len(languages) == 1 else ""
 
 
 def has_mark(titles: Iterable[str]) -> bool:

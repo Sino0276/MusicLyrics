@@ -327,9 +327,11 @@ class MainWindow(QMainWindow):
         self._key_problems = problems
         self._page_settings.set_key_problems(problems)
 
-    def set_status(self, msg: str):
+    def set_status(self, msg: str, after_flash: bool = False):
+        """곡의 상태를 표시. after_flash면 잠시 보여 주는 안내(flash_status)가 끝난 뒤에 표시"""
         self._status = msg
-        self._show_track()
+        if not (after_flash and self._flash_timer.isActive()):
+            self._show_track()
 
     def flash_status(self, msg: str):
         """상태 줄에 안내를 잠시 보여 준 뒤 원래 상태로 되돌림"""

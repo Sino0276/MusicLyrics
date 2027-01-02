@@ -337,7 +337,7 @@ class AppController(QObject):
         texts = [getattr(l, "text", str(l)) for l in lines]
         self._main_window.load_lyrics(texts, synced=True)
         self._request_translation(texts)
-        self._main_window.set_status(tr("status_synced", source=source))
+        self._main_window.set_status(tr("status_synced", source=source), after_flash=True)   # 재검색 결과 안내를 덮지 않음
 
     def _on_plain_ready(self, track_id: str, text: str, source: str):
         if track_id != self._current_track_id:
@@ -350,7 +350,7 @@ class AppController(QObject):
         if self._duration() > 0:
             self._overlay.flash_message(tr("notice_plain"))
         self._request_translation(plain_lines)
-        self._main_window.set_status(tr("status_plain", source=source))
+        self._main_window.set_status(tr("status_plain", source=source), after_flash=True)
 
     def _request_translation(self, lines: list[str]):
         """현재 곡의 발음+번역 요청"""

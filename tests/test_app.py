@@ -682,6 +682,25 @@ class AppTest(AppCase):
                 if page == "now_playing":
                     self.assertEqual(self.window._now_playing.lbl_status.text(), tr("notice_refetch_save_failed"))
 
+    def test_refetch_result_stays_on_now_playing_page(self):
+        """재검색 결과 안내가 이어서 도착한 가사의 상태에 바로 덮이지 않음. 곡이 바뀌면 바로 지움"""
+        track_id = self._play("곡").track_id()
+        self.overlay.hide()
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        self.window._switch_page("now_playing")
+        status = self.window._now_playing.lbl_status
+        for play_next in (False, True):
+            self.app._on_refetched(track_id, "same")
+            self.app._on_lyrics_ready(track_id, [LrcLine(1000, "a")], "netease")
+            self.assertEqual(status.text(), tr("notice_refetch_same"))
+            if play_next:
+                self._play("다음 곡")
+                self.assertEqual(status.text(), tr("status_fetching"))
+            else:
+                self.window._flash_timer.timeout.emit()
+                self.assertEqual(status.text(), tr("status_synced", source="netease"))
+
     def test_refetch_without_lyrics_does_not_stay_searching(self):
         """보여 주던 가사가 없는데 재검색 결과를 저장하지 못하면, 찾아서 보여 줌"""
         track = self._play("곡")

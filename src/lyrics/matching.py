@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 from typing import Iterable, Optional, Sequence
 
 from src.lyrics.language import is_chinese_lyrics, is_credit, is_cyrillic
-from src.lyrics.language_version import has_mark, is_sung_in, version_language, without_mark
+from src.lyrics.language_version import has_mark, is_sung_in, version_language, version_languages, without_mark
 from src.lyrics.normalizer import compare_key as _key, compose, extract_cover_source, is_cover, normalize_title
 from src.lyrics.song_guess import guess_songs
 from src.media.base import TrackInfo
@@ -195,7 +195,8 @@ class TrackMatcher:
 
         self._is_cover = is_cover(title) or bool(_COVER_WORDS.search(title))
         self._is_marked = has_mark([title])
-        self._language = version_language([title])   # 어느 언어로 부른 버전인지 적혀 있으면 그 언어
+        self._languages = version_languages([title])   # 어느 언어로 부른 버전인지 적혀 있으면 그 언어들
+        self._language = version_language([title])     # 한 언어로만 부른 버전이면 그 언어
         text = self._artist + title
         self._may_be_chinese = (re.search(r"[一-鿿]", text) is not None
                                 and re.search(r"[぀-ヿ가-힣]", text) is None)
@@ -239,8 +240,8 @@ class TrackMatcher:
 
     def accepts(self, candidate: Candidate) -> bool:
         """후보가 재생 중인 곡인지. 가수와 제목이 뒤바뀐 등록본도 가수가 확인되면 허용"""
-        version = version_language(candidate.titles)
-        if self._language and version and version != self._language:
+        languages = version_languages(candidate.titles)
+        if self._languages and languages and not self._languages & languages:
             return False   # 같은 가수라도 다른 언어로 부른 버전은 가사가 다름
         if self.artist_matches(candidate):
             return self._title_fits(candidate)
@@ -359,7 +360,7 @@ class TrackMatcher:
         """가수 일치 → 제목 → 길이가 크게 다르지 않음 → 같은 언어 버전 → 길이 → 싱크 가사 품질 순으로 우선"""
         closeness = self._closeness(candidate)
         return (self.artist_matches(candidate), round(self._title_similarity(candidate), 1), closeness > 0,
-                version_language(candidate.titles) == self._language, closeness, candidate.sync_quality)
+                version_languages(candidate.titles) == self._languages, closeness, candidate.sync_quality)
 
     def rank_order(self, candidates: Iterable[Candidate]) -> list[Candidate]:
         """이미 같은 노래로 확인된 후보를 거르지 않고 잘 맞는 순서로 정렬"""
