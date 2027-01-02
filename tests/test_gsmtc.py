@@ -528,6 +528,44 @@ class ClosedPlayerTest(GsmtcCase):
                 self._refresh(self.session)
                 self.assertEqual(self.log, ["끝", "곡"])
 
+    def test_next_song_does_not_get_old_length(self):
+        """제목 없이 남은 플레이어에서 다른 곡을 틀면, 아직 남은 이전 곡의 길이를 쓰지 않음"""
+        tracks = []
+        self.worker.track_changed.connect(tracks.append, Qt.DirectConnection)
+        for title, expected in [("다음 곡", 0.0), ("다음 곡", 300.0)]:
+            self.session.title, self.session.status = "", PAUSED
+            self._refresh(self.session, seconds=.4)
+            self.session.title, self.session.status = title, PLAYING
+            self._refresh(self.session)
+            self.assertEqual(tracks[-1].duration, expected)
+            self.session.end = 300.0
+            self.worker._fetch_timeline(self.session)
+            self.assertEqual(tracks[-1].duration, 300.0)
+
+    def test_failed_reads_are_not_counted(self):
+        """Windows가 답하지 못한 시간은 플레이어가 사라진 시간으로 세지 않음"""
+        steps = iter(["없음", *["오류"] * 6, "없음"])
+
+        async def refresh(_manager):
+            step = next(steps, None)
+            if step is None:
+                self.worker._running = False
+            elif step == "오류":
+                raise OSError
+            elif self.worker._has_ended(False):
+                self.log.append("끝")
+            return False
+
+        async def request_async():
+            return manager(self.session)
+
+        self.worker._running = True
+        with mock.patch.object(gsmtc, "_Manager", SimpleNamespace(request_async=request_async), create=True), \
+                mock.patch.object(gsmtc, "_POLL_SEC", .05), mock.patch.object(self.worker, "_refresh", refresh), \
+                mock.patch.object(gsmtc.log, "exception"):
+            asyncio.run(self.worker._watch_media())
+        self.assertEqual(self.log, ["곡"])
+
     def test_not_closed(self):
         """일시정지했거나, 잠깐 비었거나, 목록을 다시 읽어 객체만 바뀐 것은 닫은 것이 아님"""
         self.session.status = PAUSED

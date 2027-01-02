@@ -126,6 +126,7 @@ class GsmtcWorker(QObject):
         # 현재 연결된 세션 토큰 (정리용)
         self._session = None
         self._session_tokens: list = []
+        self._left: tuple = (None, None)   # 그만 따라간 (세션, 곡)
 
         # 허용 서비스 판정 상태
         self._filter = ServiceFilter(allowed_services, is_known_song=is_known_song)
@@ -231,6 +232,7 @@ class GsmtcWorker(QObject):
                 except Exception:
                     log.exception("재생 정보를 읽지 못함")
                     self._sessions_dirty = True
+                    self._missing_since = None   # 읽지 못한 시간은 사라진 시간으로 세지 않음
                     failures += 1
                     if failures >= _MAX_FAILURES:
                         raise
@@ -323,6 +325,8 @@ class GsmtcWorker(QObject):
 
     def _stop_following(self):
         """따라가던 곡을 잊음. 같은 곡이 다시 재생되면 새로 알림"""
+        if self._session is not None:
+            self._left = (self._session, self._track_key)
         self._detach_session()
         self._track_key = None
         self._service = None
@@ -364,7 +368,10 @@ class GsmtcWorker(QObject):
             return
         if new_track:
             self._track = None
-            is_same_session = cand.session is self._session
+            left_session, left_key = self._left
+            self._left = (None, None)
+            # 그만 따라간 세션에서 다른 곡을 틀어도 이전 곡의 길이가 남아 있을 수 있음
+            is_same_session = cand.session is (self._session or left_session) and cand.key != left_key
             self._previous_end = (self._rename.finished_end() or self._timeline_end) if is_same_session else 0.0
             self._rename.start(cand.props.title or "", cand.props.artist or "", self._previous_end)
             if is_same_session:

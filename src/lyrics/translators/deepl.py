@@ -1,10 +1,14 @@
 """DeepL API 번역"""
+import logging
+
 import requests
 
 from src.lyrics.language import detect_script
 from src.lyrics.translators.base import (
     AUTH, BUSY, NO_KEY, QUOTA, TranslationError, TranslationRequest, has_other_lines,
 )
+
+log = logging.getLogger(__name__)
 
 _TARGETS = {"ko": "KO", "en": "EN-US", "ja": "JA"}
 _SOURCES = {"ja": "JA", "zh-CN": "ZH", "ko": "KO", "en": "EN"}
@@ -69,7 +73,10 @@ def translate(request: TranslationRequest, api_key: str) -> list[str | None]:
         return [i for i in indices if has_other_lines(request.lines[i], results[i], request.dest_lang)]
 
     mixed = {source: _mixed(indices) for source, indices in groups.items()}
-    _translate_groups(request, api_key, mixed, results)
+    try:
+        _translate_groups(request, api_key, mixed, results)
+    except TranslationError as e:
+        log.warning("섞인 줄을 다시 번역하지 못함: %s", e.kind)   # 이미 받은 나머지 번역은 그대로 사용
     for indices in mixed.values():
         for i in _mixed(indices):
             results[i] = None   # 다른 줄의 번역을 보여 주는 것보다 비워 두는 편이 나음

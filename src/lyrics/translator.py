@@ -115,7 +115,7 @@ class LyricsTranslator(QObject):
 
         saved = self._load_saved(track_id, lines, ui_lang)
         saved = self._load_shared(track_id, lines, prons, ui_lang, cfg, saved is not None) or saved
-        shown = self._without_mixed(lines, saved or [None] * len(lines), ui_lang)
+        shown = self._without_mixed(track_id, lines, saved, ui_lang) if saved else [None] * len(lines)
         self.translation_ready.emit(track_id, list(zip(prons, shown)))
         if saved is None and number == self._latest:
             run_in_background(lambda: self._translate_online(
@@ -125,8 +125,11 @@ class LyricsTranslator(QObject):
             run_in_background(lambda: self._upgrade(track_id, lines, prons, src_lang, ui_lang, cfg))
 
     @staticmethod
-    def _without_mixed(lines: list[str], translations: list[str | None], ui_lang: str) -> list[str | None]:
-        """다른 줄의 번역이 섞인 줄을 비움"""
+    def _without_mixed(track_id: str, lines: list[str], translations: list[str | None],
+                       ui_lang: str) -> list[str | None]:
+        """저장된 번역에서 다른 줄의 번역이 섞인 줄을 비움"""
+        if lyric_cache.translation_provider(track_id, ui_lang) not in _MAY_BE_MIXED:
+            return translations
         return [None if has_other_lines(line, trans, ui_lang) else trans
                 for line, trans in zip(lines, translations)]
 
@@ -135,8 +138,7 @@ class LyricsTranslator(QObject):
         if (cfg.provider == _STOPGAP or not cfg.api_key(cfg.provider)
                 or (track_id, cfg.provider) in self._upgrading):
             return False
-        provider = lyric_cache.translation_provider(track_id, ui_lang)
-        return provider == _STOPGAP or is_mixed and provider in _MAY_BE_MIXED
+        return is_mixed or lyric_cache.translation_provider(track_id, ui_lang) == _STOPGAP
 
     def _upgrade(self, track_id: str, lines: list[str], prons: list[str | None], src_lang: str,
                  ui_lang: str, cfg: TranslationConfig):
@@ -178,12 +180,14 @@ class LyricsTranslator(QObject):
 
     @staticmethod
     def _load_saved(track_id: str, lines: list[str], ui_lang: str) -> list | None:
-        """저장된 번역. 가사와 줄 수가 다르거나 전부 비어 있으면(과거 실패) None"""
+        """저장된 번역. 가사와 줄 수가 다르거나, 과거에 실패해 전부 비어 있으면 None"""
         saved = lyric_cache.get_translation(track_id, ui_lang)
         if not saved or len(saved) != len(lines):
             return None
         translations = [row[1] if row else None for row in saved]
-        return translations if any(translations) else None
+        # 선택한 서비스가 번역했는데도 비었으면 다시 요청해도 같으므로 재생할 때마다 요청하지 않게 함
+        is_done = any(translations) or lyric_cache.translation_provider(track_id, ui_lang) not in (None, _STOPGAP)
+        return translations if is_done else None
 
     @staticmethod
     def _load_shared(track_id: str, lines: list[str], prons: list[str | None], ui_lang: str,

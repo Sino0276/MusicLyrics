@@ -224,9 +224,16 @@ class UpgradeTest(TranslatorCase):
         mixed = "다른 줄의 번역까지 " * 10
         with mock.patch.object(cache, "get_translation", return_value=[["", mixed]]):
             for provider, keys, expected in [("deepl", {"deepl": "d"}, [None, "deepl"]), (None, {"deepl": "d"}, [None, "deepl"]),
-                                             ("claude", {"deepl": "d"}, [None]), ("deepl", {}, [None])]:
+                                             ("claude", {"deepl": "d"}, [mixed]), ("deepl", {}, [None])]:
                 with self.subTest(provider=provider, keys=keys):
                     self.assertEqual(self._play(self._make(**keys), provider)[1], expected)
+
+    def test_empty_translation_is_not_requested_again(self):
+        """모든 줄이 비었으면 재생할 때마다 요청하던 문제. Google이나 예전의 실패는 다시 요청"""
+        for provider, expected in [("deepl", []), ("claude", []), (None, ["deepl"]), ("google", ["deepl"])]:
+            with self.subTest(provider=provider), \
+                    mock.patch.object(cache, "get_translation", return_value=[["", None]]):
+                self.assertEqual(self._play(self._make(deepl="d"), provider)[0], expected)
 
 
 class DeeplMixedLinesTest(unittest.TestCase):
@@ -255,6 +262,12 @@ class DeeplMixedLinesTest(unittest.TestCase):
 
     def test_line_is_left_empty_when_still_mixed(self):
         self.assertEqual(self._translate({self.LINES[1]: self.MIXED})[0], ["번역", None, "번역"])
+
+    def test_first_answer_is_kept_when_second_request_fails(self):
+        """섞인 줄을 다시 요청하다 실패해도, 이미 받은 나머지 번역을 버리지 않음"""
+        with mock.patch.object(deepl, "_post", side_effect=[["번역", self.MIXED, "번역"], TranslationError(BUSY)]):
+            result = deepl.translate(TranslationRequest(self.LINES, "en", "ko"), "key")
+        self.assertEqual(result, ["번역", None, "번역"])
 
     def test_normal_song_is_requested_once(self):
         self.assertEqual(len(self._translate({})[1]), 1)
