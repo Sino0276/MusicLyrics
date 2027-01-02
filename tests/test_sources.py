@@ -29,6 +29,7 @@ class FakeServers:
 
     def __init__(self):
         self.lrclib: list = []
+        self.lrclib_exact: dict | None = None   # 가수와 제목으로 바로 찾은 등록본
         self.netease: dict = {}
         self.netease_lyrics: dict = {}
         self.netease_lyrics_code = 200
@@ -47,7 +48,7 @@ class FakeServers:
             if self.lrclib_status != 200:
                 response.status_code, body = self.lrclib_status, {}
             elif url.endswith("/get"):
-                response.status_code, body = 404, {}
+                response.status_code, body = (200, self.lrclib_exact) if self.lrclib_exact else (404, {})
             else:
                 body = self.lrclib
         elif "search/pc" in url:
@@ -135,6 +136,30 @@ class SearchTest(ServerCase):
         self.servers.lrclib = [lrclib_item("Kenshi Yonezu", "LADY", ENGLISH, 244),
                                lrclib_item("Kenshi Yonezu", "LADY", JAPANESE, 207)]
         self.assertEqual(self._search("Kenshi Yonezu", "LADY", 207), ("lrclib", JAPANESE))
+
+
+    def test_language_version(self):
+        """제목에 적힌 언어로 부른 가사만 사용. 같은 제목의 일본어 가사가 먼저 나와도 다음 후보를 봄"""
+        korean = lrc("가나다", "라마바", "사아자")
+        title = "To Be Continued (KR Version)"
+        self.servers.lrclib = [lrclib_item("QWER", "To Be Continued", JAPANESE, 198)]
+        self.assertEqual(self._search("QWER", title, 198), ("none", None))
+        cache.clear_all()
+        self.servers.lrclib.append(lrclib_item("QWER", "To Be Continued", korean, 196))
+        self.assertEqual(self._search("QWER", title, 198), ("lrclib", korean))
+        self.servers.netease = {"result": {"songs": [netease_song(1, "To Be Continued", "QWER", duration=198),
+                                                     netease_song(2, "To Be Continued", "QWER", duration=196)]}}
+        self.servers.netease_lyrics = {1: JAPANESE, 2: korean}
+        cache.clear_all()
+        self.servers.lrclib = []
+        self.assertEqual(self._search("QWER", title, 198), ("netease", korean))
+
+    def test_exact_answer_in_other_language(self):
+        """서버가 곧바로 준 등록본이 다른 언어로 부른 가사면 쓰지 않고 더 찾음"""
+        korean = lrc("가나다", "라마바", "사아자")
+        self.servers.lrclib_exact = lrclib_item("QWER", "To Be Continued (KR Version)", JAPANESE, 198)
+        self.servers.lrclib = [lrclib_item("QWER", "To Be Continued (KR Ver.)", korean, 198)]
+        self.assertEqual(self._search("QWER", "To Be Continued (KR Version)", 198), ("lrclib", korean))
 
 
 class IdentityTest(unittest.TestCase):

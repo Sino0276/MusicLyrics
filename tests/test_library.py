@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QLabel, QPushButton
 from src.i18n import tr
 from src.lyrics import cache
 from src.ui.library import LibraryPage
-from tests.support import CacheCase
+from tests.support import CacheCase, full_disk, unreadable_cache
 
 
 class LibraryTest(CacheCase):
@@ -50,6 +50,17 @@ class LibraryTest(CacheCase):
     def _tone(self, title):
         """제목 글자색의 역할"""
         return self._row(title).findChildren(QLabel)[0].property("tone")
+
+    def test_storage_failure(self):
+        """목록을 읽거나 지우지 못하면 보여 주던 목록을 두고 안내"""
+        self._fill(3)
+        with unreadable_cache():
+            self.page.refresh()
+        self.assertEqual((len(self.page._rows), self.page._lbl_message.text()), (3, tr("lib_storage_failed")))
+        self.page.show_message("")
+        with full_disk(), mock.patch("src.ui.dialogs.confirm", return_value=True):
+            self.page._on_clear_all(3)
+        self.assertEqual((len(self.page._rows), self.page._lbl_message.text()), (3, tr("lib_storage_failed")))
 
     def test_makes_only_visible_rows(self):
         """곡 수와 관계없이 보이는 만큼만 만들고, 지나간 줄은 지움"""

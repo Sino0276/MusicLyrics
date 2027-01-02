@@ -4,15 +4,22 @@ from pathlib import Path
 import json
 import logging
 import os
+import shutil
 import sys
 
 from src import protect
 from src.i18n import system_language
+from src.log import describe
 from src.media.service_filter import DEFAULT_ALLOWED
 
 log = logging.getLogger(__name__)
 
 CONFIG_PATH = Path.home() / ".lyrics_overlay" / "config.json"
+
+# 설정 파일이 깨졌을 때 한 일 (load_config가 정함). 앱이 뜬 뒤 사용자에게 알리는 데 사용
+RESTORED = "restored"   # 사본으로 되살림
+RESET = "reset"         # 사본도 없어 기본값으로 시작
+recovery = ""
 
 
 @dataclass
@@ -172,20 +179,53 @@ def _decrypt_keys(data: dict) -> bool:
     return found_plain
 
 
-def load_config() -> AppConfig:
-    """저장된 설정을 불러오고, 없으면(처음 실행) 기본값과 Windows의 언어"""
-    cfg = AppConfig()
-    if not CONFIG_PATH.exists():
-        cfg.language = system_language()
-        return cfg
+def _backup_path() -> Path:
+    """설정 파일의 사본. 저장할 때마다 함께 씀"""
+    return CONFIG_PATH.with_suffix(".backup.json")
+
+
+def _read(path: Path) -> dict:
+    """설정 파일의 내용. 깨졌으면 ValueError"""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("설정 파일의 형식이 다름")
+    return data
+
+
+def _recover() -> dict | None:
+    """깨진 설정 파일을 따로 보관하고 사본의 내용으로 되살림. 사본도 읽을 수 없으면 None"""
+    global recovery
     try:
-        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("설정 파일의 형식이 다름")
-    except ValueError:
+        data = _read(_backup_path())
+    except (OSError, ValueError):
+        recovery = RESET
         log.warning("설정 파일을 읽을 수 없어 기본값으로 시작 (이전 파일은 config.broken.json)")
-        # 읽을 수 없는 파일은 기본값으로 덮어쓰지 않도록 따로 보관
         os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
+        return None
+    recovery = RESTORED
+    log.warning("설정 파일을 읽을 수 없어 사본으로 되살림 (이전 파일은 config.broken.json)")
+    try:
+        # 도중에 꺼져도 처음 실행으로 보이지 않도록, 깨진 파일을 치우지 않고 바로 교체
+        shutil.copyfile(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
+        _write(CONFIG_PATH, _backup_path().read_text(encoding="utf-8"))
+    except OSError:
+        log.exception("되살린 설정을 저장하지 못함")   # 읽은 값으로 실행하고 다음에 저장할 때 다시 씀
+    return data
+
+
+def load_config() -> AppConfig:
+    """저장된 설정을 불러오고, 없으면(처음 실행) 기본값과 Windows의 언어. 깨졌으면 사본을 사용"""
+    global recovery
+    recovery = ""
+    cfg = AppConfig()
+    data = None
+    if CONFIG_PATH.exists():
+        try:
+            data = _read(CONFIG_PATH)
+        except ValueError:
+            data = _recover()
+    if data is None:
+        cfg.language = system_language()
         return cfg
     found_plain = _decrypt_keys(data)
     cfg.welcome_done = True   # 이 항목이 없는 파일은 안내가 생기기 전부터 쓰던 것
@@ -201,16 +241,27 @@ def load_config() -> AppConfig:
 
 
 def save_config(cfg: AppConfig) -> None:
-    """현재 설정을 JSON으로 저장 (API 키는 암호화). 쓰는 도중 꺼져도 기존 파일이 깨지지 않도록 다 쓴 뒤 교체"""
+    """현재 설정을 JSON으로 저장 (API 키는 암호화). 파일이 깨졌을 때 쓸 사본도 같은 내용으로 저장"""
     data = asdict(cfg)
     for section, name in _api_keys(data):
         section[name] = protect.encrypt(section[name])
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    temp = CONFIG_PATH.with_suffix(".tmp")
-    temp.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
-    os.replace(temp, CONFIG_PATH)
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    _write(CONFIG_PATH, text)
+    try:
+        _write(_backup_path(), text)
+    except OSError as e:
+        log.warning("설정 파일의 사본을 저장하지 못함: %s", describe(e))
+
+
+def _write(path: Path, text: str) -> None:
+    """쓰는 도중 꺼져도 기존 파일이 깨지지 않도록, 디스크에 다 쓴 뒤 교체"""
+    temp = path.with_suffix(".tmp")
+    with open(temp, "w", encoding="utf-8") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())   # 정전이 나면 이름만 바뀌고 내용은 비어 있을 수 있음
+    os.replace(temp, path)
 
 
 def _startup_command() -> str:

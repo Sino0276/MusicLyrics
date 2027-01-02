@@ -16,9 +16,11 @@ from PySide6.QtCore import QObject, Signal
 
 from src.media.base import TrackInfo
 from src.config import LyricsConfig
+from src.log import describe
 from src.lyrics import cache as lyric_cache
 from src.lyrics.availability import SourceUnavailable, first_found
 from src.lyrics.language import detect_lyrics_lang
+from src.lyrics.language_version import without_mark
 from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
 from src.lyrics.matching import GuessMatcher, TrackMatcher, romanize_hangul, same_lyrics
 from src.lyrics.normalizer import (
@@ -46,6 +48,7 @@ CHANGED = "changed"       # 새 가사로 바꿈
 SAME = "same"             # 저장된 가사와 같음
 NOT_FOUND = "not_found"   # 찾지 못해 저장된 가사를 그대로 둠
 UNAVAILABLE = "unavailable"   # 서버가 답하지 못함
+SAVE_FAILED = "save_failed"   # 저장 파일을 쓰지 못해 저장된 가사를 그대로 둠
 
 
 def _is_settled(result: dict) -> bool:
@@ -162,7 +165,11 @@ class LyricsFetcher(QObject):
         if not (is_verified or same_lyrics(saved, new) or is_japanese_version(new, saved)):
             return   # 제목만 같은 다른 노래일 수 있어, 맞을지도 모르는 저장된 가사를 지킴
         source = found[0]
-        lyric_cache.replace(track_id, source, lrc_text, found[1].get("plain_text"), settled=is_settled)
+        try:
+            lyric_cache.replace(track_id, source, lrc_text, found[1].get("plain_text"), settled=is_settled)
+        except lyric_cache.ERRORS as e:
+            log.warning("다시 확인한 가사를 저장하지 못함: %s", describe(e))
+            return   # 다음에 재생할 때 다시 시도
         self.refetched.emit(track_id, CHANGED)
         self.announce(track_id, source, lrc_text, None)
 
@@ -231,7 +238,14 @@ class LyricsFetcher(QObject):
         is_settled = _is_settled(result)
         if not is_settled and now and now["source"] != "none":
             return UNAVAILABLE, None   # 답하지 못한 서버가 있어, 맞을지도 모르는 저장된 가사를 지킴
-        changed = lyric_cache.replace(track_id, source, lrc_text, plain_text, settled=is_settled)
+        if now is None or now["source"] == "none":   # 처음 찾은 가사는 저장하지 못해도 보여 줌
+            lyric_cache.put(track_id, source, lrc_text, plain_text, settled=is_settled)
+            return CHANGED, (source, lrc_text, plain_text)
+        try:
+            changed = lyric_cache.replace(track_id, source, lrc_text, plain_text, settled=is_settled)
+        except lyric_cache.ERRORS as e:
+            log.warning("다시 찾은 가사를 저장하지 못함: %s", describe(e))
+            return SAVE_FAILED, None   # 저장된 번역이나 싱크와 어긋나지 않게 바꾸지 않음
         return CHANGED if changed else SAME, (source, lrc_text, plain_text)
 
     def _search(self, track: TrackInfo) -> Optional[tuple[str, dict]]:
@@ -322,7 +336,7 @@ class LyricsFetcher(QObject):
         cover_src = extract_cover_source(track.title)  # 원본 제목(노이즈 포함)에 적용
         embedded = extract_artist_from_title(title)
         alias_artist_pair = split_trailing_paren(track.artist)  # 원본 아티스트(노이즈 포함)에 적용
-        alias_title_pair = split_trailing_paren(track.title)    # 원본 제목(노이즈 포함)에 적용
+        alias_title_pair = split_trailing_paren(without_mark(track.title))   # "(KR Version)"은 별칭이 아님
 
         def _by_original():
             # 커버곡 제목에 박힌 원곡 정보로 재검색 (버추얼 유튜버 커버 등)
@@ -345,6 +359,10 @@ class LyricsFetcher(QObject):
             return search.fetch(alias_artist, alias_title, "", track.duration)
 
         searches = []
+        unmarked = without_mark(title)
+        if unmarked != title:
+            # 버전 표시를 다르게 적었거나(Korean ver.) 적지 않은 등록본. 가사의 언어로 구분함
+            searches.append(lambda: search.fetch(artist, unmarked, "", track.duration))
         if cover_src:
             searches.append(_by_original)
         if embedded:

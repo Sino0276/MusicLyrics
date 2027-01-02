@@ -19,7 +19,7 @@ from src.media.base import TrackInfo
 from src.ui import looks, theme
 from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
-from tests.support import CacheCase, double_click
+from tests.support import CacheCase, double_click, full_disk
 
 
 def png() -> bytes:
@@ -648,6 +648,37 @@ class AppTest(AppCase):
             self.notify.assert_not_called()
         QCoreApplication.processEvents()
         self.notify.assert_called_once_with(tr("cache_repaired", n=12))
+
+    def test_storage_failure_is_reported(self):
+        """저장하지 못하면 알리고, 고른 가사로 바꾸지 않아 번역과 싱크를 지킴"""
+        cache.on_save_failed()
+        QCoreApplication.processEvents()
+        self.notify.assert_called_once_with(tr("cache_save_failed"))
+        track_id = self._play("곡").track_id()
+        cache.put(track_id, "lrclib", "[00:01.00]이전", None)
+        self.config.track_offsets[track_id] = 300
+        with full_disk():
+            self.app.use_lyrics(track_id, {"lrc_text": "[00:01.00]새", "plain_text": None, "source": "netease"})
+            self.assertIn(tr("notice_refetch_save_failed"), self._overlay_texts())
+            self.app.delete_cache_entry(track_id)
+        self.assertEqual(self.window._page_library._lbl_message.text(), tr("lib_storage_failed"))
+        self.assertEqual(cache.get(track_id)["lrc_text"], "[00:01.00]이전")
+        self.assertEqual(self.config.track_offsets[track_id], 300)
+
+    def test_recovered_settings_are_reported(self):
+        """깨진 설정 파일을 되살렸거나 기본값으로 시작했음을 단축키 안내와 함께 한 번에 알림"""
+        parts = (self.app._gsmtc_thread, self.app._tick_timer, self.app._hotkeys, self.app.updater, self.app._tray)
+        for recovery in ("restored", "reset"):
+            self.notify.reset_mock()
+            self.config.welcome_done = True
+            with self.subTest(recovery), mock.patch("src.config.recovery", recovery), \
+                    mock.patch.multiple(self.app, _gsmtc_thread=mock.Mock(), _tick_timer=mock.Mock(),
+                                        updater=mock.Mock(), _hotkeys=mock.Mock(unavailable=lambda: ["toggle_overlay"])):
+                self.app.start()
+                text = self.notify.call_args.args[0]
+                self.assertIn(tr(f"config_{recovery}"), text)
+                self.assertEqual((self.notify.call_count, text.count("\n")), (1, 1))
+        self.app._tray.hide()
 
     def test_tray_switches(self):
         """트레이 메뉴의 스위치는 지금 상태를 보여 주고, 누르면 보이는 상태의 반대로 바뀜"""

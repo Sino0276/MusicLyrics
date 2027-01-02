@@ -12,7 +12,7 @@ from src.config import AppConfig, SavedTheme, ThemeConfig
 from src.i18n import tr
 from src.lyrics import cache
 from tests import TEMP
-from tests.support import CacheCase
+from tests.support import CacheCase, full_disk, unreadable_cache
 from tests.test_app import AppCase
 
 FILE = TEMP / "backup.json"
@@ -133,6 +133,17 @@ class BackupCardTest(AppCase):
         self.assertEqual((self.app._sync.get_state(5).current, self.app._sync.get_offset()), ("맞춤", -700))
         self.assertIn("밤", self.window._page_themes._saved)
         self.assertTrue(self.app._save_timer.isActive())
+
+    def test_storage_failure_is_shown(self):
+        """가사를 읽거나 저장하지 못했는데 끝났다고 안내하지 않음"""
+        _fill(self.config)
+        self._press("backup_export_button", FILE)
+        with unreadable_cache():
+            self.assertEqual(self._press("backup_export_button", FILE), tr("lib_storage_failed"))
+        cache.clear_all()
+        with full_disk():
+            self.assertEqual(self._press("backup_import_button", FILE), tr("backup_import_unsaved"))
+        self.assertIn(tr("backup_imported", items="")[:3], self._press("backup_import_button", FILE))
 
     def test_result_is_visible_in_small_window(self):
         """창이 가장 작을 때 결과 안내가 화면 아래에 가려지던 문제"""

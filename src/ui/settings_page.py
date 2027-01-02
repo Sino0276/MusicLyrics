@@ -103,9 +103,7 @@ class SettingsPage(CategoryView):
                                       self._ctrl.open_release_page,
                                       lambda enabled: self._set(self._cfg, "check_updates", enabled))
             cards.append(self._update)
-        self._backup = BackupCard(self._cfg)
-        if self._ctrl:
-            self._backup.imported.connect(self._ctrl.import_backup)
+        self._backup = BackupCard(self._cfg, self._ctrl.import_backup if self._ctrl else lambda _content: False)
         return [*cards, self._backup]
 
     @staticmethod

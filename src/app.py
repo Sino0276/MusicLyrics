@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication
 
-from src import backup, log
+from src import backup, config, log
 from src.history import SettingsHistory
 from src.i18n import I18n, tr
 
@@ -22,7 +22,7 @@ from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
 from src.lyrics import cache as lyric_cache
 from src.lyrics.candidates import CandidateSearch
-from src.lyrics.fetcher import CHANGED, NOT_FOUND, UNAVAILABLE, LyricsFetcher
+from src.lyrics.fetcher import CHANGED, NOT_FOUND, SAVE_FAILED, UNAVAILABLE, LyricsFetcher
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
@@ -51,6 +51,7 @@ _RETRY_SEC = (30, 60, 120, 300)
 
 class AppController(QObject):
     _cache_repaired = Signal(int)   # 깨진 가사 저장 파일을 되살림 (곡 수). 검색 스레드에서도 보냄
+    _cache_save_failed = Signal()   # 찾은 가사나 번역을 저장하지 못함. 검색 스레드에서도 보냄
 
     def __init__(self, config: AppConfig):
         super().__init__()
@@ -114,6 +115,8 @@ class AppController(QObject):
         # 저장 파일을 쓰는 도중에 부르므로, 그 일이 끝난 뒤에 처리하게 함
         self._cache_repaired.connect(self._on_cache_repaired, Qt.QueuedConnection)
         lyric_cache.on_repaired = self._cache_repaired.emit
+        self._cache_save_failed.connect(lambda: self._tray.notify(tr("cache_save_failed")), Qt.QueuedConnection)
+        lyric_cache.on_save_failed = self._cache_save_failed.emit
         self.updater.found.connect(self._on_update_found)
         self.updater.failed.connect(self._on_update_failed)
         self._gsmtc.track_changed.connect(self._on_track_changed)
@@ -153,8 +156,12 @@ class AppController(QObject):
         self._hotkeys.register_all(self)
         self.updater.start()
         unavailable = [display_name(getattr(self._cfg.hotkeys, action)) for action in self._hotkeys.unavailable()]
+        # 알림은 하나씩만 보이므로 한 번에 모아 알림
+        notices = [tr(f"config_{config.recovery}")] if config.recovery else []
         if unavailable:
-            self._tray.notify(tr("hotkeys_unavailable", hotkeys=", ".join(unavailable)))
+            notices.append(tr("hotkeys_unavailable", hotkeys=", ".join(unavailable)))
+        if notices:
+            self._tray.notify("\n".join(notices))
         if not self._cfg.welcome_done:
             self.show_welcome()
 
@@ -748,7 +755,11 @@ class AppController(QObject):
 
     def delete_cache_entry(self, track_id: str):
         """특정 트랙 캐시 항목 삭제"""
-        lyric_cache.delete(track_id)
+        try:
+            lyric_cache.delete(track_id)
+        except lyric_cache.ERRORS as e:
+            _logger.warning("저장된 가사를 지우지 못함: %s", log.describe(e))
+            self._main_window.refresh_library(tr("lib_storage_failed"))
 
     def force_refetch_track(self, track_id: str):
         """가사를 다시 검색 (재생 중이 아닌 곡 포함). 새 가사를 찾을 때까지 기존 가사를 유지"""
@@ -821,19 +832,31 @@ class AppController(QObject):
     def use_lyrics(self, track_id: str, lyrics: dict):
         """사용자가 고른 가사를 저장하고, 재생 중인 곡이면 바로 표시"""
         source, lrc_text, plain_text = lyrics["source"], lyrics["lrc_text"], lyrics["plain_text"]
-        if lyric_cache.replace(track_id, source, lrc_text, plain_text, chosen=True):
+        try:
+            changed = lyric_cache.replace(track_id, source, lrc_text, plain_text, chosen=True)
+        except lyric_cache.ERRORS as e:
+            _logger.warning("고른 가사를 저장하지 못함: %s", log.describe(e))
+            self._on_refetched(track_id, SAVE_FAILED)
+            return
+        if changed:
             self._forget_offset(track_id)
         self._fetcher.announce(track_id, source, lrc_text, plain_text)
         self._report(track_id, "picker_saved", "notice_picked")
 
-    def import_backup(self, content: backup.Backup):
-        """설정에서 호출 — 백업의 가사, 싱크, 내 테마를 더하고 재생 중인 곡과 화면에 반영"""
-        touched = backup.apply(content, self._cfg)
+    def import_backup(self, content: backup.Backup) -> bool:
+        """설정에서 호출 — 백업의 가사, 싱크, 내 테마를 더하고 재생 중인 곡과 화면에 반영. 저장하지 못하면 False"""
+        try:
+            touched = backup.apply(content, self._cfg)
+        except lyric_cache.ERRORS as e:   # 같은 파일을 다시 불러오면 남은 것이 이어서 들어감
+            _logger.warning("백업의 가사를 저장하지 못함: %s", log.describe(e))
+            self._save()
+            return False
         self.apply_overlay_style()   # 테마 목록을 다시 표시하고 저장
         track_id = self._current_track_id
         saved = lyric_cache.get(track_id) if track_id in touched else None
         if saved:
             self._fetcher.announce(track_id, saved["source"], saved["lrc_text"], saved["plain_text"])
+        return True
 
     def _track_for(self, track_id: str) -> TrackInfo:
         """재생 중인 곡이면 그 정보를, 아니면 저장된 식별자로 만든 정보를 반환"""

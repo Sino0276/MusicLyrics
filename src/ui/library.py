@@ -1,16 +1,21 @@
 """가사 캐시 라이브러리 페이지 — 검색, 삭제, 재검색"""
 import datetime
+import logging
+from typing import Callable
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from src.i18n import tr
+from src.log import describe
 from src.lyrics import cache as lyric_cache
 from src.media.base import TrackInfo
 from src.ui import dialogs
 from src.ui.lazy_list import LazyRowList
 from src.ui.menu import PopupMenu
 from src.ui.widgets import PAGE_MARGIN, IconButton, note, page_title, show_name, text_style
+
+log = logging.getLogger(__name__)
 
 _ROW_HEIGHT = 56
 _ROW_PADDING = 12   # 줄의 안쪽 여백. 목록의 바깥 여백에서 이만큼 빼서 제목과 글자의 왼쪽 끝을 맞춤
@@ -115,7 +120,7 @@ class LibraryPage(QWidget):
         menu.setAttribute(Qt.WA_DeleteOnClose)
         menu.add("refresh", tr("lib_refresh"), self.refresh)
         menu.addSeparator()
-        saved = lyric_cache.list_all()
+        saved = self._use_storage(lyric_cache.list_all) or []
         failed = sum(entry["source"] == "none" for entry in saved)
         # 지울 곡이 없으면 누를 수 없음
         menu.add("close", tr("lib_clear_failed"), lambda: self._on_clear_failed(failed)).setEnabled(failed > 0)
@@ -127,10 +132,22 @@ class LibraryPage(QWidget):
 
     def refresh(self):
         """저장된 목록을 다시 읽음. 보고 있던 위치는 유지"""
-        self._rows = lyric_cache.list_all()
+        rows = self._use_storage(lyric_cache.list_all)
+        if rows is None:
+            return   # 읽지 못했으면 보여 주던 목록을 그대로 둠
+        self._rows = rows
         for data in self._rows:
             data["search_key"] = data["track_id"].replace("::", " ").casefold()
         self._show_rows(keep_position=True)
+
+    def _use_storage(self, job: Callable):
+        """저장 파일을 읽거나 지움. 실패하면 안내하고 None"""
+        try:
+            return job()
+        except lyric_cache.ERRORS as e:
+            log.warning("보관함에서 저장 파일을 쓰지 못함: %s", describe(e))
+            self.show_message(tr("lib_storage_failed"))
+            return None
 
     def _show_rows(self, keep_position: bool = False):
         """검색어의 단어가 제목이나 가수에 모두 들어 있는 곡만 표시 (단어 순서는 상관없음)"""
@@ -222,14 +239,14 @@ class LibraryPage(QWidget):
         """저장된 가사와 번역을 모두 지움 (확인한 뒤)"""
         if dialogs.confirm(self, tr("lib_clear_title"), tr("lib_confirm_clear", n=count), tr("lib_clear_accept"),
                            tr("lib_confirm_clear_details"), danger=True):
-            lyric_cache.clear_all()
+            self._use_storage(lyric_cache.clear_all)
             self.refresh()
 
     def _on_clear_failed(self, count: int):
         """가사를 찾지 못했다는 기록만 지움 (확인한 뒤)"""
         if dialogs.confirm(self, tr("lib_clear_title"), tr("lib_confirm_clear_failed", n=count),
                            tr("lib_clear_accept"), tr("lib_confirm_clear_failed_details")):
-            lyric_cache.clear_failed()
+            self._use_storage(lyric_cache.clear_failed)
             self.refresh()
 
     # ── 공개 API ─────────────────────────────────────────────────────────

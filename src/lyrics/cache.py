@@ -3,8 +3,11 @@
 트랙 식별자(artist::title)를 키로 LRC 원문과 소스 종류를 저장.
 모듈 레벨 연결 싱글톤으로 연결 오버헤드 제거. 파일을 열고 되살리는 일은 cache_file.py가 맡음.
 데이터베이스를 쓰는 함수에는 @_locked를 붙일 것 (서로 부르면 멈추므로 안에서 다른 @_locked 함수를 부르지 않음).
+검색과 번역 중에 쓰는 함수에는 @_optional도 붙여, 저장 파일을 쓰지 못해도 찾은 가사와 번역을 보여 줄 수 있게 한다.
+사용자가 시킨 일(가사 바꾸기, 삭제, 목록, 백업)의 함수는 ERRORS를 일으키므로 부르는 쪽에서 알릴 것.
 """
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -12,9 +15,12 @@ from functools import wraps
 from pathlib import Path
 from typing import Callable, Optional
 
+from src.log import describe
 from src.lyrics import cache_file
 from src.lyrics.lrc_parser import parse_lrc
 from src.lyrics.matching import RULES_VERSION
+
+log = logging.getLogger(__name__)
 
 CACHE_PATH = Path.home() / ".lyrics_overlay" / "cache.db"
 _FAIL_TTL = 600  # 실패 캐시(source="none") 10분 만료
@@ -27,6 +33,12 @@ _con: Optional[sqlite3.Connection] = None
 
 # 깨진 파일을 되살렸을 때 곡 수를 넘겨 부를 함수. 어느 스레드에서든 부를 수 있음
 on_repaired: Optional[Callable[[int], None]] = None
+
+# 저장 파일을 읽거나 쓰지 못했을 때의 오류 (디스크가 가득 참, 다른 프로그램이 잠금, 권한 없음)
+ERRORS = (sqlite3.Error, OSError)
+# 찾은 가사나 번역을 저장하지 못했을 때, 실행할 때마다 한 번만 부를 함수. 어느 스레드에서든 부를 수 있음
+on_save_failed: Optional[Callable[[], None]] = None
+_told_save_failure = False
 
 
 def _get_con() -> sqlite3.Connection:
@@ -70,8 +82,32 @@ def _locked(job):
     return run
 
 
+def _optional(default=None, saves: bool = False):
+    """실패해도 기록만 하고 default를 반환. saves면 찾은 것을 저장하지 못한 것이므로 사용자에게도 알림"""
+    def wrap(job):
+        @wraps(job)
+        def run(*args, **kwargs):
+            try:
+                return job(*args, **kwargs)
+            except ERRORS as e:
+                log.warning("저장 파일을 쓰지 못함 (%s): %s", job.__name__, describe(e))
+                if saves:
+                    _tell_save_failure()
+                return default
+        return run
+    return wrap
+
+
+def _tell_save_failure():
+    """저장하지 못했음을 한 번만 알림. 곡마다 알리면 방해됨"""
+    global _told_save_failure
+    if not _told_save_failure and on_save_failed:
+        _told_save_failure = True
+        on_save_failed()
+
+
 @_locked
-def get(track_id: str) -> Optional[dict]:
+def read(track_id: str) -> Optional[dict]:
     """캐시에서 가사 데이터 조회. 실패 캐시는 _FAIL_TTL이 지나면 없는 것으로 처리"""
     row = _get_con().execute(
         "SELECT source, lrc_text, plain_text, fetched_at, chosen FROM lyrics WHERE track_id = ?",
@@ -87,6 +123,13 @@ def get(track_id: str) -> Optional[dict]:
             "chosen": bool(chosen)}
 
 
+@_optional()
+def get(track_id: str) -> Optional[dict]:
+    """read와 같지만, 저장 파일을 읽지 못하면 저장된 가사가 없는 것으로 봄"""
+    return read(track_id)
+
+
+@_optional(default=False)
 @_locked
 def is_recheck_due(track_id: str, interval_sec: float) -> bool:
     """저장하거나 마지막으로 확인한 지 오래됐는지"""
@@ -95,6 +138,7 @@ def is_recheck_due(track_id: str, interval_sec: float) -> bool:
     return row is not None and time.time() - row[0] > interval_sec
 
 
+@_optional()
 @_locked
 def mark_checked(track_id: str) -> None:
     """더 좋은 가사가 있는지 모든 서버에서 확인했음을 기록 (목록의 저장 날짜는 그대로 둠)"""
@@ -103,6 +147,7 @@ def mark_checked(track_id: str) -> None:
                 (int(time.time()), track_id))
 
 
+@_optional(default=False)
 @_locked
 def is_review_due(track_id: str, interval_sec: float) -> bool:
     """다른 노래의 가사일 수 있어 확인할 때가 됐는지.
@@ -120,6 +165,7 @@ def is_review_due(track_id: str, interval_sec: float) -> bool:
     return rules < RULES_VERSION and time.time() - checked_at > interval_sec
 
 
+@_optional()
 @_locked
 def mark_reviewed(track_id: str) -> None:
     """저장된 가사가 이 곡의 가사임을 지금 규칙으로 확인했다고 기록"""
@@ -132,6 +178,7 @@ def _rules(settled: bool) -> int:
     return RULES_VERSION if settled else _PROVISIONAL
 
 
+@_optional(saves=True)
 @_locked
 def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str],
         settled: bool = True) -> None:
@@ -204,6 +251,7 @@ def clear_failed() -> int:
     return cur.rowcount
 
 
+@_optional()
 @_locked
 def get_translation(track_id: str, ui_lang: str) -> Optional[list]:
     """번역/발음 캐시 조회 → [[pron, trans], …] 또는 None"""
@@ -219,6 +267,7 @@ def get_translation(track_id: str, ui_lang: str) -> Optional[list]:
         return None
 
 
+@_optional()
 @_locked
 def translation_provider(track_id: str, ui_lang: str) -> Optional[str]:
     """저장된 번역을 만든 서비스. 저장된 번역이 없거나 어디서 번역했는지 모르면 None"""
@@ -227,6 +276,7 @@ def translation_provider(track_id: str, ui_lang: str) -> Optional[str]:
     return row[0] if row else None
 
 
+@_optional()
 @_locked
 def shared_translation(track_id: str, lines: list[str], ui_lang: str,
                        prefer: str) -> Optional[tuple[list, Optional[str]]]:
@@ -261,6 +311,7 @@ def shared_translation(track_id: str, lines: list[str], ui_lang: str,
     return None
 
 
+@_optional(saves=True)
 @_locked
 def put_translation(track_id: str, ui_lang: str, data: list, provider: Optional[str] = None) -> None:
     """번역/발음 결과를 JSON으로 직렬화해, 번역한 서비스와 함께 저장/갱신"""

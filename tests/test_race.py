@@ -60,6 +60,11 @@ class RaceTest(unittest.TestCase):
              (("a", 0, result(KOREAN, False)), ("b", 0, result(["Instrumental"], synced=False))), {}, "a", 0, .5),
         ))
 
+    def test_marked_japanese_version(self):
+        """한글 제목이어도 일본어 버전이라고 적혀 있으면 한국어 가사를 기다리지 않음"""
+        self._check([("일본어 버전", [("lrclib", 0, result(JAPANESE)), ("netease", 9, None)],
+                      {"title": "여로 (Japanese ver.)"}, "lrclib", 0, .5)])
+
     def test_japanese_version_of_korean_song(self):
         """제목이 한국어면 같은 가수의 일본어 버전보다 한국어 가사를 고름"""
         plans = (("a", 0, result(JAPANESE)), ("b", .3, result(KOREAN)))

@@ -19,6 +19,8 @@ LIZE = matcher("아카네 리제 AKANE LIZE", "Drowning (WOODZ)ㅣ아카네 리�
 ERROR_COVER = matcher("아이리 칸나 music official", "ERROR (nikiP) / 藍璃かんな cover", 236)
 YOASOBI_COVER = matcher("아카네 리제", "舞台に立って(무대에 서서) - yoasobiㅣ아카네 리제(akane lize) 【cover】")
 
+KR_VERSION = matcher("QWER", "To Be Continued (KR Version)", 198)
+
 # (설명, 재생 중인 곡, 후보)
 ACCEPTED = [
     ("번역 버전을 재생 중", matcher("사티", "Propose (Russian ver.)", 178), candidate("Propose (Russian ver.)", "Sati Akura", 177.5)),
@@ -49,8 +51,12 @@ ACCEPTED = [
      candidate("Nameless", "ISEGYE IDOL", 185)),
     ("커버 자체의 가사", ERROR_COVER, candidate("ERROR (nikiP) / 藍璃かんな Cover", "아이리 칸나", 236)),
     ("원곡의 가사", ERROR_COVER, candidate("-ERROR", "niki", 239)),
+    ("같은 언어 버전을 다르게 적음", KR_VERSION, candidate("To Be Continued -KR Ver.-", "QWER", 198)),
+    ("버전을 적지 않은 등록본", KR_VERSION, candidate("To Be Continued", "QWER", 198)),
 ]
 REJECTED = [
+    ("같은 가수의 다른 언어 버전", KR_VERSION, candidate("To Be Continued (Japanese Ver.)", "QWER", 198)),
+    ("버전 표시만 같은 다른 곡", KR_VERSION, candidate("Discord (KR Version)", "QWER", 198)),
     ("다른 가수의 번역 버전", matcher("natori", "propose", 178), candidate("Propose (Russian ver.)", "Sati Akura", 177.5)),
     ("채널 이름만 같은 다른 커버",
      matcher("스텔라이브 StelLive Official", "StelLive | ' Tell Your World (livetune) ' Cover"),
@@ -94,6 +100,20 @@ class MatchingTest(unittest.TestCase):
     def test_chooses_version_by_duration(self):
         chosen = LADY.choose([candidate("LADY", "Kenshi Yonezu", 244), candidate("LADY", "Kenshi Yonezu", 207)])
         self.assertEqual(chosen.duration, 207)
+
+    def test_prefers_same_language_version(self):
+        """제목에 적힌 언어의 버전을, 적혀 있지 않으면 표시가 없는 등록본을 먼저 고름"""
+        for title, expected in (("Idol", "Idol"), ("Idol (한국어 버전)", "Idol (Korean Ver.)"),
+                                ("Idol -Japanese Version-", "Idol")):
+            with self.subTest(title):
+                found = [candidate(t, "A", 200) for t in ("Idol (Korean Ver.)", "Idol", "Idol [English ver]")]
+                self.assertEqual(matcher("A", title, 200).choose(found).titles[0], expected)
+
+    def test_rejects_lyrics_in_other_language(self):
+        """KR Version인데 일본어로 부른 가사는 가수와 길이가 맞아도 받아들이지 않음"""
+        found = candidate("To Be Continued", "QWER", 198)
+        self.assertFalse(KR_VERSION.accepts_lyrics(found, ["きょうもきみをまつ", "oh yeah", "あしたへ"]))
+        self.assertTrue(KR_VERSION.accepts_lyrics(found, ["오늘도 너를", "oh yeah", "oh oh", "내일로"]))
 
     def test_prefers_better_sync(self):
         """조건이 같으면 표준 싱크 → 다른 형식의 싱크 → 싱크 없는 가사 순"""

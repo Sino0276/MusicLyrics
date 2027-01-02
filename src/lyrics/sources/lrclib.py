@@ -90,16 +90,22 @@ class LrclibSearch:
         try:
             resp = self._request("/get", params).result()
             if resp.status_code == 404:
-                # 아티스트 메타 불일치 대비 제목만으로도 검색. 대부분 필요하므로 함께 요청해 둠
-                self._request("/search", {"track_name": title})
-                return first_found(lambda: self._search({"artist_name": artist, "track_name": title}),
-                                   lambda: self.search_by_title(title))
+                return self._search_both(artist, title)
             resp.raise_for_status()
             found = _to_candidates([resp.json()])
+            # 서버는 제목의 표시(KR Version)와 다른 언어로 부른 가사를 주기도 함
+            if found and not self._matcher.in_right_language(_lines(found[0].data)):
+                return self._search_both(artist, title)
             return self._to_answer(found[0], found, self._matcher) if found else None
         except Exception as e:
             handle_failure(log, "lrclib 조회", e)
             return None
+
+    def _search_both(self, artist: str, title: str) -> Optional[dict]:
+        """가수와 제목으로, 없으면 제목만으로 검색. 가수 표기가 다른 경우가 많아 대부분 둘 다 필요하므로 함께 요청해 둠"""
+        self._request("/search", {"track_name": title})
+        return first_found(lambda: self._search({"artist_name": artist, "track_name": title}),
+                           lambda: self.search_by_title(title))
 
     def search_by_title(self, title: str) -> Optional[dict]:
         """제목만으로 검색 — 가수 표기가 다르거나 커버곡일 때 사용"""
@@ -187,7 +193,7 @@ class LrclibSearch:
         """/api/search 결과 중 재생 중인 곡과 맞는 것을 반환"""
         candidates = self._candidates(params)
         matcher = matcher or self._matcher
-        chosen = matcher.choose(candidates)
+        chosen = next((c for c in matcher.ranked(candidates) if matcher.in_right_language(_lines(c.data))), None)
         if chosen is None:
             return None
         if not matcher.accepts_lyrics(chosen, _lines(chosen.data)):

@@ -117,6 +117,7 @@ python main.py
 | 파일 | 용도 |
 |------|------|
 | `~/.lyrics_overlay/config.json` | 앱 설정 (오버레이 위치·크기·단축키·소스 우선순위 등). API 키는 암호화되어 이 PC의 현재 Windows 계정에서만 읽을 수 있으므로, 다른 PC로 옮기면 키를 다시 입력해야 함 |
+| `~/.lyrics_overlay/config.backup.json` | 설정의 사본. 설정 파일이 깨지면 자동으로 이 파일에서 되살림. 설정을 초기화하려면 `config.json`만 지우면 됨 |
 | `~/.lyrics_overlay/cache.db` | 가사 SQLite 캐시. 하루에 한 번 `cache.backup.db`에 사본을 만들고, 파일이 깨지면 사본으로 되살림 |
 | `~/.lyrics_overlay/app.log` | 오류 기록 (가사·API 키 제외). 설정의 **일반 → 오류 기록 열기**로 확인 |
 

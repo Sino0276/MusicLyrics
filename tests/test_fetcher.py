@@ -12,7 +12,7 @@ from src.lyrics.matching import RULES_VERSION, romanize_hangul
 from src.lyrics.normalizer import extract_cover_source
 from src.media.base import TrackInfo
 from tests import TEMP
-from tests.support import CacheCase, record, wait_until
+from tests.support import CacheCase, full_disk, record, unreadable_cache, wait_until
 
 ARTIST = "A"
 
@@ -490,6 +490,28 @@ class NotificationTest(FetcherCase):
         self.assertEqual(self._fetch(), "plain_ready")
         cache.put("a::곡", "lrclib", "[ti:x]", None)
         self.assertEqual(self._fetch(), "fetch_failed")
+
+    def test_lyrics_are_shown_when_they_cannot_be_saved(self):
+        """디스크가 가득 차거나 저장 파일을 열지 못해도 찾은 가사를 보여 줌 (가사 없음으로 나왔음)"""
+        self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]a"))}
+        told = []
+        with mock.patch.object(cache, "on_save_failed", lambda: told.append(1)):
+            for broken in (full_disk, unreadable_cache):
+                with self.subTest(broken.__name__), broken():
+                    self.assertEqual(self._fetch(), "lyrics_ready")
+        self.assertEqual(told, [1])   # 곡마다 알리지 않음
+        self.assertIsNone(cache.get("a::곡"))
+
+    def test_refetch_when_lyrics_cannot_be_saved(self):
+        """저장된 가사가 있으면 번역과 어긋나지 않게 바꾸지 않고, 없으면 찾은 가사를 보여 줌"""
+        track, new = TrackInfo("곡", ARTIST), synced("[00:01.00]새")
+        self.sources.plans["곡"] = {"netease": (0, new)}
+        with full_disk():
+            self.assertEqual(self.fetcher._refetch_blocking(track), ("changed", ("netease", new["lrc_text"], None)))
+        cache.put("a::곡", "lrclib", "[00:01.00]이전", None)
+        with full_disk():
+            self.assertEqual(self.fetcher._refetch_blocking(track), ("save_failed", None))
+        self.assertEqual(cache.get("a::곡")["lrc_text"], "[00:01.00]이전")
 
     def test_local_file(self):
         folder = TEMP / "lrc"

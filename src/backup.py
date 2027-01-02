@@ -33,14 +33,13 @@ class Backup:
 
 
 def collect(cfg: AppConfig) -> Backup:
-    """지금 저장된 것에서 백업할 내용을 모음"""
+    """지금 저장된 것에서 백업할 내용을 모음. 저장된 가사를 읽지 못하면 cache.ERRORS"""
     backup = Backup(offsets=dict(cfg.track_offsets), themes=dict(cfg.overlay.saved_themes))
     for row in cache.list_all():
         track_id = row["track_id"]
         # 싱크를 맞춘 곡은 다른 PC에서 다른 가사를 찾으면 어긋나므로 가사도 함께 넣음
         if (row["chosen"] or track_id in backup.offsets) and (row["has_lrc"] or row["has_plain"]):
-            saved = cache.get(track_id)
-            backup.lyrics.append({"track_id": track_id, **saved})
+            backup.lyrics.append({"track_id": track_id, **cache.read(track_id)})
     return backup
 
 
@@ -83,11 +82,12 @@ def _is_lyrics(item) -> bool:
 
 
 def apply(backup: Backup, cfg: AppConfig) -> set[str]:
-    """지금 있는 것에 더함. 같은 곡과 같은 이름의 테마는 백업의 것으로 바꿈. 가사나 싱크를 넣은 곡을 반환"""
+    """지금 있는 것에 더함. 같은 곡과 같은 이름의 테마는 백업의 것으로 바꿈. 가사나 싱크를 넣은 곡을 반환.
+    가사를 저장하지 못하면 cache.ERRORS. 그때까지 넣은 가사는 남음"""
     kept = set()   # 이 PC에서 정한 가사를 그대로 두는 곡
     touched = set()
     for item in backup.lyrics:
-        track_id, before = item["track_id"], cache.get(item["track_id"])
+        track_id, before = item["track_id"], cache.read(item["track_id"])
         same_text = bool(before) and all(before[name] == item[name] for name in ("lrc_text", "plain_text"))
         if before and not same_text and not item["chosen"] and (before["chosen"] or before["source"] == "local"):
             kept.add(track_id)   # 자동으로 찾은 가사가 직접 정한 가사를 덮지 않게 함

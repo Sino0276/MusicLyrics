@@ -19,6 +19,7 @@ from typing import Callable, Hashable, Optional
 
 from src.lyrics.availability import SourceUnavailable
 from src.lyrics.language import detect_lyrics_lang
+from src.lyrics.language_version import version_language
 from src.lyrics.lrc_parser import parse_lrc
 from src.lyrics.matching import same_lyrics
 from src.lyrics.normalizer import compose, is_cover
@@ -95,7 +96,8 @@ class SearchRace:
     def __init__(self, track: TrackInfo):
         self._track = track
         title = compose(track.title)
-        self._is_korean = re.search(r"[가-힣]", title) is not None and not is_cover(title)
+        self._is_korean = (re.search(r"[가-힣]", title) is not None and not is_cover(title)
+                           and version_language([title]) in ("", "ko"))
         self._started = time.monotonic()
         self.is_over = False   # 보여 줄 가사를 정했는지. 더 찾고 있는 검색이 멈출 수 있게 함
         self._arrived: queue.Queue = queue.Queue()

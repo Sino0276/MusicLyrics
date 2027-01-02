@@ -113,6 +113,60 @@ class ConfigTest(unittest.TestCase):
                 kept = config.CONFIG_PATH.with_suffix(".broken.json")
                 self.assertEqual(kept.read_text(encoding="utf-8"), text)
 
+    def test_broken_file_is_restored_from_copy(self):
+        """깨지거나 비어 버린 설정 파일은 마지막으로 저장한 사본으로 되살림"""
+        for data in (b"", b"\0" * 300, b'{"overlay": {', b"[]"):
+            with self.subTest(data):
+                save_config(self.cfg)
+                config.CONFIG_PATH.write_bytes(data)
+                self.assertEqual(asdict(load_config()), asdict(self.cfg))
+                self.assertEqual(config.recovery, config.RESTORED)
+                self.assertEqual(config.CONFIG_PATH.with_suffix(".broken.json").read_bytes(), data)
+                self.assertEqual(asdict(load_config()), asdict(self.cfg))   # 파일도 고쳐 두어 다음에는 알리지 않음
+                self.assertEqual(config.recovery, "")
+
+    def test_broken_file_and_copy(self):
+        """사본도 깨졌으면 기본값으로 시작"""
+        save_config(self.cfg)
+        config.CONFIG_PATH.write_text("x", encoding="utf-8")
+        config._backup_path().write_text("x", encoding="utf-8")
+        with mock.patch("src.config.system_language", return_value="ja"):
+            self.assertEqual(asdict(load_config()), asdict(AppConfig(language="ja")))
+        self.assertEqual(config.recovery, config.RESET)
+
+    def test_deleted_file_is_not_restored(self):
+        """사용자가 초기화하려고 지운 설정은 사본으로 되살리지 않음"""
+        save_config(self.cfg)
+        config.CONFIG_PATH.unlink()
+        self.assertEqual(load_config().track_offsets, {})
+        self.assertEqual(config.recovery, "")
+
+    def test_restored_settings_are_used_when_disk_is_full(self):
+        """되살린 내용을 파일에 쓰지 못해도 그 설정으로 실행"""
+        save_config(self.cfg)
+        config.CONFIG_PATH.write_text("x", encoding="utf-8")
+        with mock.patch("src.config.os.replace", side_effect=OSError):
+            self.assertEqual(asdict(load_config()), asdict(self.cfg))
+        self.assertEqual(asdict(load_config()), asdict(self.cfg))
+
+    def test_copy_follows_every_save(self):
+        """지운 API 키가 사본에 남지 않게 함"""
+        save_config(self.cfg)
+        self.cfg.translation.deepl_api_key = ""
+        save_config(self.cfg)
+        self.assertEqual(config._backup_path().read_bytes(), config.CONFIG_PATH.read_bytes())
+
+    def test_failed_copy_does_not_fail_save(self):
+        real = config.os.replace
+
+        def _replace(source, target):
+            if target == config._backup_path():
+                raise PermissionError
+            real(source, target)
+        with mock.patch("src.config.os.replace", side_effect=_replace):
+            save_config(self.cfg)
+        self.assertEqual(asdict(load_config()), asdict(self.cfg))
+
     def test_failed_save_keeps_previous_file(self):
         """저장 도중 실패해도 기존 파일은 그대로"""
         save_config(self.cfg)

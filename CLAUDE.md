@@ -72,6 +72,7 @@ src/
 │   ├── japanese_number.py   # 일본어 숫자 읽기 (13秒 → 十三秒, 단위에 따라 달라지는 읽기 표)
 │   ├── rare_kanji.py        # 사전이 모르는 한자의 읽기 (옛 글자 변환, 동사 어간)
 │   ├── language.py          # 가사 언어 감지, 제작 정보 줄 구분
+│   ├── language_version.py  # 제목의 언어 버전 표시(KR Version 등) 찾기, 가사가 그 언어인지 확인
 │   ├── romaji.py            # 로마자로 적은 일본어 가사 감지, 일본어 가사와 같은 노래인지 소리로 비교
 │   ├── translator.py        # LyricsTranslator: 발음+번역 조율, 캐시, 실패 시 재시도 정책
 │   ├── translators/         # 번역 서비스 (deepl, claude, google) — 선택한 서비스부터 PROVIDERS 순서로 자동 전환
@@ -156,12 +157,14 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **뺀 소스**: Musixmatch·Genius·AZLyrics는 허락 없는 비공개 API나 페이지 긁기로 가사를 가져와 뺐음(Musixmatch는 비슷한 프로그램에 제거를 요구한 적이 있음). 다시 넣지 말 것. 예전에 저장한 곡은 그대로 쓰고, 설정의 순서에서는 `config._update_sources`가 뺌
 - **서버끼리 대조하기**: 한 번 보여 준 가사는 바꾸지 않음(사용자 결정). 가수를 확인하지 못한 싱크 가사는 `SearchRace._confirmed`가 다른 가사와 비교: 서로 다른 서버의 가사가 같으면(곡 길이를 알 때만) 나머지를 기다리지 않고, 가수까지 확인한 싱크 없는 가사와 다른 노래면 싱크 없는 가사를 고름. 한글 제목(커버 제외)인데 일본어 가사면 가수를 확인한 한국어 가사를 1.5초까지 기다림
 - **동명이곡 거르기**: 가수가 일치하거나(커버는 제목에 적힌 원곡 가수 포함), 확인할 수 없으면 제목·곡 길이가 맞아야 채택. 맞는 후보가 없으면 엉뚱한 가사 대신 실패로 처리. 가수를 확인하지 못한 후보는 다른 언어로 부른 버전 표시(`Russian ver.` 등, `matching._TRANSLATED`)가 있거나 가사가 러시아어면 거절
+- **제목에 적힌 언어 버전**: 같은 가수가 다른 언어로 부른 버전은 제목과 곡 길이가 같아 가수까지 맞아도 구분되지 않음. 제목에 `KR Version`, `日本語版` 같은 표시가 있으면 다른 언어로 표시된 후보를 거절하고, 가사가 그 언어인지도 확인해 아니면 다음 후보를 봄(`TrackMatcher.in_right_language`). 표시를 빼고도 검색하며, 표시는 여러 곡에 똑같이 붙으므로 제목을 비교할 때는 뺌(`without_mark`). `Korean cover`는 한국인이 불렀다는 뜻일 수도 있어 언어를 정하는 데 쓰지 않음. 새 표기는 `language_version._NAMES`에 추가
 - **한글로 적힌 외국 가수**: 서버는 `아도`로 Ado를 찾지 못하므로, 가수만 한글이고 제목에는 한글이 없는 곡(커버 제외)은 로마자 이름으로도 동시에 검색(`LyricsFetcher._roman_singer`)
 - **영상 제목 속 곡명**: 따옴표·홍보 문구·커버 표시가 섞인 제목은 `song_guess.guess_songs`가 곡명을 추정하고, 첫 검색이 실패했을 때만 lrclib과 NetEase에서 다시 검색. 추정한 곡명은 짧고 흔해 동명이곡이 많으므로 판정은 더 엄격한 `GuessMatcher`를 사용. 새 제목 형태는 정규화 규칙(`normalizer.py`, 모든 곡의 첫 검색이 바뀜)보다 여기에 추가하고 `tests/test_song_guess.py`에 사례를 넣을 것
 - **원곡 가수를 알 수 없는 커버**: `유령도쿄／Cover`처럼 번역한 제목만 있으면, 그 제목으로 lrclib에 등록된 노래가 하나뿐일 때만(3개 이상 등록되고 가사가 모두 같은 노래) 채택(`LrclibSearch.search_only_song`). `appetite`처럼 짧거나 같은 제목의 다른 노래가 있으면 찾지 않음
 - **풀린 글자**: 맥에서 만든 제목은 한글이 자음과 모음으로 풀려 있어(NFD) 서버가 찾지 못하므로 검색할 때 `normalizer.compose`로 합침. `track_id`는 저장된 가사와 연결이 끊기지 않도록 원래 글자를 그대로 사용
 - **가사 직접 고르기**: 고른 가사는 캐시에 `chosen=1`로 저장되어 자동 검색이 덮어쓰지 않음(`cache.put`은 건너뛰고 `cache.replace`만 바꿈). 가사 내용이 바뀌면 번역과 트랙 오프셋을 초기화. 재검색은 새 가사를 찾았을 때만 기존 가사를 바꿈
 - **깨진 저장 파일**: 열 때 `quick_check`로 확인하고 하루에 한 번 `cache.backup.db`를 만듦. 깨졌으면 `cache.broken.db`로 옮기고, 읽히는 내용에 사본의 내용을 더해 새로 만든 뒤 트레이로 알림(`cache_file.repair`). 잠김이나 디스크 부족은 파일을 바꾸지 않음(`is_broken`). `cache.py`에서 데이터베이스를 쓰는 함수에는 `@_locked`를 붙이고 그 안에서 다른 `@_locked` 함수를 부르지 말 것(멈춤). 열을 추가하면 `_DDL`과 `_ADDED_COLUMNS`에 함께 추가
+- **저장 파일을 쓰지 못할 때**: 디스크가 가득 차거나 파일이 잠겨도 찾은 가사와 번역은 보여 줌. 검색·번역 중에 쓰는 `cache.py`의 함수는 `@_optional`이 오류를 기록만 하고 넘기며, 저장하지 못했으면 실행할 때마다 한 번 트레이로 알림(`on_save_failed`). 사용자가 시킨 일(`replace`, `delete`, `list_all`, `read` 등)은 `cache.ERRORS`를 일으키므로 부르는 쪽에서 안내할 것. 가사를 바꾸다 실패하면 이전 가사의 번역·싱크와 어긋나지 않게 바꾸지 않음
 - **싱크 없는 가사**: 곡 길이에 대한 비율로 위치를 어림해 스크롤(`SyncEngine._plain_state`). 저장한 지 7일이 지난 곡은 재생할 때 배경에서 다시 검색해 싱크 가사를 찾았을 때만 교체. 직접 고른 가사와 로컬 파일은 제외
 - **옛 가사 다시 확인**: 엉뚱한 곡을 받아들이던 판정 규칙을 고치면 `matching.RULES_VERSION`을 올릴 것. 이전 버전으로 저장한 싱크 가사는 재생할 때 배경에서 다시 검색해 **다른 노래의 가사였을 때만** 교체(`LyricsFetcher._recheck`, `same_lyrics`). 새 가사의 가수를 확인하지 못했으면 교체하지 않음. 같은 노래면 번역과 오프셋을 유지하도록 그대로 두고 다시 확인하지 않음. 찾지 못했거나 새 가사만 로마자·영어라 비교할 수 없으면 그대로 두고 7일 뒤 재시도. 곡 길이를 모르면 확인하지 않음
 - **일본어 가사를 로마자보다 우선**: 고른 가사가 로마자면(`romaji.is_romaji`) 같은 노래의 일본어 가사를 lrclib에서 더 찾고(`LrclibSearch._in_japanese`, 최대 2초), 다른 소스의 일본어 가사도 기다림(`race.py`). 같은 노래인지는 가나 부분의 소리로 확인하므로 가수·제목 표기가 달라도 되지만, 곡 길이는 로마자 가사만큼 맞아야 함. 로마자로 저장된 곡은 재생할 때 확인하고(이후 7일마다) 일본어 가사를 찾으면 교체(`_recheck`)
@@ -174,6 +177,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **Google 번역 바꾸기**: 번역은 만든 서비스(`translations.provider`)와 함께 저장. `google`로 저장된 곡은 재생할 때 저장된 번역을 먼저 보여 주고, 선택한 서비스로만 다시 번역해 바꿈(`LyricsTranslator._upgrade`). 실패해도 알리지 않음. `provider`가 NULL이면 어디서 번역했는지 모르므로 그대로 둠
 - **같은 가사의 번역 다시 쓰기**: 가사가 모두 같으면(시각과 빈 줄은 달라도 됨) 다른 이름으로 저장된 곡의 번역을 서비스 이름과 함께 복사(`cache.shared_translation`). 선택한 서비스의 번역이 먼저이고, 이미 번역이 있는 곡은 Google 번역을 선택한 서비스의 것으로 바꿀 때만 사용. 사용자가 누른 다시 번역은 항상 새로 요청
 - **한 줄에 섞인 번역**: DeepL은 짧은 줄의 번역에 문맥(`context`)으로 보낸 다른 줄까지 넣기도 함. 원문보다 너무 긴 줄(`has_other_lines`)은 문맥 없이 다시 요청하고, 그래도 길면 비움. 이미 저장된 곡은 그 줄을 비워 보여 주고 선택한 서비스로 다시 번역
+- **번역 요청의 시간 제한**: deep-translator는 응답을 끝없이 기다리므로 `google._translator`가 그 라이브러리 안의 `requests`만 시간 제한이 있는 것으로 바꿈. 한 곡에 쓰는 시간도 120초로 제한
 - **번역 키 문제 알리기**: 키가 틀리거나(`AUTH`) 한도를 다 쓰면(`QUOTA`) 다른 서비스로 번역하더라도 `LyricsTranslator.key_problem`으로 한 번 알리고, 풀리거나 키를 바꿀 때까지 설정의 번역에 표시. 한 번뿐인 안내이므로 오버레이가 보이지 않으면 트레이로 알리고, 이어지는 번역 결과 안내(`_notice`)가 덮지 않게 함. 연결 실패(`BUSY`)와 Google의 일시적 거절(`LIMITED`)은 사용자가 고칠 것이 아니므로 제외. 키가 없는 사람에게 Google의 일시적 실패를 키 입력 안내로 보여 주지 말 것
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
 - **단축키 방식**: 키보드 훅으로 눌린 키를 직접 기억하는 방식(keyboard 라이브러리)은 사용하지 말 것. 뗐다는 신호를 놓친 키가 하나만 있어도 모든 단축키가 멈추고(키 코드가 0인 키가 눌린 채로 남는 PC가 있었음), PC가 바쁘면 Windows가 훅을 조용히 끊음. `RegisterHotKey`는 등록한 스레드에만 알리므로 `hotkeys._Listener` 스레드가 등록·해제·대기를 모두 맡음. 다른 프로그램이 먼저 쓰는 키는 등록되지 않으며, 시작할 때 트레이와 설정 화면에서 알림(`unavailable`)
@@ -201,6 +205,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **아이콘**: 문구에 `⚙`·`♫` 같은 기호를 넣지 않음(PC에 따라 색 있는 그림으로 보임, 테스트로 확인). `icons.GLYPHS`에 추가해 `IconButton`·`LabeledButton`·`paint_icon`으로 그리고, 아이콘만 있는 버튼에는 이름을 넣음
 - **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
 - **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음
+- **설정 파일의 사본**: 저장할 때마다 `config.backup.json`에도 같은 내용을 씀(지운 API 키가 사본에 남지 않게 항상 함께). 설정 파일이 깨졌거나 비어 있으면 사본으로 되살리고, 사본도 깨졌으면 기본값으로 시작. 어느 쪽이었는지는 `config.recovery`에 남아 시작할 때 트레이로 알림. 설정 파일이 아예 없으면 사용자가 초기화한 것이므로 사본을 쓰지 않음
 - **설정 되돌리기**: 설정·테마 화면에서만 Ctrl+Z / Ctrl+Y. 설정 항목을 추가하면 `undo_bar._PLACES`에 넣고(빠지면 테스트 실패), 바꿀 때 실행할 동작이 있으면 `AppController._apply_settings`에도 추가. 되돌린 뒤에는 두 화면을 새로 만들어 값을 표시
 - **백업**: 다시 만들기 어려운 것만 넣음(고른 가사, 싱크, 내 테마). 싱크를 맞춘 곡은 가사가 달라지면 어긋나므로 가사도 함께 넣음. API 키와 창 위치는 넣지 않음. 불러온 파일은 믿을 수 없으므로 `backup.read`에서 형식을 확인할 것. 자동으로 찾은 가사는 이 PC에서 직접 정한 가사를 덮지 않음
 - **입력칸의 Ctrl+Z**: 입력칸이 있는 설정 페이지는 다 만든 뒤 `leave_undo_to_window(page)` 호출. Qt의 가려진 입력칸은 Ctrl+Z에 내용을 모두 지워 API 키가 사라짐
@@ -232,6 +237,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 ### 설정 파일 위치
 
 - `~/.lyrics_overlay/config.json` — 앱 설정
+- `~/.lyrics_overlay/config.backup.json` — 저장할 때마다 함께 쓰는 설정의 사본 (`config.broken.json`은 깨져서 보관한 파일)
 - `~/.lyrics_overlay/cache.db` — 가사 SQLite 캐시 (번역 포함)
 - `~/.lyrics_overlay/cache.backup.db` — 하루에 한 번 만드는 가사 캐시의 사본 (`cache.broken.db`는 깨져서 옮겨 둔 파일)
 - `~/.lyrics_overlay/app.log` — 오류 기록 (300KB를 넘으면 `app.log.1`로 옮김)

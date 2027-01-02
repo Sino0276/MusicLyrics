@@ -1,6 +1,9 @@
 """여러 테스트가 함께 쓰는 도구"""
+import sqlite3
 import time
 import unittest
+from contextlib import contextmanager
+from unittest import mock
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAccessible
@@ -50,12 +53,29 @@ def wait_until(condition, timeout: float = 5.0) -> bool:
     return True
 
 
+@contextmanager
+def full_disk():
+    """저장 파일을 읽을 수만 있고 쓸 수 없는 상태"""
+    con = cache._get_con()
+    con.execute("PRAGMA query_only = ON")
+    try:
+        yield
+    finally:
+        con.execute("PRAGMA query_only = OFF")
+
+
+def unreadable_cache():
+    """저장 파일을 읽지도 쓰지도 못하는 상태"""
+    return mock.patch.object(cache, "_get_con", side_effect=sqlite3.OperationalError("unable to open database file"))
+
+
 class CacheCase(unittest.TestCase):
     """테스트마다 빈 가사 캐시와, 거절당한 적 없는 서버로 시작"""
 
     def setUp(self):
         qt_app()
         cache.clear_all()
+        cache._told_save_failure = False
         wake_servers()
 
 

@@ -2,14 +2,16 @@
 import logging
 from datetime import date
 from pathlib import Path
+from typing import Callable
 
-from PySide6.QtCore import QStandardPaths, QTimer, Signal
+from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtWidgets import QFileDialog, QPushButton, QScrollArea
 
 from src import backup
 from src.config import AppConfig
 from src.i18n import tr
 from src.log import describe
+from src.lyrics import cache
 from src.ui import dialogs
 from src.ui.widgets import SectionCard, note
 
@@ -19,11 +21,11 @@ _FILTER = "JSON (*.json)"
 
 
 class BackupCard(SectionCard):
-    imported = Signal(object)   # 불러올 내용 (backup.Backup). 사용자가 확인한 뒤 보냄
-
-    def __init__(self, cfg: AppConfig, parent=None):
+    def __init__(self, cfg: AppConfig, apply: Callable[[backup.Backup], bool], parent=None):
+        """apply는 사용자가 확인한 내용을 앱에 넣는 함수. 저장하지 못하면 False를 반환"""
         super().__init__(tr("section_backup"), parent)
         self._cfg = cfg
+        self._apply = apply
         for label, action, handler in (("backup_export", "backup_export_button", self._export),
                                        ("backup_import", "backup_import_button", self._import)):
             button = QPushButton(tr(action))
@@ -34,7 +36,12 @@ class BackupCard(SectionCard):
 
     def _export(self):
         """저장할 곳을 물어 내보냄"""
-        content = backup.collect(self._cfg)
+        try:
+            content = backup.collect(self._cfg)
+        except cache.ERRORS as e:
+            log.warning("백업할 가사를 읽지 못함: %s", describe(e))
+            self._show(tr("lib_storage_failed"))
+            return
         if content.is_empty():
             self._show(tr("backup_empty"))
             return
@@ -67,8 +74,7 @@ class BackupCard(SectionCard):
             self._show(tr("backup_empty_file"))
         elif dialogs.confirm(self, tr("backup_import"), tr("backup_confirm", items=items), tr("backup_accept"),
                              tr("backup_confirm_details")):
-            self.imported.emit(content)
-            self._show(tr("backup_imported", items=items))
+            self._show(tr("backup_imported", items=items) if self._apply(content) else tr("backup_import_unsaved"))
 
     def _show(self, text: str):
         """결과를 표시. 창이 작으면 아래에 가려져 있으므로 보이는 곳까지 내림"""

@@ -10,7 +10,7 @@ from src.lyrics.translators import deepl, fallback_order
 from src.lyrics.translators.base import (
     AUTH, BUSY, LIMITED, NO_KEY, NOT_INSTALLED, QUOTA, REFUSED, TranslationError, TranslationRequest, has_other_lines,
 )
-from tests.support import CacheCase, record, wait_until
+from tests.support import CacheCase, full_disk, record, unreadable_cache, wait_until
 
 TRACK = "a::t"
 
@@ -57,6 +57,13 @@ class TranslatorCase(CacheCase):
         translator.translate_async(TRACK, ["空"], "ko")
         self.assertTrue(wait_until(finished, 20))   # 첫 실행은 일본어 사전을 불러옴
         return self.calls, [e[2][0][1] if e[0] == "ready" else (e[0], e[2]) for e in self.log]
+
+
+class StorageTest(TranslatorCase):
+    def test_translation_is_shown_when_it_cannot_be_saved(self):
+        for broken in (full_disk, unreadable_cache):
+            with self.subTest(broken.__name__), broken():
+                self.assertEqual(self._translate(self._make(deepl="d")), (["deepl"], [None, "deepl"]))
 
 
 class FallbackTest(TranslatorCase):

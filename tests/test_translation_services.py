@@ -5,6 +5,8 @@ from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest import mock
 
+import requests
+
 from src.lyrics.translators import claude, deepl, google
 from src.lyrics.translators.base import AUTH, BUSY, LIMITED, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest
 
@@ -108,6 +110,20 @@ class ClaudeTest(ServiceCase):
 
 
 @unittest.skipUnless(find_spec("deep_translator"), "deep-translator 미설치")
+class GoogleTimeoutTest(unittest.TestCase):
+    REQUEST = TranslationRequest(["a", "b"], "en", "ko")
+
+    def test_every_request_has_timeout(self):
+        """라이브러리는 시간 제한 없이 요청해, 서버가 답하지 않으면 번역이 끝나지 않았음"""
+        with mock.patch("src.lyrics.translators.google.requests.get", side_effect=requests.Timeout) as get, \
+                self.assertRaises(TranslationError) as raised:
+            google.translate(self.REQUEST)
+        self.assertEqual(raised.exception.kind, BUSY)
+        self.assertEqual(get.call_args.kwargs["timeout"], google._TIMEOUT_SEC)
+        self.assertIn("params", get.call_args.kwargs)   # 라이브러리가 넘긴 내용은 그대로 전달
+
+
+@unittest.skipUnless(find_spec("deep_translator"), "deep-translator 미설치")
 class GoogleTest(ServiceCase):
     REQUEST = TranslationRequest(["가" * 1000 + str(i) for i in range(10)], "ja", "ko")
 
@@ -133,6 +149,14 @@ class GoogleTest(ServiceCase):
     def test_retries_line_by_line_when_lines_are_merged(self):
         self.answer = lambda text: "합쳐짐" if "\n" in text else "G:" + text
         self.assertEqual(google.translate(TranslationRequest(["a", "b"], "en", "ko")), ["G:a", "G:b"])
+
+    def test_gives_up_after_total_time(self):
+        """줄마다 따로 요청하느라 너무 오래 걸리면 그만둠"""
+        clock = iter(range(0, 10_000, 50))
+        self.answer = lambda text: "합쳐짐" if "\n" in text else "G:" + text
+        with mock.patch.object(google.time, "monotonic", lambda: next(clock)):
+            self.assert_error(BUSY, google.translate, TranslationRequest(list("abcdefgh"), "en", "ko"))
+        self.assertLess(self.requests, 4)
 
     def test_errors(self):
         from deep_translator.exceptions import TooManyRequests

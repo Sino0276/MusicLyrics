@@ -11,13 +11,14 @@ from difflib import SequenceMatcher
 from typing import Iterable, Optional, Sequence
 
 from src.lyrics.language import is_chinese_lyrics, is_credit, is_cyrillic
+from src.lyrics.language_version import has_mark, is_sung_in, version_language, without_mark
 from src.lyrics.normalizer import compare_key as _key, compose, extract_cover_source, is_cover, normalize_title
 from src.lyrics.song_guess import guess_songs
 from src.media.base import TrackInfo
 
 # 곡 판정 규칙의 버전. 엉뚱한 가사를 받아들이던 규칙을 고치면 올림
 # → 이전 규칙으로 저장한 가사를 재생할 때 다시 확인 (LyricsFetcher._recheck)
-RULES_VERSION = 3
+RULES_VERSION = 4
 
 _SEPARATORS = re.compile(r"[()\[\]{}（）［］【】「」『』〈〉《》<>/／|｜ㅣ┃,、;&×#]|\s[-–—xl]\s|\bfeat\.?|\bft\.?", re.I)
 _COVER_WORDS = re.compile(r"歌ってみた|불러\s*보았다|불러봤|弾いてみた")
@@ -30,11 +31,6 @@ _COVERED_BY = re.compile(r"\bcover(?:ed)?\s+by\b[^/／|｜ㅣ┃()\[\]【】]*",
 _CHANNEL_WORDS = re.compile(r"\b(?:official|music|channel|topic)\b", re.I)
 # 유튜브가 자동 생성한 가수 채널의 꼬리말
 _TOPIC_SUFFIX = re.compile(r"\s+-\s+topic\s*$", re.I)
-# 다른 언어로 바꿔 부른 버전이라는 표시 (Russian ver., 한국어 버전, 英語版)
-_TRANSLATED = re.compile(
-    r"\b(?:english|eng|russian|rus|korean|kor|japanese|jpn?|chinese|spanish|french|german|italian|portuguese|thai"
-    r"|vietnamese|indonesian)[\s.\-]*(?:ver(?:sion)?\b|cover\b)"
-    r"|(?:영어|한국어|일본어|중국어|러시아어)\s*(?:버전|ver\b)|(?:英語|日本語|韓国語|中国語|英文|日文|韩文|韓文|中文|俄语|俄文)\s*(?:版|ver\b)", re.I)
 # 곡명도 가수도 아닌 조각
 _NOISE = re.compile(r"(official)?(cover(ed)?(by)?|mv|musicvideo|video|audio|lyrics?|live|가사|커버|녹화본)")
 
@@ -67,8 +63,9 @@ class Candidate:
 
 
 def _pieces(texts: Iterable[str]) -> set[str]:
-    """괄호·구분자로 나눈 조각들. 병기된 원제와 원곡 가수를 각각 비교하기 위함"""
-    keys = {_key(part) for text in texts if text for part in (text, *_SEPARATORS.split(text))}
+    """괄호·구분자로 나눈 조각들. 병기된 원제와 원곡 가수를 각각 비교하기 위함.
+    버전 표시(KR Version)는 다른 곡에도 똑같이 붙으므로 뺌"""
+    keys = {_key(part) for text in map(without_mark, filter(None, texts)) for part in (text, *_SEPARATORS.split(text))}
     return {k for k in keys if k and not _NOISE.fullmatch(k)}
 
 
@@ -181,7 +178,7 @@ class TrackMatcher:
         original_artist, original_title = extract_cover_source(title) or ("", "")
         self._names = _name_pieces([self._artist, title, original_artist])
         # 자기 이름의 일부를 다른 가수로 착각하지 않도록 이름을 뺀 제목
-        self._title_without_own = _key(title)
+        self._title_without_own = _key(without_mark(title))
         for name in sorted(self._own, key=len, reverse=True):
             self._title_without_own = self._title_without_own.replace(name, " ")
 
@@ -193,11 +190,12 @@ class TrackMatcher:
         self._main_titles = segments[0] if segments else self._titles
         self._other_parts = set().union(*segments[1:]) - self._main_titles
         # 홍보 문구 등에 묻힌 곡명. 추정이므로 가수가 확인된 후보의 제목을 비교할 때만 사용
-        self.guesses = guess_songs(title, self._own)
+        self.guesses = guess_songs(without_mark(title), self._own)
         self._guessed_titles = {_key(g.title) for g in self.guesses}
 
         self._is_cover = is_cover(title) or bool(_COVER_WORDS.search(title))
-        self._is_translated = bool(_TRANSLATED.search(title))
+        self._is_marked = has_mark([title])
+        self._language = version_language([title])   # 어느 언어로 부른 버전인지 적혀 있으면 그 언어
         text = self._artist + title
         self._may_be_chinese = (re.search(r"[一-鿿]", text) is not None
                                 and re.search(r"[぀-ヿ가-힣]", text) is None)
@@ -223,8 +221,8 @@ class TrackMatcher:
     def sort_all(self, candidates: Iterable[Candidate]) -> list[Candidate]:
         """걸러내지 않고 정렬만 함 (사용자가 직접 고를 때). 가수만 같은 다른 곡이 앞서지 않게 제목부터 비교"""
         def _title_first(candidate: Candidate) -> tuple:
-            artist, title, *rest = self._rank(candidate)
-            return title, artist, *rest
+            artist, version, title, *rest = self._rank(candidate)
+            return title, artist, version, *rest
         return sorted(candidates, key=_title_first, reverse=True)
 
     def same_length(self, candidate: Candidate, chosen: Candidate) -> bool:
@@ -245,12 +243,15 @@ class TrackMatcher:
 
     def accepts(self, candidate: Candidate) -> bool:
         """후보가 재생 중인 곡인지. 가수와 제목이 뒤바뀐 등록본도 가수가 확인되면 허용"""
+        version = version_language(candidate.titles)
+        if self._language and version and version != self._language:
+            return False   # 같은 가수라도 다른 언어로 부른 버전은 가사가 다름
         if self.artist_matches(candidate):
             return self._title_fits(candidate)
         if self._is_swapped(candidate):
             return True
         # 다른 가수가 번역해 부른 버전은 제목과 길이가 같아도 가사가 다름
-        if not self._is_translated and any(map(_TRANSLATED.search, candidate.titles)):
+        if not self._is_marked and has_mark(candidate.titles):
             return False
         return self._accepts_unverified(candidate)
 
@@ -295,12 +296,19 @@ class TrackMatcher:
             return not (self._is_cover and self._other_parts)
         return gap <= _COVER_SEC
 
+    def in_right_language(self, lines: list[str]) -> bool:
+        """제목에 적힌 언어로 부른 가사인지. 적혀 있지 않으면 확인하지 않음"""
+        return not self._language or is_sung_in(self._language, lines)
+
     def accepts_lyrics(self, candidate: Candidate, lines: list[str]) -> bool:
-        """가수를 확인하지 못한 후보의 가사가 중국어나 러시아어인데 그 나라 노래로 볼 근거가 없으면 거절"""
+        """제목에 적힌 언어의 가사가 아니거나, 가수를 확인하지 못한 후보의 가사가 중국어나 러시아어인데
+        그 나라 노래로 볼 근거가 없으면 거절"""
+        if not self.in_right_language(lines):
+            return False
         if self.artist_matches(candidate):
             return True
         text = "".join(line for line in lines if not is_credit(line))
-        if is_cyrillic(text) and not is_cyrillic(self._track.title):
+        if is_cyrillic(text) and self._language != "ru" and not is_cyrillic(self._track.title):
             return False
         return self._may_be_chinese or not is_chinese_lyrics(lines)
 
@@ -352,8 +360,9 @@ class TrackMatcher:
         return 1 if gap is None or _CLOSE_SEC < gap <= _COVER_SEC else 2 if gap <= _CLOSE_SEC else 0
 
     def _rank(self, candidate: Candidate) -> tuple:
-        """가수 일치 → 제목 → 길이 → 싱크 가사 품질 순으로 우선"""
-        return (self.artist_matches(candidate), round(self._title_similarity(candidate), 1),
+        """가수 일치 → 같은 언어 버전 → 제목 → 길이 → 싱크 가사 품질 순으로 우선"""
+        return (self.artist_matches(candidate), version_language(candidate.titles) == self._language,
+                round(self._title_similarity(candidate), 1),
                 self._closeness(candidate), candidate.sync_quality)
 
     def rank_order(self, candidates: Iterable[Candidate]) -> list[Candidate]:
@@ -377,7 +386,7 @@ class GuessMatcher(TrackMatcher):
         if not (self._is_cover or names_others):
             return []
         return [c for c in candidates if any(_distinctiveness(t) >= 1 for t in self._shared_guesses(c))
-                and not any(map(_TRANSLATED.search, c.titles))]
+                and (not has_mark(c.titles) or self._is_marked)]
 
     def near_length(self, candidates: Iterable[Candidate]) -> list[Candidate]:
         """같은 노래의 다른 녹음으로 볼 수 있는 길이의 후보를 잘 맞는 순서로 정렬. 길이를 모르면 모두 포함"""
