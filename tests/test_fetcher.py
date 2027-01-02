@@ -206,11 +206,67 @@ class SearchOnlineTest(FetcherCase):
         self.assertNotIn("guess", self.sources.called["곡"])
 
 
+class SkippingTest(FetcherCase):
+    """곡을 계속 넘기면 검색 요청이 몰려 서버가 거절하던 문제"""
+
+    def setUp(self):
+        super().setUp()
+        self.log = []
+        for name in ("lyrics_ready", "fetch_failed"):
+            record(self.log, name, getattr(self.fetcher, name))
+
+    def test_skipped_songs_are_not_searched(self):
+        """첫 곡은 바로 찾고, 이어서 넘긴 곡은 찾지 않고, 멈춘 곡은 찾음"""
+        for i in range(8):
+            self.fetcher.fetch_async(TrackInfo(f"곡 {i}", ARTIST))
+            time.sleep(.1)
+        self.assertTrue(wait_until(lambda: len(self.log) == 2))
+        time.sleep(.3)
+        self.assertEqual([e[1] for e in self.log], ["a::곡 0", "a::곡 7"])
+        self.assertEqual(set(self.sources.called), {"곡 0", "곡 7"})
+        self.assertIsNone(cache.get("a::곡 3"))   # "가사 없음"으로 저장하지 않음
+
+    def test_saved_lyrics_are_shown_at_once(self):
+        """넘기는 중이라도 저장된 가사는 기다리지 않음"""
+        for i in range(4):
+            cache.put(f"a::곡 {i}", "lrclib", "[00:01.00]가", None)
+        for i in range(4):
+            started = time.monotonic()
+            self.fetcher.fetch_async(TrackInfo(f"곡 {i}", ARTIST))
+            self.assertTrue(wait_until(lambda: len(self.log) == i + 1))
+            self.assertLess(time.monotonic() - started, .4)
+
+    def test_skipped_songs_are_not_rechecked(self):
+        """저장된 곡은 잠시 들은 뒤에만 다시 확인"""
+        checked = []
+        with mock.patch.object(self.fetcher, "_recheck", side_effect=lambda t: checked.append(t.title)), \
+                mock.patch.object(fetcher_module, "_RECHECK_DELAY", .3):
+            for i in range(4):
+                cache.put(f"a::곡 {i}", "lrclib", "[00:01.00]가", None)
+                self.fetcher.fetch_async(TrackInfo(f"곡 {i}", ARTIST))
+            self.assertTrue(wait_until(lambda: checked))
+            time.sleep(.3)
+        self.assertEqual(checked, ["곡 3"])
+
+    def test_normal_listening_is_not_delayed(self):
+        """끝까지 듣거나 한 곡씩 넘길 때, 같은 곡을 다시 찾을 때는 미루지 않음"""
+        track = TrackInfo("곡", ARTIST)
+        self.fetcher.fetch_async(TrackInfo("앞 곡", ARTIST))
+        self.fetcher._changed_at -= fetcher_module._SKIP_SEC
+        for _ in range(2):
+            self.fetcher.fetch_async(track)
+            self.assertEqual(self.fetcher._skips, 0)
+
+
 class NotificationTest(FetcherCase):
     """검색이 어떻게 끝나든 화면에 결과를 알려야 함"""
 
     def setUp(self):
         super().setUp()
+        for name in ("_SKIP_WAIT_SEC", "_RECHECK_DELAY"):   # 같은 곡을 연달아 찾으므로 기다리지 않게 함
+            patcher = mock.patch.object(fetcher_module, name, 0)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.log = []
         for name in ("lyrics_ready", "plain_ready", "fetch_failed", "fetch_interrupted"):
             record(self.log, name, getattr(self.fetcher, name))

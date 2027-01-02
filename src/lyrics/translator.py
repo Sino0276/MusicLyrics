@@ -3,7 +3,7 @@
 발음(pronounce.py)은 로컬에서 바로 만들어 먼저 보내고, 번역(translators/)은 온라인
 결과가 오면 이어서 보낸다. 온라인 번역은 따로 실행해 느려도 다음 곡의 발음을 막지 않는다.
 선택한 서비스가 실패하면 다음 서비스로 넘어간다. 실패한 번역은 저장하지 않아 다음 재생 때
-다시 시도한다. Google 번역으로 저장된 곡은 재생할 때 선택한 서비스로 바꾼다.
+다시 시도한다. Google 번역으로 저장했거나 다른 줄의 번역이 섞인 곡은 재생할 때 선택한 서비스로 바꾼다.
 같은 가사가 다른 이름으로 이미 번역돼 있으면 요청하지 않고 그 번역을 쓴다.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from src.lyrics.pronounce import pronounce_lines
 from src.lyrics.race import run_in_background
 from src.lyrics.translators import PROVIDERS, fallback_order
 from src.lyrics.translators.base import (
-    AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest,
+    AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest, has_other_lines,
 )
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,9 @@ _COOLDOWN_SEC = {AUTH: 3600.0, QUOTA: 3600.0, BUSY: 300.0}
 
 # 키 없이 쓰는 대체 서비스. 여기서 받은 번역은 선택한 서비스를 쓸 수 있을 때 바꿈
 _STOPGAP = "google"
+
+# 다른 줄의 번역이 섞인 채 저장됐을 수 있는 서비스. None은 서비스를 기록하지 않던 때의 번역
+_MAY_BE_MIXED = ("deepl", None)
 
 
 class LyricsTranslator(QObject):
@@ -112,19 +115,28 @@ class LyricsTranslator(QObject):
 
         saved = self._load_saved(track_id, lines, ui_lang)
         saved = self._load_shared(track_id, lines, prons, ui_lang, cfg, saved is not None) or saved
-        self.translation_ready.emit(track_id, list(zip(prons, saved or [None] * len(prons))))
+        shown = self._without_mixed(lines, saved or [None] * len(lines), ui_lang)
+        self.translation_ready.emit(track_id, list(zip(prons, shown)))
         if saved is None and number == self._latest:
             run_in_background(lambda: self._translate_online(
                 track_id, lines, prons, src_lang, ui_lang, cfg, fallback_order(cfg.provider)))
-        elif saved is not None and self._can_upgrade(track_id, ui_lang, cfg):
+        elif saved is not None and self._can_upgrade(track_id, ui_lang, cfg, shown != saved):
             self._upgrading.add((track_id, cfg.provider))
             run_in_background(lambda: self._upgrade(track_id, lines, prons, src_lang, ui_lang, cfg))
 
-    def _can_upgrade(self, track_id: str, ui_lang: str, cfg: TranslationConfig) -> bool:
-        """Google 번역으로 저장된 곡을 선택한 서비스로 바꿀 수 있는지"""
-        return (cfg.provider != _STOPGAP and bool(cfg.api_key(cfg.provider))
-                and (track_id, cfg.provider) not in self._upgrading
-                and lyric_cache.translation_provider(track_id, ui_lang) == _STOPGAP)
+    @staticmethod
+    def _without_mixed(lines: list[str], translations: list[str | None], ui_lang: str) -> list[str | None]:
+        """다른 줄의 번역이 섞인 줄을 비움"""
+        return [None if has_other_lines(line, trans, ui_lang) else trans
+                for line, trans in zip(lines, translations)]
+
+    def _can_upgrade(self, track_id: str, ui_lang: str, cfg: TranslationConfig, is_mixed: bool) -> bool:
+        """Google 번역으로 저장했거나 다른 줄의 번역이 섞인 곡을 선택한 서비스로 바꿀 수 있는지"""
+        if (cfg.provider == _STOPGAP or not cfg.api_key(cfg.provider)
+                or (track_id, cfg.provider) in self._upgrading):
+            return False
+        provider = lyric_cache.translation_provider(track_id, ui_lang)
+        return provider == _STOPGAP or is_mixed and provider in _MAY_BE_MIXED
 
     def _upgrade(self, track_id: str, lines: list[str], prons: list[str | None], src_lang: str,
                  ui_lang: str, cfg: TranslationConfig):

@@ -35,6 +35,10 @@ log = logging.getLogger(__name__)
 _WARM_UPS = {"netease": netease.warm_up, "lrclib": lrclib.warm_up}
 _RECHECK_SEC = 7 * 24 * 3600   # 저장된 곡에서 더 나은 가사를 찾지 못했을 때 다시 찾아보는 간격
 _DURATION_WAIT_SEC = 10        # 저장된 가사를 다시 확인할 때 곡 길이를 기다리는 시간
+_RECHECK_DELAY = 5.0   # 저장된 가사를 다시 확인하기 전에, 넘기지 않고 듣는지 지켜보는 시간 (초)
+_SKIP_SEC = 3.0        # 이보다 빨리 곡이 바뀌면 넘기는 중으로 봄
+_SKIP_WAIT_SEC = 0.5   # 이어서 넘길 때마다 검색을 미루는 시간에 더함. 계속 넘기는 동안 서버에 요청이 몰려 거절당하지 않게 함
+_MAX_SKIP_WAIT_SEC = 1.5
 _COPY_DELAY = 1.0   # 싱크 없는 가사를 찾았을 때, 같은 가사의 싱크 등록본을 찾기 전에 다른 소스를 기다리는 시간 (초)
 
 # 재검색 결과
@@ -75,6 +79,9 @@ class LyricsFetcher(QObject):
         super().__init__(parent)
         self._cfg = cfg
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lyrics")
+        self._latest: Optional[TrackInfo] = None   # 마지막으로 검색을 요청한 곡
+        self._changed_at = float("-inf")           # 그 곡으로 바뀐 시각
+        self._skips = 0                            # 이어서 빨리 넘긴 횟수
         self.prepare_next()
 
     def prepare_next(self) -> None:
@@ -87,14 +94,26 @@ class LyricsFetcher(QObject):
                 run_in_background(warm_up)
 
     def fetch_async(self, track: TrackInfo) -> None:
-        """가사를 백그라운드 스레드에서 비동기로 패치"""
-        future = self._executor.submit(self._fetch_blocking, track)
+        """재생 중인 곡의 가사를 백그라운드 스레드에서 비동기로 패치. 빨리 넘긴 곡은 검색하지 않음"""
+        if track is not self._latest:
+            now = time.monotonic()
+            self._skips = self._skips + 1 if now - self._changed_at < _SKIP_SEC else 0
+            self._latest, self._changed_at = track, now
+        wait = min(self._skips * _SKIP_WAIT_SEC, _MAX_SKIP_WAIT_SEC)
+        future = self._executor.submit(self._fetch_blocking, track, lambda: self._is_staying(track, wait))
         future.add_done_callback(lambda f: self._on_done(track.track_id(), f))
         future.add_done_callback(lambda _: self._recheck_async(track))
 
+    def _is_staying(self, track: TrackInfo, seconds: float) -> bool:
+        """seconds 동안 지켜보고, 아직 이 곡을 듣고 있는지 반환. 그사이 다음 곡으로 넘어가면 바로 끝남"""
+        deadline = time.monotonic() + seconds
+        while track is self._latest and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return track is self._latest
+
     def _recheck_async(self, track: TrackInfo) -> None:
         """저장된 가사를 보여 준 뒤, 더 나은 가사로 바꿔야 하는지 확인"""
-        run_in_background(lambda: self._recheck(track))
+        run_in_background(lambda: self._is_staying(track, _RECHECK_DELAY) and self._recheck(track))
 
     def _recheck(self, track: TrackInfo) -> None:
         """다시 확인할 때가 된 곡을 검색해, 싱크 가사를 찾았을 때만 바꿈.
@@ -165,8 +184,9 @@ class LyricsFetcher(QObject):
 
     # ------------------------------------------------------------------
 
-    def _fetch_blocking(self, track: TrackInfo) -> tuple:
-        """캐시 → 로컬 → 온라인 순서로 시도"""
+    def _fetch_blocking(self, track: TrackInfo,
+                        may_search: Callable[[], bool] = lambda: True) -> Optional[tuple]:
+        """캐시 → 로컬 → 온라인 순서로 시도. 저장된 가사가 없고 이미 넘긴 곡이면 None"""
         track_id = track.track_id()
 
         # 캐시 히트 (실패 캐시는 TTL 만료 시 None 반환해 재시도)
@@ -175,6 +195,9 @@ class LyricsFetcher(QObject):
             if cached["source"] == "none":
                 return track_id, None, None, "none"
             return track_id, cached.get("lrc_text"), cached.get("plain_text"), cached["source"]
+
+        if not may_search():
+            return None
 
         # 가사가 없다는 결과도 캐시에 저장 (10분 TTL 후 재시도 허용). 서버가 답하지 못하면 예외로 끝나 저장하지 않음
         source, result = self._search(track) or ("none", {})
@@ -377,7 +400,10 @@ class LyricsFetcher(QObject):
     def _on_done(self, track_id: str, future):
         """스레드 풀 콜백 — Qt Signal 발행 (크로스스레드 안전). 어떤 경우든 결과를 알림"""
         try:
-            _, lrc_text, plain_text, source = future.result()
+            found = future.result()
+            if found is None:
+                return   # 이미 넘긴 곡
+            _, lrc_text, plain_text, source = found
         except SourceUnavailable as e:
             self.fetch_interrupted.emit(track_id, e.retry_after)
             return

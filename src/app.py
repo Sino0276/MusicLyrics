@@ -120,6 +120,7 @@ class AppController(QObject):
         self._gsmtc.thumbnail_ready.connect(self._on_thumbnail)
         self._gsmtc.service_changed.connect(self._on_service_changed)
         self._gsmtc.media_blocked.connect(self._on_media_blocked)
+        self._gsmtc.media_ended.connect(self._on_media_ended)
         self._gsmtc.seek_failed.connect(self._on_seek_failed)
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
@@ -280,6 +281,14 @@ class AppController(QObject):
 
     def _on_media_blocked(self):
         """허용되지 않은 서비스만 재생 중 — 이전 곡의 가사를 비움"""
+        self._clear_track(tr("status_service_blocked"))
+
+    def _on_media_ended(self):
+        """플레이어를 닫음 — 마지막 곡의 가사를 비움"""
+        self._clear_track(tr("status_detecting"))
+
+    def _clear_track(self, status: str):
+        """재생 중인 곡이 없는 상태로 되돌리고 관리 창에 이유를 표시"""
         self._current_track_id = None
         self._current_track = None
         self._current_lines = []
@@ -287,7 +296,7 @@ class AppController(QObject):
         self._sync.clear()
         self._overlay.set_idle()
         self._main_window.set_service_warning(False)
-        self._main_window.clear_now_playing(tr("status_service_blocked"))
+        self._main_window.clear_now_playing(status)
 
     def _on_cache_repaired(self, count: int):
         """저장된 가사 파일이 깨져 되살렸음을 알림"""

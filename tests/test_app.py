@@ -484,6 +484,17 @@ class AppTest(AppCase):
         self.assertEqual(view.message(), "")
         self.assertEqual(self.window._now_playing.lbl_title.text(), tr("no_track"))
 
+    def test_closing_player_clears_lyrics(self):
+        """플레이어를 닫으면 오버레이를 비우고, 같은 곡을 다시 틀면 다시 표시"""
+        for _ in range(2):
+            track_id = self._play("곡").track_id()
+            self.app._on_lyrics_ready(track_id, [LrcLine(0, "줄")], "lrclib")
+            self.assertTrue(self.app._sync.has_lyrics())
+            self.app._on_media_ended()
+            self.assertFalse(self.app._sync.has_lyrics())
+            self.assertTrue(self.overlay._idle)
+            self.assertEqual(self.window._now_playing.lbl_status.text(), tr("status_detecting"))
+
     def test_style_changes_are_saved_once(self):
         """강도 막대를 끄는 동안 오버레이와 Now Playing에는 바로 적용하고 저장은 한 번만"""
         slider = self.window._page_themes._sld_strength
@@ -811,6 +822,7 @@ class WindowNotOpenedTest(AppCase):
             "서버가 답하지 않음": lambda: (
                 self._lyrics("가"), self.app._on_fetch_interrupted(self._play("라").track_id())),
             "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
+            "플레이어를 닫음": lambda: (self._lyrics("가", True), self.app._on_media_ended()),
             "구분 실패": lambda: (self.app._on_service_changed("unknown"), self._lyrics("가")),
             "트레이에서 테마 변경": lambda: (
                 setattr(self.config.overlay, "theme", PRESETS["light"]), self.app.apply_overlay_style()),

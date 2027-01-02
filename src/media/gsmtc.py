@@ -43,6 +43,7 @@ _RESTART_SEC = (2, 5, 15, 60)   # 감지가 중단됐을 때 다시 시작하기
 _MAX_FAILURES = 10        # 연달아 이만큼 읽지 못하면 Windows에 처음부터 다시 연결
 _SEEK_WAIT_SEC = 2.0      # 옮긴 위치를 플레이어가 알려 주기를 기다리는 시간
 _SEEK_NEAR_SEC = 2.0      # 요청한 위치에서 이만큼 안이면 옮겨진 것으로 봄
+_ENDED_SEC = 5.0          # 따라가던 재생이 이만큼 보이지 않으면 플레이어를 닫은 것으로 봄 (목록을 다시 읽거나 곡을 넘기는 동안은 잠깐 비기도 함)
 
 
 @dataclass
@@ -102,6 +103,7 @@ class GsmtcWorker(QObject):
     thumbnail_ready = Signal(bytes)   # PNG/JPEG bytes
     service_changed = Signal(str)     # 따라가는 서비스 (service_filter 상수)
     media_blocked = Signal()          # 허용되지 않은 재생만 남음
+    media_ended = Signal()            # 따라가던 재생이 사라짐 (플레이어를 닫음)
     seek_failed = Signal()            # 재생 위치를 옮기지 못함
 
     def __init__(self, allowed_services: Iterable[str] = DEFAULT_ALLOWED,
@@ -133,6 +135,7 @@ class GsmtcWorker(QObject):
         self._track_key: Optional[tuple] = None
         self._service: Optional[str] = None
         self._blocked = False
+        self._missing_since: Optional[float] = None   # 따라가던 재생이 보이지 않기 시작한 시각
         self._seek_task: Optional[asyncio.Task] = None
 
     # ------------------------------------------------------------------
@@ -264,6 +267,7 @@ class GsmtcWorker(QObject):
         pending = False   # 곧 판정될 세션이 있으면 전환/차단을 보류
         pending_playing = False
         blocked = False
+        present = False   # 따라가던 재생이 아직 있는지
         for watched in self._sessions:
             session = watched.session
             try:
@@ -278,8 +282,13 @@ class GsmtcWorker(QObject):
             if not props:
                 continue
             title, artist = props.title or "", props.artist or ""
-            decision, service = self._filter.decide(app_id, title, artist, playing, watched)
             is_attached = session is self._session
+            if not title and not playing:
+                pending = pending or is_attached   # 곡을 넘기는 중이거나, 플레이어를 닫아 빈 채로 남음
+                continue
+            # 목록을 다시 읽으면 같은 재생도 새 객체로 오므로 곡으로도 비교
+            present = present or is_attached or (app_id, title, artist) == self._track_key
+            decision, service = self._filter.decide(app_id, title, artist, playing, watched)
             if decision is Decision.ALLOW:
                 allowed.append(_Candidate(
                     session, props, (app_id, title, artist), service, playing))
@@ -291,15 +300,33 @@ class GsmtcWorker(QObject):
 
         best = self._pick(allowed)
         if best and (best.playing or not pending):
+            self._missing_since = None
             await self._follow(best)
         elif blocked and not pending:
-            self._detach_session()
-            self._track_key = None
-            self._service = None
+            self._stop_following()
             if not self._blocked:
                 self._blocked = True
                 self.media_blocked.emit()
+        elif self._has_ended(present):
+            self._stop_following()
+            self.media_ended.emit()
         return pending_playing
+
+    def _has_ended(self, present: bool) -> bool:
+        """따라가던 재생이 한동안 보이지 않는지"""
+        if present or self._track_key is None:
+            self._missing_since = None
+            return False
+        if self._missing_since is None:
+            self._missing_since = time.monotonic()
+        return time.monotonic() - self._missing_since >= _ENDED_SEC
+
+    def _stop_following(self):
+        """따라가던 곡을 잊음. 같은 곡이 다시 재생되면 새로 알림"""
+        self._detach_session()
+        self._track_key = None
+        self._service = None
+        self._missing_since = None
 
     def _watch(self, sessions: list):
         """지켜볼 세션을 바꿈"""
@@ -414,14 +441,14 @@ class GsmtcWorker(QObject):
         self._session_tokens = []
 
     async def _emit_track(self, props):
-        """재생 정보를 TrackInfo로 변환해 알림. 가사 검색이 늦지 않도록 썸네일은 나중에 읽음"""
-        track = TrackInfo(
-            title=props.title or "",
-            artist=props.artist or "",
-            album=props.album_title or "",
-        )
+        """재생 정보를 TrackInfo로 변환해 알림. 가사 검색이 늦지 않도록 썸네일은 나중에 읽음.
 
-        if track.is_valid():
+        같은 곡의 정보가 다시 오면(앨범 그림 등) 알려 둔 객체를 고침. 새로 만들면 늦게 온 곡 길이가 전해지지 않음
+        """
+        track = self._track or TrackInfo(title=props.title or "", artist=props.artist or "")
+        track.album = props.album_title or ""
+
+        if track.is_valid() and self._track is None:
             self._track = track
             self._fill_duration(self._timeline_end)
             self.track_changed.emit(track)

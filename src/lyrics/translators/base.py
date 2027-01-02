@@ -1,4 +1,5 @@
 """번역 서비스 공통 타입"""
+import unicodedata
 from dataclasses import dataclass
 
 # 오류 종류 — locales의 translation_error_<종류> 문구와 대응
@@ -25,3 +26,20 @@ class TranslationRequest:
     dest_lang: str       # ko / en / ja
     title: str = ""
     artist: str = ""
+
+
+# 원문 너비의 몇 배까지 그 줄의 번역으로 볼지. 영어는 한자나 가나보다 훨씬 길어짐
+_MAX_RATIO = {"en": 3.5}
+_DEFAULT_RATIO = 2.0
+_EXTRA_WIDTH = 20   # 짧은 줄은 조금만 풀어 써도 몇 배가 되므로 더해 주는 너비
+
+
+def _width(text: str) -> int:
+    """화면에서 차지하는 너비. 한글·한자·가나는 영문자의 두 배"""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text.strip())
+
+
+def has_other_lines(line: str, translation: str | None, dest_lang: str) -> bool:
+    """원문에 비해 너무 길어, 다른 줄의 번역까지 섞인 것으로 보이는지"""
+    limit = _MAX_RATIO.get(dest_lang, _DEFAULT_RATIO) * _width(line) + _EXTRA_WIDTH
+    return _width(translation or "") > limit

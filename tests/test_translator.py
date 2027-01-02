@@ -1,12 +1,15 @@
 """번역 조율 — 서비스 자동 전환, 저장, 곡을 빨리 넘길 때의 처리"""
 import threading
+import unittest
 from unittest import mock
 
 from src.config import TranslationConfig
 from src.lyrics import cache, translator as translator_module
 from src.lyrics.translator import LyricsTranslator
-from src.lyrics.translators import fallback_order
-from src.lyrics.translators.base import AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError
+from src.lyrics.translators import deepl, fallback_order
+from src.lyrics.translators.base import (
+    AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest, has_other_lines,
+)
 from tests.support import CacheCase, record, wait_until
 
 TRACK = "a::t"
@@ -214,6 +217,57 @@ class UpgradeTest(TranslatorCase):
         con.close()
         cache._con = None
         self.assertEqual([cache.translation_provider(f"a::{t}", "ko") for t in ("옛 곡", "새 곡")], ["google", None])
+
+
+    def test_replaces_mixed_lines(self):
+        """다른 줄의 번역이 섞인 채 저장된 곡은 그 줄을 비워 보여 주고 다시 번역. 키가 없으면 비우기만 함"""
+        mixed = "다른 줄의 번역까지 " * 10
+        with mock.patch.object(cache, "get_translation", return_value=[["", mixed]]):
+            for provider, keys, expected in [("deepl", {"deepl": "d"}, [None, "deepl"]), (None, {"deepl": "d"}, [None, "deepl"]),
+                                             ("claude", {"deepl": "d"}, [None]), ("deepl", {}, [None])]:
+                with self.subTest(provider=provider, keys=keys):
+                    self.assertEqual(self._play(self._make(**keys), provider)[1], expected)
+
+
+class DeeplMixedLinesTest(unittest.TestCase):
+    """DeepL이 짧은 줄의 번역에 문맥으로 보낸 다른 줄까지 넣는 문제"""
+    LINES = ["空が青い", "君と歩く", "stay with me"]
+    MIXED = "하늘이 푸르고 너와 함께 걷는 이 길에서 언제까지나 곁에 있어 줘, 그리고 다시 만나자"
+
+    def _translate(self, *answers):
+        """DeepL의 답을 차례로 흉내 내어 (번역, 보낸 요청들) 반환"""
+        bodies = []
+
+        def post(_key, body):
+            bodies.append(body)
+            return [answers[min(len(bodies) - 1, len(answers) - 1)].get(line, "번역") for line in body["text"]]
+
+        with mock.patch.object(deepl, "_post", post):
+            result = deepl.translate(TranslationRequest(self.LINES, "en", "ko"), "key")
+        return result, bodies
+
+    def test_mixed_line_is_translated_without_context(self):
+        result, bodies = self._translate({self.LINES[1]: self.MIXED}, {self.LINES[1]: "너와 걸어"})
+        self.assertEqual(result, ["번역", "너와 걸어", "번역"])
+        self.assertEqual([body["text"] for body in bodies], [self.LINES, [self.LINES[1]]])
+        self.assertIn("context", bodies[0])
+        self.assertNotIn("context", bodies[1])
+
+    def test_line_is_left_empty_when_still_mixed(self):
+        self.assertEqual(self._translate({self.LINES[1]: self.MIXED})[0], ["번역", None, "번역"])
+
+    def test_normal_song_is_requested_once(self):
+        self.assertEqual(len(self._translate({})[1]), 1)
+
+    def test_limit(self):
+        """영어는 같은 뜻이라도 훨씬 길므로 더 길게 허용"""
+        english = "The moonlight before my bed shines like frost on the ground"
+        for line, translation, lang, expected in [
+            ("空", "하늘을 올려다봐", "ko", False), ("空", None, "ko", False), ("君と歩く", self.MIXED, "ko", True),
+            ("床前明月光疑是", english, "en", False), ("床前明月光疑是", english * 3, "en", True),
+        ]:
+            with self.subTest(translation=translation):
+                self.assertEqual(has_other_lines(line, translation, lang), expected)
 
 
 class SharedLyricsTest(TranslatorCase):

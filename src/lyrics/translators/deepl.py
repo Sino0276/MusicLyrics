@@ -3,7 +3,7 @@ import requests
 
 from src.lyrics.language import detect_script
 from src.lyrics.translators.base import (
-    AUTH, BUSY, NO_KEY, QUOTA, TranslationError, TranslationRequest,
+    AUTH, BUSY, NO_KEY, QUOTA, TranslationError, TranslationRequest, has_other_lines,
 )
 
 _TARGETS = {"ko": "KO", "en": "EN-US", "ja": "JA"}
@@ -55,19 +55,39 @@ def _post(api_key: str, body: dict) -> list[str]:
 
 
 def translate(request: TranslationRequest, api_key: str) -> list[str | None]:
-    """가사 번역. 곡 전체를 문맥으로 함께 보내 줄 단위 오역을 줄임"""
+    """가사 번역. 곡 전체를 문맥으로 함께 보내 줄 단위 오역을 줄임.
+
+    DeepL은 짧은 줄의 번역에 문맥의 다른 줄까지 넣기도 하므로, 그런 줄은 문맥 없이 다시 번역한다.
+    """
     if not api_key:
         raise TranslationError(NO_KEY)
     results: list[str | None] = [None] * len(request.lines)
-    context = "\n".join(request.lines)
-    for source, indices in _group_by_language(request).items():
+    groups = _group_by_language(request)
+    _translate_groups(request, api_key, groups, results, "\n".join(request.lines))
+
+    def _mixed(indices: list[int]) -> list[int]:
+        return [i for i in indices if has_other_lines(request.lines[i], results[i], request.dest_lang)]
+
+    mixed = {source: _mixed(indices) for source, indices in groups.items()}
+    _translate_groups(request, api_key, mixed, results)
+    for indices in mixed.values():
+        for i in _mixed(indices):
+            results[i] = None   # 다른 줄의 번역을 보여 주는 것보다 비워 두는 편이 나음
+    return results
+
+
+def _translate_groups(request: TranslationRequest, api_key: str, groups: dict[str | None, list[int]],
+                      results: list[str | None], context: str = "") -> None:
+    """언어별로 나눈 줄을 번역해 results의 같은 자리에 넣음"""
+    for source, indices in groups.items():
         for start in range(0, len(indices), _MAX_TEXTS):
             chunk = indices[start:start + _MAX_TEXTS]
             body = {
                 "text": [request.lines[i] for i in chunk],
                 "target_lang": _TARGETS[request.dest_lang],
-                "context": context,
             }
+            if context:
+                body["context"] = context
             if source:
                 body["source_lang"] = source
             translated = _post(api_key, body)
@@ -75,4 +95,3 @@ def translate(request: TranslationRequest, api_key: str) -> list[str | None]:
                 raise TranslationError(BUSY, "line count mismatch")
             for i, text in zip(chunk, translated):
                 results[i] = text
-    return results

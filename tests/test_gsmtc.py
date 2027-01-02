@@ -486,6 +486,81 @@ class ReadingTest(GsmtcCase):
         self.assertLessEqual(len(self.session._handlers), 2)   # 지켜보기와 따라가기
 
 
+class ClosedPlayerTest(GsmtcCase):
+    """플레이어를 닫아도 마지막 곡의 가사가 남던 문제"""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(gsmtc, "_ENDED_SEC", .2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.worker, self.log = GsmtcWorker(), []
+        self.worker.track_changed.connect(lambda t: self.log.append(t.title), Qt.DirectConnection)
+        self.worker.media_ended.connect(lambda: self.log.append("끝"), Qt.DirectConnection)
+        self.worker.media_blocked.connect(lambda: self.log.append("차단"), Qt.DirectConnection)
+        self.session = FakeSession("곡")
+        self._refresh(self.session)
+        self.assertEqual(self.log, ["곡"])
+
+    def _refresh(self, *sessions, seconds=0.0):
+        """이 세션들만 있는 상태로 seconds 동안 판정을 되풀이"""
+        deadline = time.monotonic() + seconds
+        while True:
+            self.worker._sessions_dirty = True
+            asyncio.run(self.worker._refresh(SimpleNamespace(
+                get_sessions=lambda: list(sessions), get_current_session=lambda: None)))
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(.05)
+
+    def test_closed(self):
+        """사라지거나 제목 없이 남으면 한 번만 알리고, 같은 곡을 다시 틀면 새로 알림"""
+        other = FakeSession("영상", PAUSED, app_id="Unknown.App")
+        for name, left in [("사라짐", []), ("멈춘 다른 재생만 남음", [other]), ("제목 없이 남음", None)]:
+            with self.subTest(name):
+                self.log.clear()
+                if left is None:
+                    self.session.title, self.session.status = "", PAUSED
+                    left = [self.session]
+                self._refresh(*left, seconds=.5)
+                self.assertEqual(self.log, ["끝"])
+                self.session = FakeSession("곡")
+                self._refresh(self.session)
+                self.assertEqual(self.log, ["끝", "곡"])
+
+    def test_not_closed(self):
+        """일시정지했거나, 잠깐 비었거나, 목록을 다시 읽어 객체만 바뀐 것은 닫은 것이 아님"""
+        self.session.status = PAUSED
+        self._refresh(self.session, seconds=.4)
+        for _ in range(3):
+            self._refresh()
+            time.sleep(.1)
+            self._refresh(FakeSession("곡", PAUSED))
+        self.assertEqual(self.log, ["곡"])
+
+
+class LateDurationTest(GsmtcCase):
+    def test_length_after_second_notice(self):
+        """곡 정보가 한 번 더 온 뒤에 길이가 오면, 처음 알린 객체에 채워지지 않던 문제"""
+        for second_notice_first in (True, False):
+            with self.subTest(second_notice_first=second_notice_first):
+                worker, tracks, session = GsmtcWorker(), [], FakeSession("곡", end=0.0)
+                worker.track_changed.connect(tracks.append, Qt.DirectConnection)
+
+                def length():
+                    session.end, session.updated = 150.0, now()
+                    worker._fetch_timeline(session)
+
+                def notice():
+                    session.on_properties_changed(session, None)
+                    asyncio.run(worker._refresh(manager(session)))
+
+                asyncio.run(worker._refresh(manager(session)))
+                for step in (notice, length) if second_notice_first else (length, notice):
+                    step()
+                self.assertEqual([t.duration for t in tracks], [150.0])
+
+
 class DetectionSpeedTest(GsmtcCase):
     def test_track_change_is_detected_quickly(self):
         """곡 변경 이벤트나 창 제목 변경 뒤 곧바로 알림 (주기 0.5초를 기다리지 않음)"""
