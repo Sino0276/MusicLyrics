@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLay
 from src.config import AppConfig, ThemeConfig
 from src.i18n import tr, I18n
 from src.media.base import PlaybackControls, RepeatMode, TrackInfo
+from src.media.service_filter import OTHER, YOUTUBE
 from src.ui import theme
 from src.ui.help_page import HelpPage
 from src.ui.library import LibraryPage
@@ -40,6 +41,7 @@ class MainWindow(QMainWindow):
         self._now_playing = NowPlayingPage(self.lyrics_view)
         self._track: TrackInfo | None = None   # 표시 중인 곡
         self._status = tr("status_detecting")
+        self._blocked_service = ""   # 꺼 둔 서비스라 가사를 표시하지 않는 중이면 그 서비스
         self._flash_timer = QTimer(self)   # 잠시 보여 준 안내를 원래 상태로 되돌림
         self._flash_timer.setSingleShot(True)
         self._flash_timer.setInterval(_FLASH_MS)
@@ -190,7 +192,7 @@ class MainWindow(QMainWindow):
         self._now_playing.retranslate()
         self._undo_bar.retranslate()
         if not self._track:
-            self._status = tr("status_detecting")
+            self._status = self._idle_status()
             self._show_track()
 
         # 페이지 스택 재빌드 (현재 페이지 기억 후 복원)
@@ -295,9 +297,22 @@ class MainWindow(QMainWindow):
         """새 곡을 표시. 그림은 나중에 따로 도착하며, 없는 곡도 있으므로 이전 곡의 그림을 지움"""
         self._set_track(track, tr("status_fetching"))
 
-    def clear_now_playing(self, status: str):
-        """표시할 곡이 없을 때 곡 정보를 비우고 사유 표시"""
-        self._set_track(None, status)
+    def clear_now_playing(self, blocked_service: str = ""):
+        """표시할 곡이 없을 때 곡 정보를 비움. 꺼 둔 서비스에서 재생 중이면 이유를 표시"""
+        self._blocked_service = blocked_service
+        self._set_track(None, self._idle_status())
+
+    def _idle_status(self) -> str:
+        """곡이 없을 때의 안내. 유튜브와 기타는 웹 플레이어를 잘못 본 것일 수 있어 해결 방법도 표시"""
+        service = self._blocked_service
+        if not service:
+            return tr("status_detecting")
+        kind = f"_{service}" if service in (YOUTUBE, OTHER) else ""
+        return tr(f"status_blocked{kind}", service=tr(f"service_{service}"))
+
+    def show_page(self, page_id: str):
+        """다른 화면으로 이동"""
+        self._switch_page(page_id)
 
     def _set_track(self, track: TrackInfo | None, status: str):
         self._track, self._status = track, status
@@ -315,8 +330,9 @@ class MainWindow(QMainWindow):
         artist = self._track.artist if self._track else ""
         self._now_playing.show_track(title, artist, playing=self._track is not None)
         self._now_playing.lbl_status.setText(self._status)
-        # 곡이 없을 때는 이유가 따로 있을 때만 덧붙임 (허용되지 않은 서비스 등)
-        reason = "" if self._track or self._status == tr("status_detecting") else self._status
+        # 곡이 없을 때는 이유가 따로 있을 때만 덧붙임. 좁은 자리이므로 짧게
+        blocked = "" if self._track else self._blocked_service
+        reason = tr("blocked_brief", service=tr(f"service_{blocked}")) if blocked else ""
         self._sidebar.mini_player.show_text(title, artist or reason)
 
     def _album_arts(self) -> tuple:

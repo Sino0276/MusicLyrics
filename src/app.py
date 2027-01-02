@@ -59,6 +59,7 @@ class AppController(QObject):
         self._current_track_id: str | None = None
         self._current_track = None  # 재검색용 TrackInfo 보관
         self._current_lines: list[str] = []  # 재번역용 현재 가사
+        self._blocked_service = ""   # 꺼 둔 서비스라 가사를 표시하지 않는 중이면 그 서비스
         self._search_skipped = False   # 가사를 볼 곳이 없어 이 곡의 검색을 미뤘는지
         self._next_prepared = False  # 다음 곡 검색 준비를 곡마다 한 번만 하기 위함
         self._unknown_notified = False  # 구분 실패 알림을 곡마다 반복하지 않기 위함
@@ -103,6 +104,8 @@ class AppController(QObject):
         # 서버가 답하지 못한 곡을 잠시 뒤 다시 검색
         self._is_playing = True
         self._repeat = RepeatMode.OFF   # 지금의 반복 상태. 플레이어에서 바꿔도 따라감
+        self._repeat_asked: RepeatMode | None = None   # 트레이에서 바꾼 반복 상태. 바뀌면 오버레이에 알림
+        self._controls = PlaybackControls()   # 플레이어가 받아 주는 조작
         self._retries = 0   # 이 곡을 다시 찾은 횟수
         self._retry_timer = QTimer()
         self._retry_timer.setSingleShot(True)
@@ -202,6 +205,7 @@ class AppController(QObject):
         self._current_track_id = track_id
         self._current_track = track
         self._current_lines = []
+        self._blocked_service = ""
         self._next_prepared = False
         self._stop_retrying()
         self._sync.clear()
@@ -304,24 +308,33 @@ class AppController(QObject):
             # 다시 구분되기 시작했으므로 다음 실패는 새로 알림
             self._unknown_notified = False
 
-    def _on_media_blocked(self):
-        """허용되지 않은 서비스만 재생 중 — 이전 곡의 가사를 비움"""
-        self._clear_track(tr("status_service_blocked"))
+    def _on_media_blocked(self, service: str):
+        """허용되지 않은 서비스만 재생 중 — 이전 곡의 가사를 비우고 이유를 표시"""
+        self._clear_track(service)
+
+    def blocked_service(self) -> str:
+        """재생 중이지만 꺼 둔 서비스라 가사를 표시하지 않으면 그 서비스, 아니면 빈 문자열"""
+        return self._blocked_service
+
+    def show_blocked_reason(self):
+        """트레이 — 가사를 표시하지 않는 이유와 해결 방법이 있는 재생 중 화면을 엶"""
+        self._main_window.open(page="now_playing")
 
     def _on_media_ended(self):
         """플레이어를 닫음 — 마지막 곡의 가사를 비움"""
-        self._clear_track(tr("status_detecting"))
+        self._clear_track()
 
-    def _clear_track(self, status: str):
-        """재생 중인 곡이 없는 상태로 되돌리고 관리 창에 이유를 표시"""
+    def _clear_track(self, blocked_service: str = ""):
+        """재생 중인 곡이 없는 상태로 되돌림. 꺼 둔 서비스 때문이면 관리 창과 트레이에 이유를 표시"""
         self._current_track_id = None
         self._current_track = None
         self._current_lines = []
+        self._blocked_service = blocked_service
         self._stop_retrying()
         self._sync.clear()
         self._overlay.set_idle()
         self._main_window.set_service_warning(False)
-        self._main_window.clear_now_playing(status)
+        self._main_window.clear_now_playing(blocked_service)
 
     def _on_cache_repaired(self, count: int):
         """저장된 가사 파일이 깨져 되살렸음을 알림"""
@@ -680,6 +693,7 @@ class AppController(QObject):
         self._flash("seek_unavailable")
 
     def _on_controls_changed(self, controls: PlaybackControls):
+        self._controls = controls
         self._main_window.set_controls(controls)
 
     def _on_command_failed(self):
@@ -689,6 +703,8 @@ class AppController(QObject):
     def _on_repeat_failed(self):
         """한 곡 반복을 켰지만 처음으로 옮기지 못해 다음 곡으로 넘어감"""
         self._flash("repeat_failed")
+        if not self._are_lyrics_shown():   # 켜 둔 것이 왜 안 되는지 알 수 없으므로
+            self._tray.notify(tr("repeat_failed"))
 
     def _flash(self, key: str):
         """재생 조작의 결과를 재생 중 화면과 오버레이에 잠시 표시"""
@@ -711,14 +727,23 @@ class AppController(QObject):
 
     def toggle_repeat_one(self):
         """트레이 — 한 곡 반복을 켜거나 끔"""
-        self.set_repeat(RepeatMode.OFF if self.is_repeating_one() else RepeatMode.ONE)
+        self._repeat_asked = RepeatMode.OFF if self.is_repeating_one() else RepeatMode.ONE
+        self.set_repeat(self._repeat_asked)
+
+    def can_toggle_repeat_one(self) -> bool:
+        """트레이에서 한 곡 반복을 바꿀 수 있는지. 켜 둔 것은 언제든 끌 수 있음"""
+        return self.is_repeating_one() or self.has_track() and self._controls.repeat
 
     def is_repeating_one(self) -> bool:
         return self._repeat is RepeatMode.ONE
 
     def _on_repeat_changed(self, mode: RepeatMode):
+        changed = mode is not self._repeat
         self._repeat = mode
         self._main_window.set_repeat(mode)
+        asked, self._repeat_asked = self._repeat_asked, None
+        if changed and mode is asked:   # 메뉴는 이미 닫혔으므로 결과를 보여 줌
+            self._overlay.flash_message(tr(f"repeat_{mode.value}"))
 
     def sync_to_line(self, index: int, ago: float = 0.0):
         """재생 중 화면에서 줄을 두 번 눌렀을 때 — 처음 누른 순간(ago초 전)에 그 줄이 시작하도록 맞춤"""
@@ -816,10 +841,21 @@ class AppController(QObject):
     def delete_cache_entry(self, track_id: str):
         """특정 트랙 캐시 항목 삭제"""
         try:
+            saved = lyric_cache.read(track_id)
             lyric_cache.delete(track_id)
         except lyric_cache.ERRORS as e:
             _logger.warning("저장된 가사를 지우지 못함: %s", log.describe(e))
             self._main_window.refresh_library(tr("lib_storage_failed"))
+            return
+        if saved and saved["chosen"]:   # 자동으로 찾은 가사는 같은 것을 다시 찾으므로 맞춰 둔 싱크를 남김
+            self._forget_offset(track_id)
+
+    def clear_saved_lyrics(self):
+        """저장된 가사와 번역을 모두 지움. 직접 고른 가사에 맞춘 싱크도 지움"""
+        chosen = [entry["track_id"] for entry in lyric_cache.list_all() if entry["chosen"]]
+        lyric_cache.clear_all()
+        for track_id in chosen:
+            self._forget_offset(track_id)
 
     def force_refetch_track(self, track_id: str):
         """가사를 다시 검색 (재생 중이 아닌 곡 포함). 새 가사를 찾을 때까지 기존 가사를 유지"""

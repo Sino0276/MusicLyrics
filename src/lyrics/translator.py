@@ -125,9 +125,13 @@ class LyricsTranslator(QObject):
         """다시 번역. 이미 번역이 있으면 다른 서비스로 바꾸지 않고, 실패하면 기존 번역을 유지"""
         try:
             # 사용자가 직접 요청했으므로 최근 오류 때문에 건너뛰지 않음
-            self._recent_errors.pop((cfg.provider, cfg.api_key(cfg.provider)), None)
             has_saved = self._load_saved(track_id, lines, ui_lang) is not None
             providers = [cfg.provider] if has_saved else fallback_order(cfg.provider)
+            for provider in providers:
+                recent = (provider, cfg.api_key(provider))
+                # 대신 쓰는 서비스는 키가 틀렸거나 한도를 다 썼으면 그대로 건너뜀
+                if provider == cfg.provider or self._recent_errors.get(recent, ("",))[0] in (BUSY, LIMITED):
+                    self._recent_errors.pop(recent, None)
             prons = pronounce_lines(lines, src_lang, ui_lang)
             provider = self._translate_online(
                 track_id, lines, prons, src_lang, ui_lang, cfg, providers)

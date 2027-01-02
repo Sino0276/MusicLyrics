@@ -157,6 +157,7 @@ class WelcomeDialog(FormDialog):
                 card.add_row(tr(f"service_{service}"), toggle)
             cards.addWidget(card)
         column.addLayout(cards)
+        column.addWidget(note(tr("welcome_listen_web")))
 
     def _build_move(self, column: QVBoxLayout):
         """오버레이가 있는 자리, 옮겼는지, 잠겨 있는지"""

@@ -133,7 +133,7 @@ class GsmtcWorker(QObject):
     playback_changed = Signal(bool)   # is_playing
     thumbnail_ready = Signal(bytes)   # PNG/JPEG bytes
     service_changed = Signal(str)     # 따라가는 서비스 (service_filter 상수)
-    media_blocked = Signal()          # 허용되지 않은 재생만 남음
+    media_blocked = Signal(str)       # 허용되지 않은 재생만 남음. 판별한 서비스
     media_ended = Signal()            # 따라가던 재생이 사라짐 (플레이어를 닫음)
     seek_failed = Signal()            # 재생 위치를 옮기지 못함
     controls_changed = Signal(object) # 플레이어가 받아 주는 조작 (PlaybackControls)
@@ -171,7 +171,8 @@ class GsmtcWorker(QObject):
         self._props_dirty = False
         self._track_key: Optional[tuple] = None
         self._service: Optional[str] = None
-        self._blocked = False
+        self._blocked = ""          # 차단됐다고 알린 서비스
+        self._blocked_at = 0.0      # 차단된 재생이 마지막으로 있던 시각
         self._missing_since: Optional[float] = None   # 따라가던 재생이 보이지 않기 시작한 시각
         self._seek_task: Optional[asyncio.Task] = None
         self._tasks: set[asyncio.Task] = set()   # 진행 중인 조작. 참조가 없으면 도중에 사라질 수 있음
@@ -333,7 +334,8 @@ class GsmtcWorker(QObject):
         allowed: list[_Candidate] = []
         pending = False   # 곧 판정될 세션이 있으면 전환/차단을 보류
         pending_playing = False
-        blocked = False
+        blocked = ""          # 차단된 재생의 서비스
+        blocked_here = False  # 따라가던 플레이어의 재생이 차단됐는지
         present = False   # 따라가던 재생이 아직 있는지
         for watched in self._sessions:
             session = watched.session
@@ -367,25 +369,30 @@ class GsmtcWorker(QObject):
                 pending = pending or playing or is_attached
                 pending_playing = pending_playing or playing
             elif playing or is_attached:
-                blocked = True
+                if playing or not blocked:   # 이유를 알릴 때는 재생 중인 것이 먼저
+                    blocked = service
+                blocked_here = blocked_here or is_attached or bool(self._track_key) and app_id == self._track_key[0]
 
         best = self._pick(allowed)
-        if best and (best.playing or not pending) and (blocked or not self._is_changing(best, present)):
+        changing = not blocked_here and self._is_changing(best, present)
+        if best and (best.playing or not pending) and not changing:
             self._missing_since = None
             await self._follow(best)
-        elif blocked and not pending:
+        elif blocked and not pending and not changing:
             self._stop_following()
-            if not self._blocked:
-                self._blocked = True
-                self.media_blocked.emit()
-        elif self._has_ended(present):
+            self._blocked_at = time.monotonic()
+            if blocked != self._blocked:
+                self._blocked = blocked
+                self.media_blocked.emit(blocked)
+        elif self._has_ended(present) or self._blocked and time.monotonic() - self._blocked_at >= _ENDED_SEC:
             self._stop_following()
+            self._blocked = ""   # 꺼 둔 서비스의 재생이 끝났으면 이유도 지움
             self.media_ended.emit()
         return pending_playing
 
-    def _is_changing(self, best: _Candidate, present: bool) -> bool:
+    def _is_changing(self, best: Optional[_Candidate], present: bool) -> bool:
         """따라가던 재생이 곡을 넘기느라 잠깐 사라졌는지 (크롬은 0.3초쯤). best는 그동안 고를 수 있는 세션"""
-        if best.playing or present or self._track_key is None or best.key[0] == self._track_key[0]:
+        if present or self._track_key is None or best and (best.playing or best.key[0] == self._track_key[0]):
             return False
         return not self._has_ended(present, _CHANGING_SEC)
 
@@ -444,7 +451,7 @@ class GsmtcWorker(QObject):
 
     async def _follow(self, cand):
         """선택한 세션에 연결하고, 곡이 바뀌었으면 알림"""
-        self._blocked = False
+        self._blocked = ""
         new_track = cand.key != self._track_key
         if new_track and self._track and cand.session is self._session and self._is_renamed(cand):
             return

@@ -65,6 +65,7 @@ class SystemTray(QSystemTrayIcon):
         """트레이 컨텍스트 메뉴 생성 (언어나 단축키 변경 시 재호출)"""
         ctrl, keys = self._ctrl, self._hotkeys
         menu = PopupMenu()
+        self._act_blocked = menu.add("help", "", ctrl.show_blocked_reason)   # 꺼 둔 서비스에서 재생 중일 때만 표시
         self._act_overlay = menu.add_toggle(
             "overlay", tr("show_overlay"), self._toggle_overlay, display_name(keys.toggle_overlay))
         self._act_lock = menu.add_toggle(
@@ -86,6 +87,7 @@ class SystemTray(QSystemTrayIcon):
         menu.add("quit", tr("tray_quit"), ctrl.quit)
         self._fill_themes()
         self._show_update_action()
+        self._show_blocked_reason()
         menu.aboutToShow.connect(self._refresh)
         self.setContextMenu(menu)
         self._menu = menu   # setContextMenu는 메뉴를 소유하지 않음
@@ -98,6 +100,14 @@ class SystemTray(QSystemTrayIcon):
         self._fill_themes()
         self._update_track_actions()
         self._show_update_action()
+        self._show_blocked_reason()
+
+    def _show_blocked_reason(self):
+        """재생 중인데 가사를 표시하지 않으면 이유를 맨 위에 표시. 누르면 해결 방법이 있는 관리 창을 엶"""
+        service = self._ctrl.blocked_service()
+        self._act_blocked.setVisible(bool(service))
+        if service:
+            self._act_blocked.setText(tr("blocked_brief", service=tr(f"service_{service}")))
 
     def _show_update_action(self):
         """새 버전이 있으면 업데이트 항목을 표시"""
@@ -129,8 +139,8 @@ class SystemTray(QSystemTrayIcon):
         """메뉴를 열 때 재생 중인 곡이 있는지 반영"""
         for action in self._track_actions:
             action.setEnabled(self._ctrl.has_track())
-        # 곡이 없을 때 켜면 어느 플레이어의 반복인지 알 수 없음. 켜 둔 것은 언제든 끌 수 있음
-        self._act_repeat.setEnabled(self._ctrl.has_track() or self._ctrl.is_repeating_one())
+        # 곡이 없거나 플레이어가 지원하지 않으면 켤 수 없음
+        self._act_repeat.setEnabled(self._ctrl.can_toggle_repeat_one())
 
     def notify(self, message: str, on_click: Callable[[], None] | None = None, is_problem: bool = True):
         """트레이 알림 표시. 누르면 on_click을 실행"""

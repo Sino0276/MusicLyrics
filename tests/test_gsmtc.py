@@ -108,7 +108,7 @@ class SessionChoiceTest(GsmtcCase):
         worker, log = GsmtcWorker(), []
         worker._filter = ServiceFilter(sf.DEFAULT_ALLOWED, lambda _app: browser_windows(windows))
         worker.track_changed.connect(lambda t: log.append(t.title))
-        worker.media_blocked.connect(lambda: log.append("차단"))
+        worker.media_blocked.connect(lambda _: log.append("차단"))
         worker.service_changed.connect(log.append)
 
         def refresh():
@@ -809,7 +809,7 @@ class ClosedPlayerTest(GsmtcCase):
         self.worker, self.log = GsmtcWorker(), []
         self.worker.track_changed.connect(lambda t: self.log.append(t.title), Qt.DirectConnection)
         self.worker.media_ended.connect(lambda: self.log.append("끝"), Qt.DirectConnection)
-        self.worker.media_blocked.connect(lambda: self.log.append("차단"), Qt.DirectConnection)
+        self.worker.media_blocked.connect(lambda _: self.log.append("차단"), Qt.DirectConnection)
         self.session = FakeSession("곡")
         self._refresh(self.session)
         self.assertEqual(self.log, ["곡"])
@@ -875,6 +875,35 @@ class ClosedPlayerTest(GsmtcCase):
         with mock.patch.object(gsmtc, "_CHANGING_SEC", .1):
             self._refresh(other, seconds=.3)
         self.assertEqual(self.log[4:], ["멈춰 둔 곡"])
+
+    def test_blocked_video_of_other_app_while_skipping(self):
+        """꺼 둔 서비스의 영상이 함께 재생 중이면, 곡을 넘길 때 멈춰 둔 곡이나 빈 화면이 잠깐 나왔음"""
+        video, paused = FakeSession("영상", app_id="Unknown.App"), FakeSession("멈춰 둔 곡", PAUSED, app_id="SpotifyAB.2")
+        for name, others in (("멈춘 곡도 있음", (video, paused)), ("영상만 있음", (video,))):
+            with self.subTest(name):
+                self.log.clear()
+                self._refresh(*others, seconds=.1)
+                self._refresh(*others, FakeSession(name))
+                self.assertEqual(self.log, [name])
+        # 듣던 플레이어에서 꺼 둔 것을 재생하면 기다리지 않고 바로 비움
+        self._refresh(FakeSession("영상", app_id="Unknown.App"), self.session)
+        with mock.patch.object(self.worker._filter, "decide", return_value=(sf.Decision.BLOCK, sf.YOUTUBE)):
+            self._refresh(self.session)
+        self.assertEqual(self.log[-1], "차단")
+
+    def test_reason_of_blocked_media(self):
+        """판별한 서비스를 함께 알리고, 이유가 바뀌면 다시 알리고, 재생이 끝나면 지움"""
+        reasons = []
+        self.worker.media_blocked.connect(reasons.append, Qt.DirectConnection)
+        video = FakeSession("영상", app_id="Unknown.App")
+        with mock.patch.object(gsmtc, "_CHANGING_SEC", 0):
+            for service in (sf.OTHER, sf.OTHER, sf.YOUTUBE):
+                with mock.patch.object(self.worker._filter, "decide", return_value=(sf.Decision.BLOCK, service)):
+                    self._refresh(video)
+            self.assertEqual(reasons, [sf.OTHER, sf.YOUTUBE])
+            self.log.clear()
+            self._refresh(seconds=.4)
+            self.assertEqual(self.log, ["끝"])
 
     def test_playing_song_of_other_app_is_followed_at_once(self):
         """다른 앱이 재생 중이면 기다리지 않고 바로 옮김"""

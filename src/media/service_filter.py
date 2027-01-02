@@ -348,9 +348,12 @@ class ServiceFilter:
         """
         last = self._last_played.get(key[0])
         shows_youtube = any("youtube" in w.title and "youtube music" not in w.title for w in windows)
+        is_same_song = last is not None and last.key == key
         service = None
-        if last and self._clock() - last.at < _BREAK_SEC and (
-                last.key == key or last.service == YOUTUBE or not shows_youtube):
+        if is_same_song and last.service != YOUTUBE:
+            service = last.service   # 탭을 가려 둔 채 오래 멈췄다가 다시 들어도 그대로
+        elif last and self._clock() - last.at < _BREAK_SEC and (
+                is_same_song or last.service == YOUTUBE or not shows_youtube):
             service = last.service
         elif not shows_youtube:
             service = _music_site(windows)

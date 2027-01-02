@@ -247,7 +247,7 @@ class LibraryPage(QWidget):
         if dialogs.confirm(self, tr("lib_clear_title"), tr("lib_confirm_clear", n=count), tr("lib_clear_accept"),
                            tr("lib_confirm_clear_details"), danger=True):
             self.show_message("")
-            self._use_storage(lyric_cache.clear_all)
+            self._use_storage(self._ctrl.clear_saved_lyrics if self._ctrl else lyric_cache.clear_all)
             self.refresh()
 
     def _on_clear_failed(self, count: int):

@@ -194,6 +194,16 @@ class RetranslateTest(TranslatorCase):
         self.assertEqual(self._retranslate(self._make(deepl="d")), [("done", "google")])
         self.assertEqual(self._saved(), "google")
 
+    def test_resting_services_are_asked_again(self):
+        """대신 쓰는 서비스가 잠시 쉬는 중이어도 직접 요청하면 물어봄. 키 문제는 다시 물어도 같음"""
+        for kind, called in ((BUSY, True), (LIMITED, True), (QUOTA, False), (AUTH, False)):
+            with self.subTest(kind):
+                cache.clear_all()
+                self.calls.clear()
+                translator = self._make(claude="c")
+                translator._recent_errors[("claude", "c")] = (kind, float("inf"))
+                self.assertEqual(self._retranslate(translator), [("done", "claude" if called else "google")])
+
     def test_not_needed(self):
         self.assertFalse(self._make(deepl="d").retranslate_async(TRACK, ["한국어 가사"], "ko"))
         self.assertEqual(self.calls, [])

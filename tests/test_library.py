@@ -15,6 +15,7 @@ class LibraryTest(CacheCase):
         super().setUp()
         self.ctrl = mock.Mock()
         self.ctrl.delete_cache_entry.side_effect = cache.delete
+        self.ctrl.clear_saved_lyrics.side_effect = cache.clear_all
         self.page = LibraryPage(controller=self.ctrl)
         self.page.resize(760, 460)
         self.page.show()

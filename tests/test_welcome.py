@@ -133,7 +133,7 @@ class WelcomeTest(AppCase):
     def test_blocked_media_keeps_sample(self):
         """옮겨 보는 동안 허용하지 않은 영상이 재생되어도 오버레이가 사라지지 않음"""
         self._next()
-        self.app._on_media_blocked()
+        self.app._on_media_blocked("youtube")
         self.assertFalse(self.overlay._idle)
         self._next()
         self.assertTrue(self.overlay._idle)

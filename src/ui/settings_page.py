@@ -250,10 +250,11 @@ class SettingsPage(CategoryView):
     def _build_services(self) -> list[SectionCard]:
         """가사를 표시할 서비스와 구분 실패 경고"""
         card = SectionCard(tr("section_services"))
+        hints = {"youtube_music": "service_youtube_music_hint", "apple_music": "service_web_hint", "flo": "service_web_hint"}
         self._chk_services = {
             service: self._add_toggle(card, tr(f"service_{service}"), service in self._cfg.allowed_services,
                                       self._on_services_changed,
-                                      tr("service_youtube_music_hint") if service == "youtube_music" else "")
+                                      tr(hints[service]) if service in hints else "")
             for service in SERVICES}
         card.add_note(note(tr("services_hint")))
         self._lbl_service_warning = text_style(note(tr("service_unknown_notice")), "warning", 12)

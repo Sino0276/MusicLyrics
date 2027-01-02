@@ -50,11 +50,13 @@ class MainWindowHost:
                 self._call(method, args)
         return self._window
 
-    def open(self, place: Place | None = None):
-        """창을 표시하고 맨 앞으로 가져옴. place가 있으면 그 설정이 있는 화면을 보여 줌"""
+    def open(self, place: Place | None = None, page: str = ""):
+        """창을 표시하고 맨 앞으로 가져옴. place가 있으면 그 설정이 있는 화면을, page가 있으면 그 화면을 보여 줌"""
         window = self.window()
         if place:
             window.show_place(place)
+        elif page:
+            window.show_page(page)
         window.show_restored()
         window.raise_()
         window.activateWindow()
@@ -64,8 +66,8 @@ class MainWindowHost:
     def update_now_playing(self, track: TrackInfo):
         self._keep("update_now_playing", track, replaces=_TRACK)
 
-    def clear_now_playing(self, status: str):
-        self._keep("clear_now_playing", status, replaces=_TRACK)
+    def clear_now_playing(self, blocked_service: str = ""):
+        self._keep("clear_now_playing", blocked_service, replaces=_TRACK)
 
     def set_status(self, message: str, after_flash: bool = False):
         self._keep("set_status", message, after_flash)

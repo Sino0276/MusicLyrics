@@ -74,6 +74,7 @@ class RaceTest(unittest.TestCase):
             ("가수를 확인하지 못한 한국어 가사로는 바꾸지 않음",
              (plans[0], ("b", .1, result(OTHER, False))), {}, "a", 0, .5),
             ("한글 제목이 아니면 기다리지 않음", plans, {"title": "Love"}, "a", 0, .2),
+            ("한글은 번역한 제목", plans, {"title": "もう少しだけ (조금만 더)"}, "a", 0, .2),
             ("커버는 원곡의 언어로 부르기도 함", plans, {"title": "사랑 / 누구 cover"}, "a", 0, .2),
         ))
 

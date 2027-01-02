@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from src.app import AppController
 from src.config import AppConfig, SavedTheme, ThemeConfig
-from src.i18n import tr
+from src.i18n import I18n, tr
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
 from src.media.base import PlaybackControls, RepeatMode, TrackInfo
@@ -447,6 +447,76 @@ class AppTest(AppCase):
         self.app._on_repeat_changed(RepeatMode.OFF)
         self.assertFalse(bar.btn_repeat.isEnabled())
 
+    def test_repeat_from_tray(self):
+        """지원하지 않는 플레이어에서는 켤 수 없고, 바뀌면 오버레이에 한 번만 표시"""
+        tray = self.app._tray
+        self._play("곡")
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=0.0))
+        for controls, enabled in ((PlaybackControls(toggle=True), False), (PlaybackControls(repeat=True), True)):
+            self.app._on_controls_changed(controls)
+            tray._refresh()
+            self.assertEqual(tray._act_repeat.isEnabled(), enabled)
+        with mock.patch.object(self.overlay, "flash_message") as flash:
+            self.app._on_repeat_changed(RepeatMode.ONE)   # 재생 중 화면이나 플레이어에서 바꾼 것
+            self.app._on_repeat_changed(RepeatMode.OFF)
+            flash.assert_not_called()
+            for mode in (RepeatMode.ONE, RepeatMode.OFF):
+                tray._act_repeat.trigger()
+                self.app._on_repeat_changed(mode)
+                self.app._on_repeat_changed(mode)   # 곡이 바뀔 때마다 다시 알려 옴
+                flash.assert_called_once_with(tr(f"repeat_{mode.value}"))
+                flash.reset_mock()
+
+    def test_repeat_failure_without_lyrics(self):
+        """오버레이도 관리 창도 보이지 않으면 트레이로 알림"""
+        with mock.patch.object(self.app._tray, "notify") as notify:
+            self.overlay.show()
+            self.app._on_repeat_failed()
+            notify.assert_not_called()
+            self.overlay.hide()
+            self.app._on_repeat_failed()
+            notify.assert_called_once_with(tr("repeat_failed"))
+
+    def test_reason_of_blocked_media(self):
+        """꺼 둔 서비스라 표시하지 않으면 관리 창과 트레이에 이유를 표시하고, 언어를 바꿔도 유지"""
+        self.addCleanup(I18n.instance().set_language, "ko")
+        status, tray = self.window._now_playing.lbl_status, self.app._tray
+        for service, key in (("spotify", "status_blocked"), ("youtube", "status_blocked_youtube"),
+                             ("other", "status_blocked_other")):
+            for language in ("ko", "en", "ja"):
+                with self.subTest(service, language=language):
+                    self._play("곡")
+                    self.app._on_media_blocked(service)
+                    I18n.instance().set_language(language)
+                    name = tr(f"service_{service}")
+                    self.assertEqual(status.text(), tr(key, service=name))
+                    tray._refresh()
+                    self.assertTrue(tray._act_blocked.isVisible())
+                    self.assertEqual(tray._act_blocked.text(), tr("blocked_brief", service=name))
+                    self.assertIn(tray._act_blocked.text(), self.window._sidebar.mini_player.toolTip())
+        for clear in (self.app._on_media_ended, lambda: self._play("다음 곡")):
+            self.app._on_media_blocked("youtube")
+            clear()
+            tray._refresh()
+            self.assertFalse(tray._act_blocked.isVisible())
+        self.app._on_media_ended()
+        self.assertEqual(status.text(), tr("status_detecting"))
+
+    def test_deleting_chosen_lyrics_forgets_sync(self):
+        """고른 가사에 맞춘 싱크는 가사와 함께 지움. 자동으로 찾은 가사는 같은 것을 다시 찾으므로 남김"""
+        def save():
+            self.config.track_offsets.update({"a::고름": 300, "a::찾음": 500})
+            cache.put("a::찾음", "lrclib", "[00:01.00]나", None)
+            cache.replace("a::고름", "lrclib", "[00:01.00]가", None, chosen=True)
+        with mock.patch("src.app.save_config"):
+            save()
+            for track_id in ("a::고름", "a::찾음"):
+                self.app.delete_cache_entry(track_id)
+            self.assertEqual(self.config.track_offsets, {"a::찾음": 500})
+            save()
+            self.app.clear_saved_lyrics()
+            self.assertEqual((cache.list_all(), self.config.track_offsets), ([], {"a::찾음": 500}))
+
     def test_clicking_a_line_moves_the_song(self):
         """재생 중 화면에서 한 번 누른 줄로 노래를 옮김. 맞춰 둔 싱크를 더하고, 싱크 값은 바꾸지 않음"""
         view = self.window.lyrics_view
@@ -574,7 +644,7 @@ class AppTest(AppCase):
         self.assertEqual((view._current, view._lines[4].text, view._lines[4].trans), (4, "줄 4", "번역"))
         self.app._on_fetch_failed(track_id)
         self.assertIn(tr("lyrics_not_found"), view.message())
-        self.app._on_media_blocked()
+        self.app._on_media_blocked("youtube")
         self.assertEqual(view.message(), "")
         self.assertEqual(self.window._now_playing.lbl_title.text(), tr("no_track"))
 
@@ -933,7 +1003,7 @@ class AppTest(AppCase):
                 self.assertEqual(self.fetcher.prepare_next.call_count, expected)
         self._play("길이를 모르는 곡", duration=0)
         self.app._prepare_next_track(5)
-        self.app._on_media_blocked()
+        self.app._on_media_blocked("youtube")
         self.app._prepare_next_track(190)
         self.assertEqual(self.fetcher.prepare_next.call_count, 1)
 
@@ -1054,7 +1124,7 @@ class WindowNotOpenedTest(AppCase):
             "가사 없음": lambda: (self._lyrics("가"), self.app._on_fetch_failed(self._play("라").track_id())),
             "서버가 답하지 않음": lambda: (
                 self._lyrics("가"), self.app._on_fetch_interrupted(self._play("라").track_id())),
-            "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
+            "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked("youtube")),
             "플레이어를 닫음": lambda: (self._lyrics("가", True), self.app._on_media_ended()),
             "멈춘 곡, 한 곡 반복": lambda: (
                 self.app._on_playback_changed(False), self.app._on_controls_changed(PlaybackControls(True, repeat=True)),

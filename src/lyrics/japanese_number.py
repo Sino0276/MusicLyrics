@@ -43,6 +43,10 @@ _NUMBER = re.compile(
     rf"(?<![{_LATIN}#＃])(?<![{_LATIN}][.,:/．，：／-])"      # 3.14, 7:00, MP3처럼 숫자만 떼어 읽을 수 없는 것은 제외
     r"([0-9０-９]{1,3}(?:,[0-9]{3})+|[0-9０-９]+)"
     rf"(?:([%％㎜㎝㎞㎎㎏℃]|°C|[kcm]?m|[km]?g)(?![{_LATIN}])|(?![{_LATIN}]|[.,:/．，：／-][{_LATIN}]))")
+# 10分, 30分. 十分으로 바꾸면 사전이 뒤에 오는 말에 따라 '충분'으로 읽으므로 분까지 미리 읽음.
+# 10分の1과, 사전이 맞게 읽는 10分間, 10分後는 제외
+_TENS_OF_MINUTES = re.compile(
+    rf"(?<![{_LATIN}#＃])(?<![{_LATIN}][.,:/．，：／-])([0-9０-９]*[1-9１-９][0０])分(?![間後]|の[0-9０-９{_KANJI_DIGITS}十])")
 
 # 1, 2, 3처럼 늘어놓은 수의 뒤쪽. 영어로 세기도 하므로 읽지 않음
 _YEAR = re.compile(f"[{_KANJI_DIGITS[1:]}][{_KANJI_DIGITS}]{{3}}(?=年)")   # 二〇二四年
@@ -123,6 +127,7 @@ def write_digits(text: str) -> str:
             return "一千"
         return to_kanji(number) + unit
     text = _YEAR.sub(lambda m: to_kanji(int("".join(str(_KANJI_DIGITS.index(c)) for c in m[0]))), text)
+    text = _TENS_OF_MINUTES.sub(lambda m: read(int(m[1]))[:-1] + "ップン", text)   # ジュウ → ジュップン
     return _NUMBER.sub(_replace, text)
 
 

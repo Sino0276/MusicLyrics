@@ -146,6 +146,26 @@ class ServiceFilterTest(unittest.TestCase):
                 self.assertEqual(self._listen("Next", 60), (Decision.ALLOW, sf.FLO))
                 self.assertEqual(self._listen("Next 2", 60), (Decision.ALLOW, sf.FLO))
 
+    def test_long_pause_in_hidden_tab(self):
+        """탭을 가려 둔 뒤에 넘어간 곡에서 오래 멈추면, 다시 재생한 곡과 그다음 곡까지 막혔음"""
+        self.windows = [FLO_WINDOW]
+        self._listen("S1", 20)
+        self.windows = ["뉴스 — Mozilla Firefox"]
+        self._listen("S2", 20)
+        for _ in range(60):
+            self.now += 1.0
+            self.assertEqual(self._decide("S2", playing=False), (Decision.ALLOW, sf.FLO))
+        self.assertEqual(self._listen("S2", 20), (Decision.ALLOW, sf.FLO))
+        self.assertEqual(self._listen("S3"), (Decision.ALLOW, sf.FLO))
+        # 유튜브로 본 곡은 쉬고 나면 창을 다시 확인함. 잘못 본 플로가 계속 막히지 않아야 함
+        self.filter = self._make()
+        self.windows = [youtube("Vid")]
+        self._listen("Vid", 20)
+        self.windows = [FLO_WINDOW]
+        self.assertEqual(self._listen("Song"), (Decision.BLOCK, sf.YOUTUBE))
+        self.now += 20.0
+        self.assertEqual(self._listen("Song"), (Decision.ALLOW, sf.FLO))
+
     def test_next_song_reported_as_paused(self):
         """파이어폭스는 다음 곡을 0.5초쯤 멈춘 상태로 먼저 알림. 그동안 기타로 잡혀 플로의 가사가 깜박였음"""
         for name, windows in (("플로 탭이 보임", [FLO_WINDOW]), ("다른 탭이 보임", ["뉴스 — Mozilla Firefox"])):
