@@ -10,7 +10,7 @@ from unittest import mock
 from PySide6.QtCore import Qt
 
 from src.media import gsmtc, rename, service_filter as sf
-from src.media.base import TrackInfo
+from src.media.base import PlaybackControls, TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.position import PositionTracker
 from src.media.service_filter import ServiceFilter
@@ -18,6 +18,13 @@ from tests.support import qt_app, record, wait_until
 from tests.test_service_filter import FIREFOX, IDLE, browser_windows, youtube, youtube_music
 
 PLAYING, PAUSED = 4, 5
+
+
+def controls(**changes) -> SimpleNamespace:
+    """플레이어가 받아 주는 조작. 따로 정하지 않으면 모두 가능"""
+    names = ("is_play_pause_toggle_enabled", "is_play_enabled", "is_pause_enabled", "is_previous_enabled",
+             "is_next_enabled", "is_playback_position_enabled")
+    return SimpleNamespace(**{name: changes.get(name, True) for name in names})
 
 
 def now() -> datetime:
@@ -45,7 +52,7 @@ class FakeSession:
         return SimpleNamespace(title=self.title, artist="x", album_title="", thumbnail=None)
 
     def get_playback_info(self):
-        return SimpleNamespace(playback_status=self.status, playback_rate=self.rate)
+        return SimpleNamespace(playback_status=self.status, playback_rate=self.rate, controls=controls())
 
     def get_timeline_properties(self):
         return SimpleNamespace(position=timedelta(seconds=self.pos),
@@ -205,7 +212,7 @@ class SeekTest(GsmtcCase):
         session = FakeSession(pos=10, updated=now())
         worker, asked, failed = GsmtcWorker([sf.SPOTIFY]), [], []
         worker.seek_failed.connect(lambda: failed.append(1))
-        info = SimpleNamespace(playback_status=PLAYING, playback_rate=1.0, controls=SimpleNamespace(is_playback_position_enabled=can))
+        info = SimpleNamespace(playback_status=PLAYING, playback_rate=1.0, controls=controls(is_playback_position_enabled=can))
         session.get_playback_info = lambda: info
 
         async def _change(ticks):
@@ -246,6 +253,127 @@ class SeekTest(GsmtcCase):
         worker.seek(10)
         asyncio.run(worker._seek(10))
         self.assertEqual(len(failed), 2)
+
+
+class CommandTest(GsmtcCase):
+    """재생·일시정지, 이전 곡, 다음 곡"""
+
+    def _send(self, method: str, can=None, status=PLAYING, answer=True) -> tuple:
+        """조작한 뒤 (세션이 받은 요청, 실패 알림 수, 알려 준 가능한 조작)"""
+        session, asked, failed, shown = FakeSession(status=status), [], [], []
+        session.get_playback_info = lambda: SimpleNamespace(
+            playback_status=status, playback_rate=1.0, controls=can or controls())
+        for name in ("try_toggle_play_pause", "try_play", "try_pause", "try_skip_previous", "try_skip_next"):
+            async def _answer(name=name):
+                asked.append(name)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            setattr(session, f"{name}_async", _answer)
+        worker = GsmtcWorker([sf.SPOTIFY])
+        worker.command_failed.connect(lambda: failed.append(1))
+        worker.controls_changed.connect(shown.append)
+
+        async def _run():
+            worker._loop = asyncio.get_running_loop()
+            await worker._refresh(manager(session))
+            getattr(worker, method)()
+            await asyncio.sleep(0.02)
+
+        asyncio.run(_run())
+        return asked, len(failed), shown[-1]
+
+    def test_commands(self):
+        everything = PlaybackControls(True, True, True, True)
+        only_separate = controls(is_play_pause_toggle_enabled=False)
+        for name, args, expected in [
+            ("재생·일시정지", ("toggle_playback",), ["try_toggle_play_pause"]),
+            ("한 번에 바꾸지 못하는 플레이어 — 재생 중", ("toggle_playback", only_separate), ["try_pause"]),
+            ("한 번에 바꾸지 못하는 플레이어 — 멈춤", ("toggle_playback", only_separate, PAUSED), ["try_play"]),
+            ("이전 곡", ("previous_track",), ["try_skip_previous"]),
+            ("다음 곡", ("next_track",), ["try_skip_next"]),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(self._send(*args), (expected, 0, everything))
+
+    def test_failures_are_reported(self):
+        for answer in (False, OSError("닫힘")):
+            with self.subTest(answer=answer):
+                self.assertEqual(self._send("next_track", answer=answer)[:2], (["try_skip_next"], 1))
+        worker, failed = GsmtcWorker(), []   # 감지를 시작하기 전
+        worker.command_failed.connect(lambda: failed.append(1))
+        worker.toggle_playback()
+        asyncio.run(worker._send(lambda session: session.try_play_async()))
+        self.assertEqual(len(failed), 2)
+
+    def test_supported_controls(self):
+        """브라우저의 영상처럼 앞뒤 곡이 없거나, 멈춘 동안 일시정지를 받지 않는 플레이어"""
+        video = controls(is_previous_enabled=False, is_next_enabled=False, is_play_pause_toggle_enabled=False,
+                         is_pause_enabled=False)
+        for status, can_toggle in ((PAUSED, True), (PLAYING, False)):
+            self.assertEqual(self._send("toggle_playback", video, status)[2],
+                             PlaybackControls(toggle=can_toggle, seek=True))
+
+
+class RepeatTest(GsmtcCase):
+    """한 곡 반복 — 곡이 끝나기 직전에 처음으로 옮김"""
+
+    def _watch(self, repeat=True, status=PLAYING, moves=True, end=200.0, left=1.3, seconds=0.9) -> tuple:
+        """끝나기 left초 전부터 지켜본 뒤 (처음으로 옮긴 때의 남은 시간들, 실패 알림 수, 마지막 위치)"""
+        session = FakeSession(status=status, pos=200.0 - left, end=end, updated=now())
+        worker, asked, failed = GsmtcWorker([sf.SPOTIFY]), [], []
+        worker.repeat_failed.connect(lambda: failed.append(1))
+
+        async def _change(ticks):
+            asked.append((ticks, 200.0 - worker.get_position()))
+            if moves:
+                session.pos, session.updated = 0.0, now()
+            return True
+
+        session.try_change_playback_position_async = _change
+
+        async def _run():
+            worker._loop = asyncio.get_running_loop()
+            worker._running = True
+            worker.set_repeat(repeat)
+            with mock.patch.object(gsmtc, "_Manager", create=True) as windows:
+                windows.request_async = mock.AsyncMock(return_value=manager(session))
+                watching = asyncio.create_task(worker._watch_media())
+                await asyncio.sleep(seconds)
+                worker._running = False
+                await watching
+
+        with mock.patch.object(gsmtc, "_SEEK_WAIT_SEC", 0.1):
+            asyncio.run(_run())
+        return asked, len(failed), worker.get_position()
+
+    def test_goes_back_just_before_the_end(self):
+        asked, failed, position = self._watch()
+        self.assertEqual(([ticks for ticks, _ in asked], failed), ([0], 0))
+        self.assertAlmostEqual(asked[0][1], 1.0, delta=0.25)
+        self.assertLess(position, 2.0)
+
+    def test_does_not_go_back(self):
+        for name, case in (("반복 꺼짐", {"repeat": False}), ("일시정지", {"status": PAUSED}),
+                           ("곡 길이를 모름", {"end": 0.0}), ("아직 남음", {"left": 60.0})):
+            with self.subTest(name):
+                self.assertEqual(self._watch(**case, seconds=0.5)[:2], ([], 0))
+
+    def test_failure_is_reported_once(self):
+        """광고 중이라 옮기지 못하면 되풀이하지 않음"""
+        asked, failed, _ = self._watch(moves=False, left=0.5, seconds=1.2)
+        self.assertEqual((len(asked), failed), (1, 1))
+
+    def test_every_time_the_song_ends(self):
+        worker = GsmtcWorker([sf.SPOTIFY])
+        worker._track, worker._repeat = TrackInfo("A", "x", duration=200.0), True
+        worker._start_task = lambda work: (work.close(), started.append(1))
+        started = []
+        worker._tracker.set_playing(True)
+        for position in (199.5, 199.6, 0.0, 100.0, 199.5):
+            worker._tracker._set(position)
+            worker._repeat_if_ending()
+        self.assertEqual(len(started), 2)
 
 
 class PositionTest(GsmtcCase):

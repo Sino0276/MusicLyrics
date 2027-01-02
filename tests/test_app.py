@@ -7,7 +7,7 @@ from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF, Q
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QScrollArea, QSlider, QSpinBox,
+    QComboBox, QLabel, QPushButton, QScrollArea, QSlider, QSpinBox,
 )
 
 from src.app import AppController
@@ -15,7 +15,7 @@ from src.config import AppConfig, SavedTheme, ThemeConfig
 from src.i18n import tr
 from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
-from src.media.base import TrackInfo
+from src.media.base import PlaybackControls, TrackInfo
 from src.ui import looks, theme
 from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
@@ -352,6 +352,55 @@ class AppTest(AppCase):
         self.app._on_plain_ready(track_id, "가사", "lrclib")
         self.app.reset_offset()
         self.assertIn(tr("offset_unavailable"), self._overlay_texts())
+
+    def test_playback_buttons(self):
+        """재생 중 화면의 버튼은 플레이어에 요청하고, 모양은 플레이어가 알려 준 상태를 따름"""
+        bar = self.window._now_playing.playback
+        self.assertTrue(bar.isHidden())
+        self._play("곡")
+        self.assertFalse(bar.isHidden())
+        buttons = bar.btn_previous, bar.btn_toggle, bar.btn_next, bar.btn_repeat
+        self.assertFalse(any(button.isEnabled() for button in buttons))
+        self.app._on_controls_changed(PlaybackControls(True, True, True, True))
+        self.app._gsmtc = mock.Mock(get_position=mock.Mock(return_value=0.0))
+        for button in buttons:
+            button.click()
+        self.assertEqual(self.app._gsmtc.mock_calls, [
+            mock.call.previous_track(), mock.call.toggle_playback(), mock.call.next_track(), mock.call.set_repeat(True)])
+        for playing, name in ((False, "play_resume"), (True, "play_pause")):
+            self.app._on_playback_changed(playing)
+            self.assertEqual(bar.btn_toggle.accessibleName(), tr(name))
+        self.app._on_command_failed()
+        self.assertEqual(self.window._now_playing.lbl_status.text(), tr("control_failed"))
+        self.assertIn(tr("control_failed"), self._overlay_texts())
+
+    def test_buttons_do_not_blink_between_songs(self):
+        """곡이 바뀌는 순간에만 아무 조작도 받지 않는다고 알려 오는 것은 무시하고, 계속 그러면 흐리게 함"""
+        bar, everything = self.window._now_playing.playback, PlaybackControls(True, True, True, True)
+        self._play("곡")
+        for last, enabled in ((everything, True), (PlaybackControls(toggle=True), False), (everything, True)):
+            self.app._on_controls_changed(everything)
+            self.app._on_controls_changed(PlaybackControls())
+            self.assertTrue(bar.btn_next.isEnabled())
+            self.app._on_controls_changed(last)
+            self.assertTrue(bar.btn_next.isEnabled())
+            if bar._lost_timer.isActive():
+                bar._lost_timer.timeout.emit()
+            self.assertEqual((bar.btn_next.isEnabled(), bar.btn_toggle.isEnabled()), (enabled, True))
+
+    def test_repeat_can_be_turned_off_anywhere(self):
+        """위치를 옮길 수 없는 곡으로 바뀌어도 끌 수 있고, 트레이와 화면의 상태가 같음"""
+        bar, tray = self.window._now_playing.playback, self.app._tray
+        self._play("곡")
+        tray._act_repeat.trigger()
+        tray._refresh()
+        self.app._on_controls_changed(PlaybackControls(toggle=True))
+        self.assertEqual((bar.btn_repeat.isChecked(), bar.btn_repeat.isEnabled(), tray._act_repeat.isChecked()),
+                         (True, True, True))
+        bar.btn_repeat.click()
+        tray._refresh()
+        self.assertEqual((self.app.is_repeating(), bar.btn_repeat.isEnabled(), tray._act_repeat.isChecked()),
+                         (False, False, False))
 
     def test_clicking_a_line_moves_the_song(self):
         """재생 중 화면에서 한 번 누른 줄로 노래를 옮김. 맞춰 둔 싱크를 더하고, 싱크 값은 바꾸지 않음"""
@@ -962,6 +1011,9 @@ class WindowNotOpenedTest(AppCase):
                 self._lyrics("가"), self.app._on_fetch_interrupted(self._play("라").track_id())),
             "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
             "플레이어를 닫음": lambda: (self._lyrics("가", True), self.app._on_media_ended()),
+            "멈춘 곡, 한 곡 반복": lambda: (
+                self.app._on_playback_changed(False), self.app._on_controls_changed(PlaybackControls(True, seek=True)),
+                self._lyrics("가"), self.app.set_repeat(True)),
             "번역 키 문제": lambda: (
                 self.app._translator._set_key_problem("deepl", "k", "auth"), self._lyrics("가")),
             "구분 실패": lambda: (self.app._on_service_changed("unknown"), self._lyrics("가")),
@@ -978,6 +1030,8 @@ class WindowNotOpenedTest(AppCase):
             labels=[label.text() for label in (page.lbl_title, page.lbl_artist, page.lbl_status)],
             corner=window._sidebar.mini_player.accessibleName(),
             buttons=(page.btn_pick.isHidden(), window._undo_bar._button.isEnabled()),
+            playback=[(button.accessibleName(), button.isEnabled(), button.isChecked())
+                      for button in page.playback.findChildren(QPushButton)],
             lyrics=[(line.text, line.pron, line.trans) for line in view._lines], message=view.message(),
             current=view._current, levels=view._levels, warning=window._service_warning,
             key_problems=window._page_settings._lbl_key_problems.text(),

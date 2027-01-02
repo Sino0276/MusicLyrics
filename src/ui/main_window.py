@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLay
 
 from src.config import AppConfig, ThemeConfig
 from src.i18n import tr, I18n
-from src.media.base import TrackInfo
+from src.media.base import PlaybackControls, TrackInfo
 from src.ui import theme
 from src.ui.help_page import HelpPage
 from src.ui.library import LibraryPage
@@ -94,6 +94,11 @@ class MainWindow(QMainWindow):
         if self._ctrl:
             self._now_playing.btn_undo_sync.clicked.connect(self._ctrl.undo_sync)
             self._now_playing.shown.connect(self._ctrl.on_lyrics_page_shown)
+            playback = self._now_playing.playback
+            playback.toggle_clicked.connect(self._ctrl.toggle_playback)
+            playback.previous_clicked.connect(self._ctrl.previous_track)
+            playback.next_clicked.connect(self._ctrl.next_track)
+            playback.repeat_clicked.connect(self._ctrl.set_repeat)
             self.lyrics_view.line_clicked.connect(self._ctrl.seek_to_line)
             self.lyrics_view.line_double_clicked.connect(self._ctrl.sync_to_line)
         self._show_track()
@@ -345,6 +350,18 @@ class MainWindow(QMainWindow):
     def shows_library(self) -> bool:
         """가사 보관함 화면이 보이는지. 최소화했거나 다른 화면이면 False"""
         return self._page_library.isVisible() and not self.isMinimized()
+
+    def set_playing(self, playing: bool):
+        """재생 버튼에 재생 중인지 표시"""
+        self._now_playing.playback.set_playing(playing)
+
+    def set_controls(self, controls: PlaybackControls):
+        """플레이어가 받아 주는 조작만 누를 수 있게 함"""
+        self._now_playing.playback.set_controls(controls)
+
+    def set_repeat(self, enabled: bool):
+        """한 곡 반복을 켰는지"""
+        self._now_playing.playback.set_repeat(enabled)
 
     def set_can_undo_sync(self, enabled: bool):
         """줄을 눌러 맞춘 싱크를 되돌릴 수 있는지"""

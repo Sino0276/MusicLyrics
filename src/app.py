@@ -17,7 +17,7 @@ from src.history import SettingsHistory
 from src.i18n import I18n, tr
 
 from src.config import AppConfig, save_config, set_startup_registry
-from src.media.base import TrackInfo
+from src.media.base import PlaybackControls, TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
 from src.lyrics import cache as lyric_cache
@@ -102,6 +102,7 @@ class AppController(QObject):
 
         # 서버가 답하지 못한 곡을 잠시 뒤 다시 검색
         self._is_playing = True
+        self._is_repeating = False   # 한 곡 반복
         self._retries = 0   # 이 곡을 다시 찾은 횟수
         self._retry_timer = QTimer()
         self._retry_timer.setSingleShot(True)
@@ -127,6 +128,9 @@ class AppController(QObject):
         self._gsmtc.media_blocked.connect(self._on_media_blocked)
         self._gsmtc.media_ended.connect(self._on_media_ended)
         self._gsmtc.seek_failed.connect(self._on_seek_failed)
+        self._gsmtc.controls_changed.connect(self._on_controls_changed)
+        self._gsmtc.command_failed.connect(self._on_command_failed)
+        self._gsmtc.repeat_failed.connect(self._on_repeat_failed)
         self._fetcher.lyrics_ready.connect(self._on_lyrics_ready)
         self._fetcher.plain_ready.connect(self._on_plain_ready)
         self._fetcher.fetch_failed.connect(self._on_fetch_failed)
@@ -284,6 +288,7 @@ class AppController(QObject):
 
     def _on_playback_changed(self, is_playing: bool):
         self._is_playing = is_playing
+        self._main_window.set_playing(is_playing)
         self._overlay.set_paused(not is_playing)
         self._pause_hider.set_paused(not is_playing)
 
@@ -671,8 +676,42 @@ class AppController(QObject):
 
     def _on_seek_failed(self):
         """광고 중이거나 플레이어가 지원하지 않아 재생 위치를 옮기지 못함"""
-        self._main_window.flash_status(tr("seek_unavailable"))
-        self._overlay.flash_message(tr("seek_unavailable"))
+        self._flash("seek_unavailable")
+
+    def _on_controls_changed(self, controls: PlaybackControls):
+        self._main_window.set_controls(controls)
+
+    def _on_command_failed(self):
+        """재생·일시정지·곡 넘기기를 플레이어가 받아 주지 않음"""
+        self._flash("control_failed")
+
+    def _on_repeat_failed(self):
+        """한 곡 반복을 켰지만 처음으로 옮기지 못해 다음 곡으로 넘어감"""
+        self._flash("repeat_failed")
+
+    def _flash(self, key: str):
+        """재생 조작의 결과를 재생 중 화면과 오버레이에 잠시 표시"""
+        self._main_window.flash_status(tr(key))
+        self._overlay.flash_message(tr(key))
+
+    def toggle_playback(self):
+        """재생 중 화면의 버튼 — 재생하거나 일시정지"""
+        self._gsmtc.toggle_playback()
+
+    def previous_track(self):
+        self._gsmtc.previous_track()
+
+    def next_track(self):
+        self._gsmtc.next_track()
+
+    def set_repeat(self, enabled: bool):
+        """재생 중 화면/트레이 — 한 곡 반복. 켠 것을 잊고 지내지 않도록 저장하지 않고, 앱을 끄면 꺼짐"""
+        self._is_repeating = enabled
+        self._gsmtc.set_repeat(enabled)
+        self._main_window.set_repeat(enabled)
+
+    def is_repeating(self) -> bool:
+        return self._is_repeating
 
     def sync_to_line(self, index: int, ago: float = 0.0):
         """재생 중 화면에서 줄을 두 번 눌렀을 때 — 처음 누른 순간(ago초 전)에 그 줄이 시작하도록 맞춤"""

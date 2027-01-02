@@ -7,13 +7,13 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Coroutine, Iterable, Optional
 
 from PySide6.QtCore import QObject, Signal, QThread
 
 from src.log import describe
 
-from .base import TrackInfo
+from .base import PlaybackControls, TrackInfo
 from .position import PositionTracker
 from .rename import RenameWatch, Verdict
 from .service_filter import DEFAULT_ALLOWED, Decision, ServiceFilter
@@ -43,6 +43,7 @@ _RESTART_SEC = (2, 5, 15, 60)   # 감지가 중단됐을 때 다시 시작하기
 _MAX_FAILURES = 10        # 연달아 이만큼 읽지 못하면 Windows에 처음부터 다시 연결
 _SEEK_WAIT_SEC = 2.0      # 옮긴 위치를 플레이어가 알려 주기를 기다리는 시간
 _SEEK_NEAR_SEC = 2.0      # 요청한 위치에서 이만큼 안이면 옮겨진 것으로 봄
+_REPEAT_BEFORE_SEC = 1.0  # 한 곡 반복은 끝나기 이만큼 전에 처음으로 옮김. 더 늦으면 플레이어가 다음 곡으로 넘어감
 _ENDED_SEC = 5.0          # 따라가던 재생이 이만큼 보이지 않으면 플레이어를 닫은 것으로 봄 (목록을 다시 읽거나 곡을 넘기는 동안은 잠깐 비기도 함)
 
 
@@ -105,6 +106,9 @@ class GsmtcWorker(QObject):
     media_blocked = Signal()          # 허용되지 않은 재생만 남음
     media_ended = Signal()            # 따라가던 재생이 사라짐 (플레이어를 닫음)
     seek_failed = Signal()            # 재생 위치를 옮기지 못함
+    controls_changed = Signal(object) # 플레이어가 받아 주는 조작 (PlaybackControls)
+    command_failed = Signal()         # 재생·일시정지·이전 곡·다음 곡을 하지 못함
+    repeat_failed = Signal()          # 한 곡 반복을 켰지만 처음으로 옮기지 못함
 
     def __init__(self, allowed_services: Iterable[str] = DEFAULT_ALLOWED,
                  is_known_song: Callable[[str, str], bool] = lambda _title, _artist: False):
@@ -138,6 +142,9 @@ class GsmtcWorker(QObject):
         self._blocked = False
         self._missing_since: Optional[float] = None   # 따라가던 재생이 보이지 않기 시작한 시각
         self._seek_task: Optional[asyncio.Task] = None
+        self._tasks: set[asyncio.Task] = set()   # 진행 중인 조작. 참조가 없으면 도중에 사라질 수 있음
+        self._repeat = False         # 한 곡 반복
+        self._repeat_tried = False   # 이번에 곡이 끝날 때 이미 처음으로 옮겨 봤는지
 
     # ------------------------------------------------------------------
     # 공개 API (메인 스레드에서 호출 가능)
@@ -162,6 +169,29 @@ class GsmtcWorker(QObject):
             self._loop.call_soon_threadsafe(_start)
         except (AttributeError, RuntimeError):
             self.seek_failed.emit()   # 시작 전이거나 종료 중
+
+    def toggle_playback(self) -> None:
+        """재생과 일시정지를 바꿈. 아래 조작들도 하지 못하면 command_failed로 알림"""
+        self._request(self._toggle_playback)
+
+    def previous_track(self) -> None:
+        """이전 곡. 곡 중간이면 처음으로 돌아가는 플레이어가 많음"""
+        self._request(lambda session: session.try_skip_previous_async())
+
+    def next_track(self) -> None:
+        self._request(lambda session: session.try_skip_next_async())
+
+    def set_repeat(self, enabled: bool) -> None:
+        """한 곡 반복. 브라우저는 반복 조작을 받지 않으므로 곡이 끝나기 직전에 처음으로 옮김"""
+        self._repeat = enabled
+        self._request_refresh()
+
+    def _request(self, command: Callable[[Any], Any]) -> None:
+        """따라가는 세션에 조작을 요청 (메인 스레드에서 호출)"""
+        try:
+            self._loop.call_soon_threadsafe(lambda: self._start_task(self._send(command)))
+        except (AttributeError, RuntimeError):
+            self.command_failed.emit()   # 시작 전이거나 종료 중
 
     def stop(self):
         """워커 종료 요청"""
@@ -236,7 +266,8 @@ class GsmtcWorker(QObject):
                     failures += 1
                     if failures >= _MAX_FAILURES:
                         raise
-                await self._wait_for_change(_PENDING_POLL_SEC if pending else _POLL_SEC)
+                self._repeat_if_ending()
+                await self._wait_for_change(min(_PENDING_POLL_SEC if pending else _POLL_SEC, self._until_repeat()))
         finally:
             try:
                 manager.remove_sessions_changed(token)
@@ -504,6 +535,57 @@ class GsmtcWorker(QObject):
         if not moved and track_key == self._track_key:
             self.seek_failed.emit()
 
+    def _start_task(self, work: Coroutine) -> None:
+        task = self._loop.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _send(self, command: Callable[[Any], Any]):
+        """따라가는 세션에 조작을 보내고, 거절당하면 알림"""
+        try:
+            done = self._session is not None and await command(self._session)
+        except Exception as e:
+            log.warning("재생을 조작하지 못함: %s", describe(e))
+            done = False
+        if not done:
+            self.command_failed.emit()
+
+    @staticmethod
+    def _toggle_playback(session):
+        """재생과 일시정지를 한 번에 바꾸는 조작이 없는 플레이어에는 지금 상태에 맞는 것을 보냄"""
+        playback = session.get_playback_info()
+        if playback.controls.is_play_pause_toggle_enabled:
+            return session.try_toggle_play_pause_async()
+        if playback.playback_status == _PlaybackStatus.PLAYING:
+            return session.try_pause_async()
+        return session.try_play_async()
+
+    def _until_repeat(self) -> float:
+        """한 곡 반복으로 처음으로 옮길 때까지 남은 시간 (초). 할 일이 없으면 무한대"""
+        end = self._track.duration if self._track else 0.0
+        if not self._repeat or self._repeat_tried or end <= 0:
+            return float("inf")
+        return max(0.0, self._tracker.time_until(end - _REPEAT_BEFORE_SEC))
+
+    def _repeat_if_ending(self) -> None:
+        """한 곡 반복을 켰고 곡이 곧 끝나면 처음으로 옮김. 옮기지 못하면 되풀이하지 않고 다음 곡으로 넘어가게 둠"""
+        end = self._track.duration if self._track else 0.0
+        if end <= 0 or self._tracker.time_until(end - _REPEAT_BEFORE_SEC) > 0:
+            self._repeat_tried = False
+        elif self._until_repeat() <= 0:
+            self._repeat_tried = True
+            self._start_task(self._restart_track())
+
+    async def _restart_track(self):
+        """한 곡 반복 — 노래를 처음으로 옮김"""
+        try:
+            moved = await self._change_position(self._session, 0.0)
+        except Exception as e:
+            log.warning("한 곡 반복을 하지 못함: %s", describe(e))
+            moved = False
+        if not moved:
+            self.repeat_failed.emit()
+
     async def _change_position(self, session, seconds: float) -> bool:
         """재생 위치를 옮기고 정말 옮겨졌는지 반환. 유튜브 광고 중에는 무시하면서도 성공했다고 답함"""
         if session is None or not session.get_playback_info().controls.is_playback_position_enabled:
@@ -531,11 +613,17 @@ class GsmtcWorker(QObject):
         try:
             is_playing = (pb.playback_status == _PlaybackStatus.PLAYING)
             rate = pb.playback_rate
+            can = pb.controls
+            controls = PlaybackControls(
+                toggle=(can.is_play_pause_toggle_enabled
+                        or (can.is_pause_enabled if is_playing else can.is_play_enabled)),
+                previous=can.is_previous_enabled, next=can.is_next_enabled, seek=can.is_playback_position_enabled)
         except Exception:
             return
         self._tracker.set_playing(is_playing)
         self._tracker.set_rate(rate)
         self.playback_changed.emit(is_playing)
+        self.controls_changed.emit(controls)
 
     @staticmethod
     async def _read_thumbnail(thumbnail_ref) -> Optional[bytes]:

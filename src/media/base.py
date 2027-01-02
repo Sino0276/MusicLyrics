@@ -3,6 +3,15 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 
+@dataclass(frozen=True)
+class PlaybackControls:
+    """플레이어가 지금 받아 주는 조작. 곡이나 광고에 따라 달라짐"""
+    toggle: bool = False     # 재생과 일시정지
+    previous: bool = False
+    next: bool = False
+    seek: bool = False       # 재생 위치 옮기기 (한 곡 반복에도 필요)
+
+
 @dataclass
 class TrackInfo:
     title: str

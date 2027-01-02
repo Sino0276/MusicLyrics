@@ -246,8 +246,20 @@ class IconButton(QPushButton):
         self._icon = icon
         self.setFixedSize(size, size)
         self.setCursor(Qt.PointingHandCursor)
+        self.set_name(name)
+
+    def icon_name(self) -> str:
+        return self._icon
+
+    def set_name(self, name: str):
         self.setToolTip(name)
         self.setAccessibleName(name)
+
+    def set_icon(self, icon: str, name: str):
+        """상태에 따라 하는 일이 달라지는 버튼의 아이콘과 이름을 바꿈"""
+        self._icon = icon
+        self.set_name(name)
+        self.update()
 
     def paintEvent(self, _event):
         colors = theme.colors()
@@ -262,6 +274,8 @@ class IconButton(QPushButton):
             p.setBrush(fill)
             p.drawRoundedRect(area, 8, 8)
         color = colors.text if active else colors.secondary if self.isEnabled() else colors.dim
+        if self.isChecked():   # 켜 둔 기능 (한 곡 반복 등)
+            color = colors.accent
         paint_icon(p, area, self._icon, color, 16)
 
 

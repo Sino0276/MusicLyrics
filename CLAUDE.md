@@ -95,6 +95,7 @@ src/
     ├── now_playing.py       # NowPlayingPage(앨범 그림 + 전체 가사), MiniPlayer
     ├── overlay.py           # LyricsOverlay: 클릭 투과 + 항상 위 반투명 창 (가사는 lyrics_view.py가 그림)
     ├── lyrics_view.py       # LyricsView: 가사 그리기, 현재 줄 따라가기, 줄 전환 애니메이션 (오버레이·재생 중 화면·미리 보기 공용)
+    ├── playback_bar.py      # PlaybackBar: 재생 중 화면의 이전 곡·재생·다음 곡·한 곡 반복 버튼
     ├── pause_hider.py       # PauseHider: 일시정지하면 오버레이 숨기기
     ├── overlay_colors.py    # 오버레이 테마 목록(PRESETS)과 글자·배경색 규칙
     ├── looks.py             # 고를 수 있는 모양(기본 테마 + 내 테마)의 목록과 적용 (테마 화면·트레이 공용)
@@ -152,6 +153,9 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **가사를 볼 곳이 없으면 검색하지 않음**: 오버레이가 꺼져 있고 재생 중 화면도 보이지 않을 때(`AppController._are_lyrics_shown`). 미룬 검색(`_search_skipped`)은 둘 중 하나가 보이면 시작
 - **오프셋 캐싱**: 트랙별 싱크 오프셋을 `config.track_offsets[track_id]`에 저장해 재생 시 자동 복원. `reset_offset`은 저장한 값을 지워 기본 오프셋으로 되돌림
 - **줄을 눌러 노래 옮기기**: 재생 중 화면에서 줄을 한 번 누르면 노래를 그 줄로 옮김(`AppController.seek_to_line` → `GsmtcWorker.seek`). 유튜브는 광고 중에 요청을 무시하면서도 성공했다고 답하므로 `_change_position`이 위치가 정말 바뀌었는지 확인하고, 아니면 `seek_failed`로 안내. 한 번인지 두 번인지는 `LyricsView`가 0.3초(`_CLICK_WAIT_MS`) 기다려 정함. 기다리지 않으면 더블클릭으로 싱크를 맞출 때 노래가 먼저 움직임
+- **재생 조작 버튼**: 버튼은 `GsmtcWorker`에 요청만 하고, 모양은 플레이어가 알려 준 상태(`playback_changed`, `controls_changed`)를 따름. 곡이 바뀌는 순간에는 아무 조작도 못 한다고 잠깐 알려 오므로 `PlaybackBar`가 0.5초 기다렸다가 흐리게 함
+- **한 곡 반복**: 브라우저는 Windows의 반복 조작을 지원하지 않으므로, 곡이 끝나기 1초 전에 처음으로 옮김(`GsmtcWorker._repeat_if_ending`). 옮기지 못하면 되풀이하지 않고 알림. 곡 길이를 모르면 반복하지 않음. 잊고 지내지 않도록 저장하지 않으며, 관리 창을 닫아도 끌 수 있게 트레이에도 있음
+- **워커의 신호**: `GsmtcWorker`의 신호는 다른 스레드에서 오므로 `AppController`의 메서드에 연결할 것. lambda나 `MainWindowHost`(QObject가 아님)에 연결하면 그 스레드에서 화면을 고쳐 앱이 멈출 수 있음
 - **줄을 더블클릭해 싱크 맞추기**: 재생 중 화면에서 두 번 누른 줄이 처음 누른 순간에 시작하도록 오프셋을 정함(`AppController.sync_to_line`). `LyricsView.load(pick_lines=True)`로 띄운 가사만 누를 수 있고 오버레이는 창을 끌어야 하므로 제외. 싱크 되돌리기는 한 단계만 가능하며, 가사가 바뀌거나 다른 방법으로 오프셋을 바꾸면 감춤. 커버마다 어긋난 정도가 다르므로 같은 가사라도 오프셋은 공유하지 않음
 - **소스 선택 (싱크 우선)**: 캐시 → 로컬 폴더 → 온라인 소스(lrclib/netease) **동시 병렬 요청**. 응답들 중 ① 싱크(LRC) 가사 1순위, ② 싱크가 여럿이면 `source_priority` 순서로 tiebreak, ③ 싱크가 없으면 plain 가사. 단, 가수까지 확인한 결과(`TrackMatcher.is_verified` → 결과의 `verified`)가 소스 순서보다 먼저이고, 제목만 같은 결과뿐이면 1.5초까지 나머지 소스를 기다림. lrclib에 없으면 다른 소스를 기다리지 않고 폴백(원곡추출/embedded/별칭/title-only/추정한 곡명)을 시작. 캐시 히트 시 즉시 반환
 - **뺀 소스**: Musixmatch·Genius·AZLyrics는 허락 없는 비공개 API나 페이지 긁기로 가사를 가져와 뺐음(Musixmatch는 비슷한 프로그램에 제거를 요구한 적이 있음). 다시 넣지 말 것. 예전에 저장한 곡은 그대로 쓰고, 설정의 순서에서는 `config._update_sources`가 뺌

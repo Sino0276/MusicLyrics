@@ -87,6 +87,28 @@ class GridTest(AppCase):
             for button in page._buttons.values():
                 self.assertGreaterEqual(button.width(), button.sizeHint().width(), (lang, button.text()))
 
+    def test_song_info_does_not_overlap(self):
+        """가장 작은 창에서 제목이 길고 버튼이 모두 보여도 앨범 그림과 글이 겹치지 않음"""
+        self.addCleanup(I18n.instance().set_language, "ko")
+        page = self.window._now_playing
+        self.window._switch_page("now_playing")
+        self.window.resize(self.window.minimumSize())
+        for lang in ("ko", "en", "ja"):
+            I18n.instance().set_language(lang)
+            for title in ("곡", "とても長い曲のタイトルですから三行になります"):
+                self._play(title)
+                self.window.lyrics_view.load(["줄"], pick_lines=True)
+                self.window.set_can_undo_sync(True)
+                QTest.qWait(1)
+                shown = [w for w in (page.art, page.lbl_title, page.lbl_artist, page.lbl_status, page.playback,
+                                     page.btn_pick, page.btn_retranslate, page.btn_undo_sync, page._lbl_sync_hint)]
+                for above, below in zip(shown, shown[1:]):
+                    with self.subTest(lang, title=title, widget=below.accessibleName() or type(below).__name__):
+                        self.assertLess(above.geometry().bottom(), below.geometry().top())
+                        needed = below.heightForWidth(below.width()) if isinstance(below, QLabel) else 0
+                        self.assertGreaterEqual(below.height(), needed)
+                self.assertLessEqual(shown[-1].geometry().bottom(), page._info.height())
+
     def _views(self):
         """모든 화면과 분류를 차례로 보여 줌"""
         for page_id, page in self.window._pages.items():

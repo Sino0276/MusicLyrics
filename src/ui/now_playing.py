@@ -1,15 +1,17 @@
 """재생 중인 곡 — 앨범 그림과 가사가 있는 화면, 왼쪽 메뉴 아래의 작은 표시"""
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from src.i18n import tr
 from src.ui import fonts, theme
 from src.ui.lyrics_view import LyricsView
+from src.ui.playback_bar import PlaybackBar
 from src.ui.widgets import PAGE_MARGIN, AlbumArt, LabeledButton, show_name, text_style
 
 _ART_RATIO = 0.32            # 화면 너비에서 앨범 그림이 차지하는 비율
 _ART_SIZES = (168, 280)      # 앨범 그림의 가장 작은 크기와 큰 크기
+_ART_SHORT = 64              # 낮은 창에 긴 제목까지 있을 때 줄일 수 있는 크기
 _MINI_ART = 40
 _MINI_LINE = 20              # 제목과 가수 한 줄의 높이
 
@@ -26,6 +28,8 @@ class NowPlayingPage(QWidget):
         self.lbl_artist = text_style(QLabel(), "secondary", 14)
         self.lbl_status = text_style(QLabel(), "secondary", 12)
         # 재생 중인 곡이 있을 때만 보이는 버튼
+        self.playback = PlaybackBar()
+        self.playback.hide()
         self.btn_pick = LabeledButton("choose")
         self.btn_retranslate = LabeledButton("translate")
         self.btn_undo_sync = LabeledButton("undo")   # 줄을 더블클릭해 싱크를 맞춘 뒤에만 보임
@@ -44,6 +48,8 @@ class NowPlayingPage(QWidget):
             label.setTextFormat(Qt.PlainText)
             label.setWordWrap(True)
             column.addWidget(label)
+        column.addSpacing(4)
+        column.addWidget(self.playback)
         column.addSpacing(12)
         for button in (self.btn_pick, self.btn_retranslate, self.btn_undo_sync):
             button.hide()
@@ -67,6 +73,7 @@ class NowPlayingPage(QWidget):
 
     def retranslate(self):
         """언어를 바꿨을 때 버튼 문구 갱신"""
+        self.playback.retranslate()
         self.btn_pick.setText(tr("picker_open"))
         self.btn_retranslate.setText(tr("retranslate"))
         self.btn_undo_sync.setText(tr("sync_undo"))
@@ -77,6 +84,7 @@ class NowPlayingPage(QWidget):
         show_name(self.lbl_title, title)
         show_name(self.lbl_artist, artist)
         self.lbl_artist.setVisible(bool(artist))
+        self.playback.setVisible(playing)
         self.btn_pick.setVisible(playing)
         self.btn_retranslate.setVisible(playing)
 
@@ -84,13 +92,28 @@ class NowPlayingPage(QWidget):
         super().showEvent(event)
         self.shown.emit()
 
+    def event(self, event) -> bool:
+        """제목의 길이나 보이는 버튼이 달라졌을 때도 앨범 그림의 크기를 다시 정함"""
+        if event.type() == QEvent.LayoutRequest:
+            self._fit_art()
+        return super().event(event)
+
     def resizeEvent(self, event):
-        """창이 넓으면 앨범 그림도 크게"""
         super().resizeEvent(event)
+        self._fit_art()
+
+    def _fit_art(self):
+        """창이 넓으면 앨범 그림도 크게 하고, 높이가 모자라면 글과 겹치지 않게 그림만 줄임"""
         smallest, largest = _ART_SIZES
-        side = max(smallest, min(largest, round(self.width() * _ART_RATIO / 8) * 8))
-        self.art.setFixedSize(side, side)
-        self._info.setFixedWidth(side)
+        width = max(smallest, min(largest, round(self.width() * _ART_RATIO / 8) * 8))
+        self._info.setFixedWidth(width)
+        margins = self.layout().contentsMargins()
+        others = self._info.layout().totalHeightForWidth(width) - self.art.height()
+        room = (self.height() - margins.top() - margins.bottom() - others) // 8 * 8
+        side = max(_ART_SHORT, min(width, room))
+        if side != self.art.width():
+            self.art.setFixedSize(side, side)
+            self._info.layout().activate()   # 나머지를 바로 옮겨 잠깐이라도 겹치지 않게 함
 
 
 class MiniPlayer(QAbstractButton):

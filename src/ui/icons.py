@@ -33,6 +33,11 @@ GLYPHS = {
     "update": "\uE896",
     "check": "\uE73E",
     "pick_color": "\uEF3C",
+    "previous": "\uE892",
+    "next": "\uE893",
+    "play": "\uE768",
+    "pause": "\uE769",
+    "repeat": "\uE8ED",
 }
 
 
