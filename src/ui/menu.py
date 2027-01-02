@@ -42,7 +42,7 @@ class PopupMenu(QMenu):
         self.setStyleSheet(_LAYOUT % (_MIN_WIDTH - _TEXT_LEFT - right, right + _PADDING, _TEXT_LEFT))
 
     def add(self, icon: str | QIcon, text: str, handler: Callable[[], None], shortcut: str = "") -> QAction:
-        """항목 추가. 아이콘은 icons.GLYPHS의 이름이나 그림"""
+        """항목 추가. 아이콘은 icons.ICONS의 이름이나 그림"""
         action = self.addAction(f"{text}\t{shortcut}" if shortcut else text)   # 탭 뒤의 글자는 오른쪽 끝에 표시
         self._set_icon(action, icon)
         action.triggered.connect(lambda: handler())

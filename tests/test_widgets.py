@@ -4,13 +4,13 @@ import re
 import unittest
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from src.ui import theme
-from src.ui.icons import GLYPHS
+from src.ui.icons import ICONS, paint_icon
 from src.ui.menu import PopupMenu
 from src.ui.widgets import (
     TOGGLE_SIZE, ColumnScroll, IconButton, LabeledButton, SectionCard, ToggleSwitch,
@@ -121,4 +121,19 @@ class NoEmojiTest(unittest.TestCase):
 
     def test_every_page_has_icon(self):
         for name in ("now_playing", "library", "settings", "themes", "help"):
-            self.assertIn(name, GLYPHS)
+            self.assertIn(name, ICONS)
+
+    def test_icons_are_not_cut_off(self):
+        """모든 아이콘이 그려지고, 정한 영역 밖으로 나가지 않음"""
+        qt_app()
+        for name in ICONS:
+            image = QImage(96, 96, QImage.Format_ARGB32)
+            image.fill(0)
+            painter = QPainter(image)
+            paint_icon(painter, QRectF(16, 16, 64, 64), name, "#ffffff", 64)
+            painter.end()
+            drawn = [(x, y) for x in range(96) for y in range(96) if image.pixelColor(x, y).alpha()]
+            with self.subTest(name):
+                self.assertTrue(drawn)
+                self.assertGreaterEqual(min(min(point) for point in drawn), 16)
+                self.assertLess(max(max(point) for point in drawn), 80)

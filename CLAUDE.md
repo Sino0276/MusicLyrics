@@ -89,7 +89,7 @@ src/
 └── ui/
     ├── theme.py             # 관리 창의 색(WindowColors, 오버레이 테마에서 계산)과 스타일시트
     ├── fonts.py             # 앱의 기본 글꼴(프리텐다드, fonts/ 폴더의 파일)과 일본어용 글꼴
-    ├── icons.py             # 아이콘 목록(GLYPHS)과 그리기 (Windows 내장 아이콘 글꼴)
+    ├── icons.py             # 아이콘 목록(ICONS)과 그리기 (끝이 둥근 선으로 직접 그림)
     ├── widgets.py           # 공용 부품: SectionCard, ToggleSwitch, IconButton, LabeledButton, AlbumArt, ColumnScroll, page_title, note, text_style, ignore_wheel 등
     ├── sidebar.py           # Sidebar: 왼쪽 메뉴와 그 아래의 MiniPlayer
     ├── now_playing.py       # NowPlayingPage(앨범 그림 + 전체 가사), MiniPlayer
@@ -206,7 +206,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **위아래 흐리게**: `overlay.edge_fade`. 이어지는 가사가 있는 쪽만, 현재 줄을 가리지 않는 높이까지만 흐림. 창에 바로 그리면 배경까지 흐려지므로 흐린 부분만 `LyricsView._paint_edge`에서 따로 그림. 외곽선은 줄 그림에 미리 들어 있음
 - **관리 창 색**: 위젯에 색을 직접 적지 않음. 글자는 `text_style(위젯, 역할, 크기)`, 상태는 `set_state`, 직접 그리는 위젯은 `theme.colors()`를 사용. 기본 테마는 원래 색 그대로이고, 다른 테마는 `window_colors`가 읽을 수 있는 명암비로 맞춤
 - **관리 창 모양**: 강조색은 하나(`accent`)만 쓰고, 주의·위험만 `warning`·`danger`. 묶음은 테두리 대신 `SectionCard`의 바탕으로 나누고, 켜고 끄는 설정은 모두 `ToggleSwitch` 줄(`SettingsPage._add_toggle`)로 만듦. 설명은 줄의 `hint`나 `add_note`. 자주 쓰지 않거나 되돌릴 수 없는 동작은 메뉴 안에 둠
-- **아이콘**: 문구에 `⚙`·`♫` 같은 기호를 넣지 않음(PC에 따라 색 있는 그림으로 보임, 테스트로 확인). `icons.GLYPHS`에 추가해 `IconButton`·`LabeledButton`·`paint_icon`으로 그리고, 아이콘만 있는 버튼에는 이름을 넣음. 재생 조작 아이콘은 글꼴의 모양이 각져서 `icons._SHAPES`에서 둥글게 직접 그림
+- **아이콘**: 문구에 `⚙`·`♫` 같은 기호를 넣지 않음(PC에 따라 색 있는 그림으로 보임, 테스트로 확인). `icons.ICONS`에 도형으로 추가해(16칸 좌표, 굵기와 둥근 끝은 모두 같음) `IconButton`·`LabeledButton`·`paint_icon`으로 그리고, 아이콘만 있는 버튼에는 이름을 넣음. Windows 아이콘 글꼴은 모양이 각지고 버전마다 달라 쓰지 않음(사용자 결정)
 - **설정 분류 추가**: `settings_page._CATEGORIES`에 이름, `_build_<이름>`, locales의 `settings_<이름>`
 - **설정 자동 저장**: 저장 버튼 없이 바꾼 뒤 0.5초 후 저장. 설정 화면에서 값을 바꾸면 `changed`를 보내고(`SettingsPage._set`), 단축키나 끌기로 바꾸면 `AppController._changed_outside`를 호출. 후자는 저장만 하고 되돌리기에는 넣지 않음
 - **설정 파일의 사본**: 저장할 때마다 `config.backup.json`에도 같은 내용을 씀(지운 API 키가 사본에 남지 않게 항상 함께). 설정 파일이 깨졌거나 비어 있거나 읽을 수 없으면 사본으로 되살리고, 사본도 깨졌으면 기본값으로 시작. 이때 읽지 못한 파일을 `config.broken.json`으로 옮기기 전에는 저장하지 않음(`_keep_original`, 잠겼을 뿐 멀쩡할 수 있음). 어느 쪽이었는지는 `config.recovery`에 남아 시작할 때 트레이로 알림. 설정 파일이 아예 없으면 사용자가 초기화한 것이므로 사본을 쓰지 않음
@@ -217,7 +217,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **처음 실행 안내**: `welcome_done`이 False면 시작할 때 표시. 설정 파일이 있는데 이 항목이 없으면 기존 사용자이므로 표시하지 않음. 설정은 고르는 즉시 `AppController`로 적용. 옮겨 보는 단계에서만 오버레이의 잠금을 풀고, 넘어가거나 닫거나 앱을 끝내면 다시 잠금(`guide_moving`). 단계 추가는 `welcome._STEPS`
 - **접근성 이름**: 조작할 수 있는 위젯에는 모두 이름이 있어야 함(테스트로 확인). `SectionCard.add_row`는 이름과 식별자를 자동으로 넣음. 창의 버튼은 내용보다 뒤에 읽히게 함(`FormDialog.fit`)
 - **화면을 실제로 눌러 보기**: `.claude/skills/ui-check`의 시험용 앱과 agent-desktop을 사용. 사용자가 켜 둔 앱은 조작하지 말 것
-- **메뉴**: 트레이와 보관함의 메뉴는 `QMenu` 대신 `menu.PopupMenu` 사용. 항목 자리는 스타일시트, 모양은 `paintEvent`가 그림(항목 높이 40, 아이콘은 `GLYPHS` 이름). 켜고 끄는 항목은 `add_toggle`로 만들고 메뉴를 열 때(`SystemTray._refresh`) 상태를 맞춤
+- **메뉴**: 트레이와 보관함의 메뉴는 `QMenu` 대신 `menu.PopupMenu` 사용. 항목 자리는 스타일시트, 모양은 `paintEvent`가 그림(항목 높이 40, 아이콘은 `ICONS` 이름). 켜고 끄는 항목은 `add_toggle`로 만들고 메뉴를 열 때(`SystemTray._refresh`) 상태를 맞춤
 - **트레이 테마 아이콘**: `tray._theme_icon`이 현재 가사·나머지 글자·배경 색을 그림.
 - **휠**: 숫자 칸·목록·막대가 있는 페이지는 다 만든 뒤 `ignore_wheel(page)` 호출. 휠로 페이지를 넘기다가 값이 바뀌는 것을 막음
 - **기본 글꼴**: 프리텐다드(OFL, `src/ui/fonts/`의 Regular·SemiBold·Bold)를 `fonts.install`이 읽음. 프리텐다드에는 한자가 없으므로 가나가 있는 글은 `fonts.for_text`(라벨은 `show_name`)로 일본어 글꼴을 써서 한 줄에 글꼴이 섞이지 않게 함. 힌팅을 켜면 작은 글자에서 `ㅡ`가 사라져 `크`가 `ㅋ`처럼 보이므로 켜지 말 것

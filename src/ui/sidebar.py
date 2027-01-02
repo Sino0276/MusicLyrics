@@ -40,7 +40,7 @@ class NavButton(QAbstractButton):
 
 
 class Sidebar(QWidget):
-    """화면을 고르면 page_chosen(화면 이름)을 보냄. 이름은 locales의 nav_<이름>, 아이콘은 icons.GLYPHS"""
+    """화면을 고르면 page_chosen(화면 이름)을 보냄. 이름은 locales의 nav_<이름>, 아이콘은 icons.ICONS"""
 
     page_chosen = Signal(str)
 
