@@ -48,6 +48,10 @@ class PositionTracker:
         with self._lock:
             return self._extrapolate() - (ago * self._rate if self._is_playing else 0.0)
 
+    def is_playing(self) -> bool:
+        with self._lock:
+            return self._is_playing
+
     def time_until(self, position: float) -> float:
         """그 위치까지 재생하는 데 남은 시간 (초). 지났으면 음수, 멈춰 있으면 무한대"""
         with self._lock:

@@ -41,6 +41,16 @@ class FakeSession:
         self.source_app_user_model_id = app_id
         self.reads = 0         # 곡 정보를 읽은 횟수
         self._handlers = []
+        self._playback_handlers = []
+
+    def on_playback_changed(self, *_args):
+        """재생 여부가 바뀌었다고 알림"""
+        for handler in list(self._playback_handlers):
+            handler(self, None)
+
+    def add_playback_info_changed(self, handler):
+        self._playback_handlers.append(handler)
+        return handler
 
     def on_properties_changed(self, *args):
         """곡 정보가 바뀌었다고 알림"""
@@ -388,6 +398,24 @@ class RepeatTest(GsmtcCase):
             with self.subTest(name):
                 asked, log, _ = self._watch(moves=False, left=1.1, then=(1.1, self._next_song), seconds=0.5, **case)
                 self.assertEqual((len(asked), log), (1, ["A", "B", "실패"]))
+
+    def test_failure_is_reported_when_nothing_follows(self):
+        """마지막 곡이라 끝에서 멈춘 때"""
+        def _stop(session, _sessions):
+            session.status = PAUSED
+            session.on_playback_changed(session)
+
+        with mock.patch.object(gsmtc, "_REPEAT_RESULT_SEC", 0.5):
+            self.assertEqual(self._watch(moves=False, left=1.1, then=(1.1, _stop), seconds=0.8)[1], ["A", "실패"])
+
+    def test_waking_up_does_not_restart_the_song(self):
+        """PC가 잠든 시간까지 재생한 것으로 추정해 노래 중간에 처음으로 옮기면 안 됨"""
+        worker = GsmtcWorker([sf.SPOTIFY])
+        worker._session, worker._track, worker._repeat = object(), TrackInfo("A", "x", duration=200.0), True
+        worker._start_task = lambda work: (work.close(), self.fail("처음으로 옮김"))
+        worker._tracker.set_playing(True)
+        worker._tracker._set(3690.0)
+        self.assertEqual(worker._repeat_if_ending(), float("inf"))
 
     def test_no_false_failure(self):
         """곡 제목 그대로 광고가 나왔다가 노래가 이어지거나, 플레이어를 닫은 때"""
