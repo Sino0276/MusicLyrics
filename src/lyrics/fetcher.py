@@ -228,7 +228,10 @@ class LyricsFetcher(QObject):
     def _read_saved(track_id: str) -> tuple[Optional[dict], bool]:
         """(저장된 가사, 저장 파일을 읽었는지). 읽지 못했을 때 저장하면, 있던 가사를 덮을 수 있음"""
         try:
-            return lyric_cache.read(track_id), True
+            saved = lyric_cache.read(track_id)
+            if saved and saved["source"] == "local" and not saved["plain_text"] and not sync_quality(saved["lrc_text"] or ""):
+                saved = None   # 0.2.1까지는 시각이 없는 .lrc를 그대로 저장해 계속 실패로 나왔음
+            return saved, True
         except lyric_cache.ERRORS as e:
             log.warning("저장된 가사를 읽지 못함: %s", describe(e))
             return None, False

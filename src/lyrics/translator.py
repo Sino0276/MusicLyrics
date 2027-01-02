@@ -69,6 +69,7 @@ class LyricsTranslator(QObject):
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lyr-xlat")
         self._latest = 0   # 마지막 요청의 번호. 이보다 앞선 요청은 이미 지나간 곡
         self._latest_lyrics: tuple[str, list[str]] = ("", [])   # 마지막 요청의 (곡, 가사)
+        self._latest_lang = ""   # 마지막 요청의 화면 언어
         self._retranslating: set[str] = set()   # 다시 번역 중인 곡. 여러 번 눌러 비용이 들지 않게 함
         self._upgrading: set[tuple[str, str]] = set()   # 선택한 서비스로 바꾸는 중이거나 거절당한 (곡, 서비스)
         # 최근 오류: (서비스, 키) → (오류 종류, 재시도 가능 시각)
@@ -105,6 +106,7 @@ class LyricsTranslator(QObject):
         """비동기 번역 요청. 처리 중 설정이 바뀌어도 섞이지 않도록 복사본 사용"""
         self._latest += 1
         self._latest_lyrics = (track_id, list(lines))
+        self._latest_lang = ui_lang
         self._pool.submit(
             self._run, self._latest, track_id, list(lines), ui_lang, replace(self._cfg))
 
@@ -211,6 +213,8 @@ class LyricsTranslator(QObject):
             return None   # 기다리는 사이 같은 곡의 가사가 바뀌어 줄이 맞지 않음
         result = list(zip(prons, translations))
         lyric_cache.put_translation(track_id, ui_lang, result, provider)
+        if self._latest_lang not in ("", ui_lang):
+            return None   # 기다리는 사이 화면의 언어를 바꿈
         if provider != cfg.provider:
             self.translation_fallback.emit(track_id, provider)
         self.translation_ready.emit(track_id, result)

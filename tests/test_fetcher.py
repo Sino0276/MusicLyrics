@@ -603,6 +603,13 @@ class NotificationTest(FetcherCase):
                 found = cache.get(f"a::{title}")
                 self.assertEqual((found["source"], found["plain_text"]), saved)
 
+    def test_local_file_saved_without_times(self):
+        """0.2.1에서 실패로 저장한 시각 없는 .lrc는 업데이트한 뒤 저절로 풀림"""
+        cache.put("a::곡", "local", "[ar:가수]\n첫 줄", None)
+        self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]a"))}
+        self.assertEqual(self._fetch(), "lyrics_ready")
+        self.assertEqual(cache.get("a::곡")["source"], "netease")
+
 
 class ReadTextTest(unittest.TestCase):
     """로컬 가사 파일의 글자 형식"""

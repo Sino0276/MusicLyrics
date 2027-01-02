@@ -151,6 +151,7 @@ class AppController(QObject):
         self._translator.translation_failed.connect(self._on_translation_failed)
         self._translator.key_problem.connect(self._on_key_problem)
         self._translator.retranslated.connect(self._on_retranslated)
+        I18n.instance().language_changed.connect(self._on_language_changed)
 
     # ------------------------------------------------------------------
     # 생명주기
@@ -628,6 +629,12 @@ class AppController(QObject):
         """처음 실행 안내에서 호출 — 화면의 언어를 바꿈"""
         self._cfg.language = language
         I18n.instance().set_language(language)
+
+    def _on_language_changed(self):
+        """지금 곡의 번역도 바꾼 언어로 표시. 번역할 필요가 없는 언어일 수 있으므로 이전 번역은 먼저 지움"""
+        if self._current_track_id and self._current_lines:
+            self._on_translation_ready(self._current_track_id, [(None, None)] * len(self._current_lines))
+            self.refresh_translation()
 
     def set_launch_on_startup(self, enabled: bool):
         """처음 실행 안내에서 호출 — 컴퓨터를 켤 때 자동 실행"""

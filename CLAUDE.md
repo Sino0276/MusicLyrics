@@ -191,6 +191,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **한 줄에 섞인 번역**: DeepL은 짧은 줄의 번역에 문맥(`context`)으로 보낸 다른 줄까지 넣기도 함. 원문보다 너무 긴 줄(`has_other_lines`)은 문맥 없이 다시 요청하고, 그래도 길면 비움. 이미 저장된 곡은 그 줄을 비워 보여 주고 선택한 서비스로 다시 번역
 - **번역 요청의 시간 제한**: deep-translator는 응답을 끝없이 기다리므로 `google._translator`가 그 라이브러리 안의 `requests`만 시간 제한이 있는 것으로 바꿈. 한 곡에 쓰는 시간도 120초로 제한
 - **번역 키 문제 알리기**: 키가 틀리거나(`AUTH`) 한도를 다 쓰면(`QUOTA`) 다른 서비스로 번역하더라도 `LyricsTranslator.key_problem`으로 한 번 알리고, 풀리거나 키를 바꿀 때까지 설정의 번역에 표시. 한 번뿐인 안내이므로 오버레이가 보이지 않으면 트레이로 알리고, 이어지는 번역 결과 안내(`_notice`)가 덮지 않게 함. 연결 실패(`BUSY`)와 Google의 일시적 거절(`LIMITED`)은 사용자가 고칠 것이 아니므로 제외. 키가 없는 사람에게 Google의 일시적 실패를 키 입력 안내로 보여 주지 말 것
+- **재생 중에 언어를 바꿀 때**: `AppController._on_language_changed`가 이전 언어의 번역을 지우고 새 언어로 다시 요청. 그 뒤에 도착한 이전 언어의 번역은 저장만 하고 표시하지 않음(`LyricsTranslator._latest_lang`)
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지. 최근 오류로 쉬는 서비스도 다시 묻되, 대신 쓰는 서비스의 키 문제(`AUTH`, `QUOTA`)는 그대로 건너뜀
 - **단축키 방식**: 키보드 훅으로 눌린 키를 직접 기억하는 방식(keyboard 라이브러리)은 사용하지 말 것. 뗐다는 신호를 놓친 키가 하나만 있어도 모든 단축키가 멈추고(키 코드가 0인 키가 눌린 채로 남는 PC가 있었음), PC가 바쁘면 Windows가 훅을 조용히 끊음. `RegisterHotKey`는 등록한 스레드에만 알리므로 `hotkeys._Listener` 스레드가 등록·해제·대기를 모두 맡음. 다른 프로그램이 먼저 쓰는 키는 등록되지 않으며, 시작할 때 트레이와 설정 화면에서 알림(`unavailable`)
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시

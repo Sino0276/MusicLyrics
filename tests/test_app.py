@@ -540,6 +540,31 @@ class AppTest(AppCase):
             page.sync()
             self.assertEqual(page._spn_opacity.value(), value)
 
+    def test_changing_language_translates_current_song(self):
+        """재생 중에 언어를 바꾸면 지금 곡에 이전 언어의 번역이 남았음"""
+        self.addCleanup(I18n.instance().set_language, "ko")
+        track_id = self._play("곡").track_id()
+        with mock.patch.object(self.app._translator, "translate_async") as ask:
+            self.app._on_lyrics_ready(track_id, [LrcLine(0, "walking home")], "lrclib")
+            self.app._on_translation_ready(track_id, [(None, "번역")])
+            ask.reset_mock()
+            self.app.set_language("ja")
+            ask.assert_called_once_with(track_id, ["walking home"], "ja")
+        for view in (self.overlay.lyrics_view, self.window.lyrics_view):
+            self.assertEqual(view._lines[0].trans, "")
+
+    def test_late_translation_in_previous_language(self):
+        """언어를 바꾼 뒤에 도착한 이전 언어의 번역은 저장만 하고 표시하지 않음"""
+        translator, shown = self.app._translator, []
+        translator.translation_ready.connect(lambda _track, lines: shown.append(lines))
+        translator._latest_lyrics, translator._latest_lang = ("a::b", ["walking"]), "ja"
+        with mock.patch.object(translator, "_translate", return_value=(["걷기"], "google")):
+            for language in ("ko", "ja"):
+                translator._translate_and_save(
+                    "a::b", ["walking"], [None], "en", language, self.config.translation, ["google"])
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(cache.get_translation("a::b", "ko"), [[None, "걷기"]])
+
     def test_choosing_claude_model(self):
         """설정에서 고른 모델을 저장하고, 번역 요청에 전달"""
         page = self.window._page_settings
