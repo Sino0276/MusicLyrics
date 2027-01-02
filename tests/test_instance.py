@@ -3,11 +3,13 @@ import subprocess
 import sys
 import unittest
 import uuid
+from pathlib import Path
 from unittest import mock
 
 from PySide6.QtTest import QTest
 
 import main
+from src import instance
 from src.instance import InstanceServer, acquire_instance_lock
 from tests.support import qt_app
 
@@ -71,6 +73,13 @@ class InstanceTest(unittest.TestCase):
 
     def test_restart_asks_to_quit(self):
         self.assertEqual(self._ask("quit_running_instance"), (["quit"], "True"))
+
+
+class InstallerTest(unittest.TestCase):
+    def test_same_lock_name(self):
+        """설치 파일은 이 잠금으로 앱이 실행 중인지 확인함. 이름이 다르면 실행 중인 앱의 파일을 바꾸게 됨"""
+        script = (Path(__file__).parent.parent / "packaging" / "installer.iss").read_text(encoding="utf-8-sig")
+        self.assertIn(f"AppMutex = 'Local\\{instance._SERVER_NAME}';", script)
 
 
 if __name__ == "__main__":

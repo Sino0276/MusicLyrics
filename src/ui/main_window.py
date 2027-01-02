@@ -152,6 +152,8 @@ class MainWindow(QMainWindow):
 
     def _build_page_settings(self) -> SettingsPage:
         """설정 페이지. 다시 만들 때는 보고 있던 위치를 유지"""
+        if self._ctrl:
+            self._ctrl.pause_hotkeys(False)   # 새 단축키를 기다리던 이전 페이지가 사라지면 다시 켤 곳이 없음
         page = SettingsPage(self._cfg, self._ctrl)
         if self._page_settings:
             page.restore_place(self._page_settings)

@@ -111,13 +111,14 @@ _NOISE_PATTERNS = [
 ]
 _NOISE_RE = re.compile("|".join(_NOISE_PATTERNS), re.IGNORECASE)
 
-# 아티스트에서 피처링 제거 (영어 + 한국어)
+# 아티스트에서 피처링 제거 (영어 + 한국어). 이름의 일부(Daft Punk)나 첫 단어(With Confidence)는 제외
 _FEAT_RE = re.compile(
-    r"\s*(feat\.?|ft\.?|with|featuring|피처링)\s+.*",
+    r"(?<=\S)\s*[(\[]?(?<![A-Za-z])(?:feat\.?|ft\.?|with|featuring|피처링)\s+.*",
     re.IGNORECASE,
 )
-# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x " / " 및 "
-_MULTI_ARTIST_RE = re.compile(r"\s*(?:;|&|\bx\b|및)\s+.*", re.IGNORECASE)
+# 다중 아티스트 구분자: GSMTC는 ";" 사용, 협업 표기는 " & " / " x " / " 및 ".
+# 이름의 x(X JAPAN, Lil Nas X & …)는 제외
+_MULTI_ARTIST_RE = re.compile(r"(?<=\S)(?:\s*(?:;|&|및)|\s+x(?!\s+(?:&|및|x\s)))\s+.*", re.IGNORECASE)
 # 아티스트명 뒤 대체 표기 괄호 — 로마자든 한글이든 방향 무관하게 제거
 # 예: 버즈(buzz), 멜로망스(melomance), 쿨(cool), maya(마야)
 _ROMAN_SUFFIX_RE = re.compile(
@@ -172,10 +173,11 @@ def normalize_title(title: str) -> str:
 
 def normalize_artist(artist: str) -> str:
     """검색용 아티스트명 정규화 (피처링/다중 아티스트/로마자 표기 제거)"""
-    a = _FEAT_RE.sub("", compose(artist))
+    name = compose(artist).strip()
+    a = _FEAT_RE.sub("", name)
     a = _MULTI_ARTIST_RE.sub("", a)
     a = _ROMAN_SUFFIX_RE.sub("", a)
-    return a.strip()
+    return a.strip() or name
 
 
 def extract_artist_from_title(title: str) -> tuple[str, str] | None:

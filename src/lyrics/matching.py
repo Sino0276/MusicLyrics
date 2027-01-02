@@ -18,7 +18,7 @@ from src.media.base import TrackInfo
 
 # 곡 판정 규칙의 버전. 엉뚱한 가사를 받아들이던 규칙을 고치면 올림
 # → 이전 규칙으로 저장한 가사를 재생할 때 다시 확인 (LyricsFetcher._recheck)
-RULES_VERSION = 4
+RULES_VERSION = 5
 
 _SEPARATORS = re.compile(r"[()\[\]{}（）［］【】「」『』〈〉《》<>/／|｜ㅣ┃,、;&×#]|\s[-–—xl]\s|\bfeat\.?|\bft\.?", re.I)
 _COVER_WORDS = re.compile(r"歌ってみた|불러\s*보았다|불러봤|弾いてみた")

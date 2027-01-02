@@ -153,7 +153,7 @@ class SettingsPage(CategoryView):
         self._spn_font_size = self._add_number(
             size, tr("font_size"), 10, 48, 1, cfg.font_size, self._on_font_size_changed)
         self._spn_opacity = self._add_number(
-            size, tr("overlay_opacity"), 10, 100, 1, int(cfg.opacity * 100), self._on_opacity_changed)
+            size, tr("overlay_opacity"), 10, 100, 1, round(cfg.opacity * 100), self._on_opacity_changed)
 
         look = SectionCard()
         self._btn_themes = QPushButton(tr("settings_open_themes"))
@@ -241,7 +241,7 @@ class SettingsPage(CategoryView):
             self._toggle_overlay_visible.set_checked(self._ctrl.is_overlay_visible())
             self._cmb_monitor.setCurrentIndex(self._ctrl.overlay_screen())
         for spin, value in ((self._spn_font_size, cfg.font_size), (self._spn_overlay_w, cfg.width),
-                            (self._spn_overlay_h, cfg.height), (self._spn_opacity, int(cfg.opacity * 100))):
+                            (self._spn_overlay_h, cfg.height), (self._spn_opacity, round(cfg.opacity * 100))):
             spin.blockSignals(True)
             spin.setValue(value)
             spin.blockSignals(False)

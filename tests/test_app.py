@@ -17,6 +17,7 @@ from src.lyrics import cache, fetcher as fetcher_module
 from src.lyrics.lrc_parser import LrcLine
 from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.ui import looks, theme
+from src.ui.hotkey_card import HotkeyButton
 from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
 from tests.support import CacheCase, double_click, full_disk, unreadable_cache
@@ -516,6 +517,28 @@ class AppTest(AppCase):
             save()
             self.app.clear_saved_lyrics()
             self.assertEqual((cache.list_all(), self.config.track_offsets), ([], {"a::찾음": 500}))
+
+    def test_undo_while_choosing_a_hotkey(self):
+        """단축키 입력을 기다리거나 바꾼 직후에 되돌리면, 앱을 다시 켤 때까지 모든 단축키가 멈췄음"""
+        for chosen in (False, True):
+            with self.subTest(chosen), mock.patch.object(self.app._hotkeys, "set_paused") as pause:
+                self.window._page_settings._spn_font_size.setValue(30 + chosen)
+                button = self.window._page_settings.findChildren(HotkeyButton)[0]
+                button.click()
+                pause.assert_called_with(True)
+                if chosen:
+                    button._set_capturing(False)
+                    button.captured.emit("ctrl+alt+f9")
+                self.app.undo_setting()
+                pause.assert_called_with(False)
+
+    def test_opacity_is_shown_as_chosen(self):
+        """29, 57, 58%가 1% 낮게 표시됐음"""
+        page = self.window._page_settings
+        for value in range(10, 101):
+            page._spn_opacity.setValue(value)
+            page.sync()
+            self.assertEqual(page._spn_opacity.value(), value)
 
     def test_choosing_claude_model(self):
         """설정에서 고른 모델을 저장하고, 번역 요청에 전달"""

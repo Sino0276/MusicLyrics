@@ -50,6 +50,16 @@ def sync_quality(content: str) -> int:
     return 2 if standard * 2 >= len(timed) else 1
 
 
+def without_tags(content: str) -> str:
+    """시각과 [ar:…] 같은 정보를 뺀 글. 시각이 없는 LRC를 싱크 없는 가사로 쓰기 위함"""
+    lines = []
+    for raw in content.removeprefix("\ufeff").splitlines():
+        while m := _TIMESTAMP_RE.match(raw):
+            raw = raw[m.end():]
+        lines.append("" if _META_RE.fullmatch(raw.strip()) else raw.strip())
+    return "\n".join(lines).strip()
+
+
 def extract_meta(content: str) -> dict:
     """LRC 메타데이터 태그 추출"""
     meta = {}

@@ -10,7 +10,7 @@ from typing import Callable
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-_SERVER_NAME = "LyricsOverlay"
+_SERVER_NAME = "LyricsOverlay"   # packaging/installer.iss의 AppMutex도 이 이름을 사용
 _QUIT = b"quit"
 _SHOW = b"show"
 _CONNECT_TIMEOUT_MS = 500

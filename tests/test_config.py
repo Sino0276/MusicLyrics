@@ -19,6 +19,39 @@ class StartupTest(unittest.TestCase):
         self.assertTrue(command.startswith(r'"C:\My App\pythonw.exe" "'))
         self.assertTrue(command.endswith(r'\main.py"'))
 
+    def _repair(self, registered: str, enabled: bool, installed: bool, existing: tuple = ()) -> str:
+        """C:\\New의 앱을 시작한 뒤 자동 실행으로 등록된 명령"""
+        values = {"LyricsOverlay": registered} if registered else {}
+
+        def query(_key, name):
+            if name not in values:
+                raise FileNotFoundError
+            return values[name], 1
+        winreg = mock.MagicMock(
+            QueryValueEx=query, DeleteValue=lambda _key, name: values.pop(name),
+            SetValueEx=lambda _key, name, _zero, _kind, value: values.update({name: value}))
+        with mock.patch.dict("sys.modules", winreg=winreg), \
+                mock.patch.object(config.sys, "executable", r"C:\New\LyricsOverlay.exe"), \
+                mock.patch.object(config.sys, "frozen", True, create=True), \
+                mock.patch.object(Path, "exists", lambda path: str(path) in existing):
+            config.repair_startup_registry(enabled, installed)
+        return values.get("LyricsOverlay", "")
+
+    def test_repair(self):
+        """zip에서 설치 파일로 옮기거나 다시 설치하면, 설정은 켜짐인데 실행되지 않았음"""
+        new, old = r'"C:\New\LyricsOverlay.exe"', r'"C:\Old\LyricsOverlay.exe"'
+        script = r'"C:\Python\pythonw.exe" "C:\code\main.py"'
+        for name, registered, enabled, installed, existing, expected in (
+                ("다시 설치함", "", True, True, (), new),
+                ("옛 폴더를 지움", old, True, False, (), new),
+                ("옛 폴더가 남아 있음", old, True, True, (old.strip('"'),), new),
+                ("zip을 한 번 실행해 봄", old, True, False, (old.strip('"'),), old),
+                ("main.py로 쓰는 중", script, True, True, (r"C:\Python\pythonw.exe",), script),
+                ("설정만 초기화함", new.lower(), False, True, (), ""),
+                ("꺼 둠, 다른 폴더의 앱", old, False, True, (), old)):
+            with self.subTest(name):
+                self.assertEqual(self._repair(registered, enabled, installed, existing), expected)
+
 
 class ConfigTest(unittest.TestCase):
     def setUp(self):

@@ -166,6 +166,21 @@ class ServiceFilterTest(unittest.TestCase):
         self.now += 20.0
         self.assertEqual(self._listen("Song"), (Decision.ALLOW, sf.FLO))
 
+    def test_long_pause_in_hidden_youtube(self):
+        """가려 둔 유튜브에서 자동으로 넘어간 영상을 오래 멈추면, 그 뒤로 기타로 잡혀 계속 막혔음"""
+        for name, windows in (("다른 탭", ["뉴스 — Mozilla Firefox"]), ("유튜브 첫 화면", ["YouTube — Mozilla Firefox"])):
+            with self.subTest(name):
+                self.filter = self._make()
+                self.windows = [youtube("V1")]
+                self._listen("V1", 20)
+                self.windows = windows
+                self.assertEqual(self._listen("V2", 20), (Decision.BLOCK, sf.YOUTUBE))
+                for _ in range(60):
+                    self.now += 1.0
+                    self.assertEqual(self._decide("V2", playing=False), (Decision.BLOCK, sf.YOUTUBE))
+                self.assertEqual(self._listen("V2", 20), (Decision.BLOCK, sf.YOUTUBE))
+                self.assertEqual(self._listen("V3"), (Decision.BLOCK, sf.YOUTUBE))
+
     def test_next_song_reported_as_paused(self):
         """파이어폭스는 다음 곡을 0.5초쯤 멈춘 상태로 먼저 알림. 그동안 기타로 잡혀 플로의 가사가 깜박였음"""
         for name, windows in (("플로 탭이 보임", [FLO_WINDOW]), ("다른 탭이 보임", ["뉴스 — Mozilla Firefox"])):

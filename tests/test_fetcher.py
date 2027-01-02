@@ -585,6 +585,24 @@ class NotificationTest(FetcherCase):
         self.assertEqual(self._fetch(), "lyrics_ready")
         self.assertEqual(cache.get("a::곡")["source"], "local")
 
+    def test_local_file_without_times(self):
+        """시각이 없는 .lrc는 싱크 없는 가사로 쓰고, 빈 파일은 온라인에서 찾음. 둘 다 계속 실패로 나왔음"""
+        folder = TEMP / "lrc_plain"
+        folder.mkdir(exist_ok=True)
+        self.config.use_local_folder, self.config.local_folder = True, str(folder)
+        for number, (suffix, text, expected, saved) in enumerate((
+                ("lrc", "[ar:가수]\n첫 줄\n둘째 줄", "plain_ready", ("local", "첫 줄\n둘째 줄")),
+                ("lrc", "", "lyrics_ready", ("netease", None)),
+                ("txt", " \n", "lyrics_ready", ("netease", None)),
+                ("lrc", "[ar:가수]\n[00:01.00]", "lyrics_ready", ("netease", None)))):
+            title = f"파일 곡{number}"
+            (folder / f"{title}.{suffix}").write_text(text, encoding="utf-8")
+            self.sources.plans[title] = {"netease": (0, synced("[00:01.00]a"))}
+            with self.subTest(number):
+                self.assertEqual(self._fetch(title), expected)
+                found = cache.get(f"a::{title}")
+                self.assertEqual((found["source"], found["plain_text"]), saved)
+
 
 class ReadTextTest(unittest.TestCase):
     """로컬 가사 파일의 글자 형식"""

@@ -16,7 +16,7 @@ from src import backup, config, log
 from src.history import SettingsHistory
 from src.i18n import I18n, tr
 
-from src.config import AppConfig, save_config, set_startup_registry
+from src.config import AppConfig, repair_startup_registry, save_config, set_startup_registry
 from src.media.base import PlaybackControls, RepeatMode, TrackInfo
 from src.media.gsmtc import GsmtcWorker
 from src.media.service_filter import UNKNOWN, YOUTUBE_MUSIC
@@ -26,7 +26,7 @@ from src.lyrics.fetcher import CHANGED, NOT_FOUND, SAVE_FAILED, UNAVAILABLE, Lyr
 from src.lyrics.lrc_parser import LrcLine
 from src.lyrics.translator import LyricsTranslator
 from src.sync.engine import SyncEngine
-from src.updater import Updater
+from src.updater import INSTALLED, SOURCE, Updater, install_kind
 from src.version import VERSION
 from src.ui import looks, theme
 from src.ui.overlay import NOTICE_MS, LyricsOverlay, offset_text
@@ -163,6 +163,8 @@ class AppController(QObject):
         self._tray.show()
         self._hotkeys.register_all(self)
         self.updater.start()
+        if (kind := install_kind()) != SOURCE:
+            repair_startup_registry(self._cfg.launch_on_startup, kind == INSTALLED)
         unavailable = [display_name(getattr(self._cfg.hotkeys, action)) for action in self._hotkeys.unavailable()]
         # 알림은 하나씩만 보이므로 한 번에 모아 알림
         notices = [tr(f"config_{config.recovery}")] if config.recovery else []

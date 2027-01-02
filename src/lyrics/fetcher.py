@@ -21,7 +21,7 @@ from src.lyrics import cache as lyric_cache
 from src.lyrics.availability import SourceUnavailable, first_found
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.language_version import without_mark
-from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality
+from src.lyrics.lrc_parser import LrcLine, parse_lrc, sync_quality, without_tags
 from src.lyrics.matching import GuessMatcher, TrackMatcher, romanize_hangul, same_lyrics
 from src.lyrics.normalizer import (
     compare_key, compose, is_cover, normalize_artist, normalize_title, extract_artist_from_title, extract_cover_source,
@@ -439,8 +439,11 @@ class LyricsFetcher(QObject):
             if path.exists():
                 text = read_text(path)
                 if path.suffix == ".lrc":
-                    return text, None
-                return None, text
+                    if sync_quality(text):
+                        return text, None
+                    text = without_tags(text)
+                if text.strip():   # 비어 있으면 다음 파일이나 온라인에서 찾음
+                    return None, text
         return None
 
     def _on_done(self, track_id: str, future):

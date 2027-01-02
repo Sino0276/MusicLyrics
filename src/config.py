@@ -310,22 +310,52 @@ def _startup_command() -> str:
     return f'"{exe}" "{Path(__file__).parent.parent / "main.py"}"'
 
 
+_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_RUN_NAME = "LyricsOverlay"   # packaging/installer.iss의 RunValue와 같은 이름
+
+
 def set_startup_registry(enabled: bool) -> None:
     """Windows 시작 프로그램 레지스트리 등록/해제"""
     if sys.platform != "win32":
         return
     import winreg
-    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-    app_name = "LyricsOverlay"
     try:
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE)
-        if enabled:
-            winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, _startup_command())
-        else:
-            try:
-                winreg.DeleteValue(key, app_name)
-            except FileNotFoundError:
-                pass
-        winreg.CloseKey(key)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                winreg.SetValueEx(key, _RUN_NAME, 0, winreg.REG_SZ, _startup_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, _RUN_NAME)
+                except FileNotFoundError:
+                    pass
     except Exception:
         log.exception("시작 시 자동 실행 설정 실패")
+
+
+def _registered_command() -> str:
+    """자동 실행으로 등록된 명령. 없으면 빈 문자열"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as key:
+            return str(winreg.QueryValueEx(key, _RUN_NAME)[0])
+    except FileNotFoundError:
+        return ""
+
+
+def repair_startup_registry(enabled: bool, installed: bool) -> None:
+    """배포판을 시작할 때 자동 실행을 설정과 맞춤. zip에서 설치 파일로 옮기거나 다시 설치하면 등록이 어긋남.
+
+    함께 쓰는 다른 폴더의 앱이 있으면 설치한 앱(installed)만 등록을 가져오고, main.py 등록은 그대로 둔다.
+    """
+    try:
+        command = _registered_command()
+        is_ours = command.lower() == _startup_command().lower()
+        target = Path(command[1:].partition('"')[0] if command.startswith('"') else command)
+        if not enabled:
+            if is_ours:
+                set_startup_registry(False)
+        elif not command or not target.exists() or (
+                installed and not is_ours and target.name.lower() == Path(sys.executable).name.lower()):
+            set_startup_registry(True)
+    except OSError:
+        log.exception("자동 실행 등록을 확인하지 못함")

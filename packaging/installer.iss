@@ -62,6 +62,7 @@ Filename: "{app}\{#ExeName}"; Parameters: "--restart --updated"; Flags: nowait s
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   RunValue = 'LyricsOverlay';   { src/config.py의 set_startup_registry와 같은 이름 }
+  AppMutex = 'Local\LyricsOverlay';   { src/instance.py의 잠금 이름 }
 
 var
   Installed: Boolean;
@@ -72,14 +73,15 @@ begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';
 end;
 
-{ 실행 중인 앱이 설정을 저장하고 끝나게 함. 설치된 앱이 없으면 할 일이 없음 }
+{ 실행 중인 앱이 설정을 저장하고 끝나게 함. 설치된 앱이 없으면 할 일이 없음.
+  실행 중이 아닐 때 --quit을 요구하면, 파일이 빠져 켜지지 않는 앱을 다시 설치하거나 제거할 수 없음 }
 function QuitApp(): Boolean;
 var
   Exe: String;
   Code: Integer;
 begin
   Exe := ExpandConstant('{app}\{#ExeName}');
-  Result := not FileExists(Exe)
+  Result := not CheckForMutexes(AppMutex) or not FileExists(Exe)
     or (Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0));
 end;
 
