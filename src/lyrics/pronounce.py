@@ -16,6 +16,7 @@ from functools import lru_cache
 
 from src.log import describe
 from src.lyrics.chinese_hangul import chinese_to_hangul
+from src.lyrics.japanese_number import write_digits
 from src.lyrics.japanese_reading import KANJI, Word, is_counter, resolve
 from src.lyrics.kana_romaji import kana_to_romaji
 from src.lyrics.language import is_credit
@@ -189,7 +190,7 @@ def japanese_words(text: str) -> list[str] | None:
     tokenizer = _sudachi()
     if tokenizer is None:
         return None
-    text = _apply_furigana(modernize(text), tokenizer)
+    text = _apply_furigana(write_digits(modernize(text)), tokenizer)
 
     words: list[str] = []
     prev_pos, prev_surface = None, ""

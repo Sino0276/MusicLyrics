@@ -49,6 +49,7 @@ class MainWindow(QMainWindow):
         self._page_themes: ThemePage | None = None
         self._undo_shortcuts: list[QShortcut] = []
         self._service_warning = False   # 유튜브 뮤직 구분 실패 표시 (페이지를 다시 만들어도 유지)
+        self._key_problems: dict[str, str] = {}   # 번역 서비스 → 키의 문제
 
         self.setWindowTitle(tr("app_title"))
         self.setMinimumSize(784, 544)
@@ -148,6 +149,7 @@ class MainWindow(QMainWindow):
         if self._page_settings:
             page.restore_place(self._page_settings)
         page.set_service_warning(self._service_warning)
+        page.set_key_problems(self._key_problems)
         page.open_themes.connect(lambda: self._switch_page("themes"))
         if self._ctrl:
             page.changed.connect(self._ctrl.settings_changed)
@@ -319,6 +321,11 @@ class MainWindow(QMainWindow):
         """유튜브 뮤직 구분 실패 경고 표시/숨김"""
         self._service_warning = visible
         self._page_settings.set_service_warning(visible)
+
+    def set_key_problems(self, problems: dict[str, str]):
+        """번역 서비스의 키가 틀리거나 한도를 다 썼다는 경고"""
+        self._key_problems = problems
+        self._page_settings.set_key_problems(problems)
 
     def set_status(self, msg: str):
         self._status = msg

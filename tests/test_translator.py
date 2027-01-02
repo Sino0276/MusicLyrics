@@ -8,7 +8,7 @@ from src.lyrics import cache, translator as translator_module
 from src.lyrics.translator import LyricsTranslator
 from src.lyrics.translators import deepl, fallback_order
 from src.lyrics.translators.base import (
-    AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest, has_other_lines,
+    AUTH, BUSY, LIMITED, NO_KEY, NOT_INSTALLED, QUOTA, REFUSED, TranslationError, TranslationRequest, has_other_lines,
 )
 from tests.support import CacheCase, record, wait_until
 
@@ -97,9 +97,45 @@ class FallbackTest(TranslatorCase):
         translator._cfg.claude_api_key = "new"   # 키를 추가하면 바로 사용
         self.assertEqual(self._translate(translator), (["claude"], [None, ("fallback", "claude"), "claude"]))
 
-    def test_missing_key_is_reported(self):
-        self.failures = {"google": QUOTA}
-        self.assertEqual(self._translate(self._make()), (["google"], [None, ("failed", NO_KEY)]))
+    def test_failure_without_key(self):
+        """키 없이 쓰는 Google이 잠시 실패했을 때 키를 넣으라고 하지 않음. Google을 쓸 수 없을 때만 안내"""
+        for kind, reported in [(LIMITED, LIMITED), (BUSY, BUSY), (NOT_INSTALLED, NO_KEY)]:
+            with self.subTest(kind):
+                self.failures = {"google": kind}
+                self.assertEqual(self._translate(self._make()), (["google"], [None, ("failed", reported)]))
+
+    def test_key_problem_is_reported_once(self):
+        """키가 틀리거나 한도를 다 쓰면 다른 서비스로 번역하더라도 한 번 알리고, 풀리면 다시 알림"""
+        translator, seen = self._make(deepl="d", claude="c"), []
+        record(seen, "problem", translator.key_problem)
+        self.failures = {"deepl": QUOTA, "claude": BUSY}   # 연결 실패는 사용자가 고칠 것이 아님
+        for _ in range(2):
+            cache.clear_all()
+            translator._recent_errors.clear()
+            self._translate(translator)
+        self.assertEqual((seen, translator.key_problems()), ([("problem", "deepl", QUOTA)], {"deepl": QUOTA}))
+        self.failures = {}
+        cache.clear_all()
+        translator._recent_errors.clear()
+        self._translate(translator)
+        self.assertEqual((seen[1:], translator.key_problems()), ([("problem", "deepl", "")], {}))
+
+    def test_problem_of_old_key_is_not_reported(self):
+        """요청하는 사이에 키를 바꿨으면 이전 키의 문제는 알리지 않음"""
+        translator = self._make(deepl="d")
+        self.failures = {"deepl": AUTH}
+        old = TranslationConfig("deepl", "옛-키", "")
+        with self.assertRaises(TranslationError):
+            translator._request("deepl", old.api_key("deepl"), TranslationRequest(["空"], "ja", "ko"))
+        self.assertEqual(translator.key_problems(), {})
+
+    def test_unsendable_key(self):
+        """한글이나 공백이 섞인 키는 연결 오류가 아니라 잘못된 키로 알림"""
+        for key in ("한글키", "a b", "a\u200bb"):
+            translator = self._make(deepl=key)
+            self.assertEqual(self._translate(translator)[0], ["google"])
+            self.assertEqual(translator.key_problems(), {"deepl": AUTH})
+            cache.clear_all()
 
 
 class RetranslateTest(TranslatorCase):

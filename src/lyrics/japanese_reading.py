@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from src.lyrics.japanese_number import read_number
+
 KANJI = re.compile(r"[一-鿿々]")
 
 # 사전은 격식체나 인명으로 읽지만 가사에서는 이렇게 읽는 단어
@@ -16,7 +18,7 @@ _FIXED = {
     "一途": "イチズ", "一千": "イッセン", "一回": "イッカイ", "正義": "セイギ", "正気": "ショウキ",
     "四方": "シホウ", "春風": "ハルカゼ", "海月": "クラゲ", "塵": "チリ",
     "素振り": "ソブリ", "性根": "ショウネ", "雑言": "ゾウゴン", "瞬く": "マタタク",
-    "求め行く": "モトメユク", "酩酩": "メイメイ", "こんにちは": "コンニチワ", "こんばんは": "コンバンワ",
+    "求め行く": "モトメユク", "三本": "サンボン", "三百": "サンビャク", "酩酩": "メイメイ", "こんにちは": "コンニチワ", "こんばんは": "コンバンワ",
 }
 # 조사로 쓰일 때 소리가 달라지는 글자
 _PARTICLES = {"は": "ワ", "へ": "エ"}
@@ -27,6 +29,8 @@ _STANDALONE = {
 }
 # 一つ, 二つ …
 _NATIVE_NUMBERS = dict(zip("一二三四五六七八九", "ヒト フタ ミッ ヨッ イツ ムッ ナナ ヤッ ココノ".split()))
+# 사전이 단위로 표시하지 않았지만 수와 이어 읽는 말
+_NOUN_COUNTERS = {"人", "曲", "話", "世紀"}
 # '~한 식으로'의 뜻일 때만 フウ
 _MANNER_BEFORE_KAZE = {"あんな", "こんな", "そんな", "どんな", "いう"}
 # '온 ~에'의 뜻으로 中를 ジュウ로 읽는 앞말
@@ -81,6 +85,8 @@ def _contextual(prev: Word, word: Word, following: Word) -> str | None:
         return None if prev.surface in ("な", "た") else "カゼ"    # 吹いた風 / 疲れた風
     if surface == "中" and prev.surface in _THROUGHOUT:
         return "ジュウ"
+    if surface == "話" and prev.surface.startswith("第"):    # 第一話
+        return "ワ"
     if surface == "四六" and following.surface == "時":    # 四六時中
         return "シロク"
     if surface == "一" and following.surface == "晩":
@@ -101,15 +107,14 @@ def _contextual(prev: Word, word: Word, following: Word) -> str | None:
 
 def _join_counter(number: Word, counter: Word) -> None:
     """수사와 단위가 이어질 때의 소리 변화: 一回 イッカイ, 一歩 イッポ, 四年 ヨネン"""
-    if number.reading.endswith("ヨン") and counter.surface in ("年", "人", "時"):
-        number.reading = number.reading[:-1]
-        return
     head = counter.reading[:1]
     if head in tuple("カキクケコハヒフヘホパピプペポ"):
         endings = ("イチ", "ハチ", "ロク", "ャク", "ジュウ")
     elif head in tuple("サシスセソタチツテト"):
         endings = ("イチ", "ハチ", "ジュウ")
     else:
+        return
+    if counter.reading == "パーセント" and number.reading.endswith("ャク"):   # 百パーセント
         return
     if number.reading.endswith(endings):
         number.reading = number.reading[:-1] + "ッ"
@@ -126,7 +131,15 @@ def resolve(words: list[Word]) -> list[Word]:
             word.reading = fixed
         elif word.pos[0] == "接続詞" and word.surface.endswith("は"):   # では, または
             word.reading = word.reading[:-1] + "ワ"
-    for number, counter in zip(words, words[1:]):
-        if number.pos[1] == "数詞" and KANJI.search(number.surface) and is_counter(counter.pos):
+    for i, number in enumerate(words):
+        if number.pos[1] != "数詞" or not KANJI.search(number.surface):
+            continue
+        counter = words[i + 1] if i + 1 < len(words) else _EDGE
+        has_counter = is_counter(counter.pos) or counter.surface in _NOUN_COUNTERS
+        number.reading, reading = read_number(
+            number.surface, number.reading, counter.surface if has_counter else "", counter.reading,
+            words[i - 1].surface if i else "")
+        if has_counter:
+            counter.reading = reading
             _join_counter(number, counter)
     return words

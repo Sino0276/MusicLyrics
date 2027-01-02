@@ -136,6 +136,7 @@ class AppController(QObject):
         self._translator.translation_ready.connect(self._on_translation_ready)
         self._translator.translation_fallback.connect(self._on_translation_fallback)
         self._translator.translation_failed.connect(self._on_translation_failed)
+        self._translator.key_problem.connect(self._on_key_problem)
         self._translator.retranslated.connect(self._on_retranslated)
 
     # ------------------------------------------------------------------
@@ -352,10 +353,21 @@ class AppController(QObject):
             self._main_window.set_status(
                 tr("translation_fallback_used", name=provider_name(provider)))
 
-    def _on_translation_failed(self, track_id: str, kind: str):
+    def _on_translation_failed(self, track_id: str, kind: str, provider: str):
         """번역이 비어 있는 이유를 상태 줄에 표시"""
         if track_id == self._current_track_id:
-            self._notice(tr(f"translation_error_{kind}"))
+            self._notice(tr(f"translation_error_{kind}", name=provider_name(provider)))
+
+    def _on_key_problem(self, provider: str, kind: str):
+        """번역 서비스의 키를 고쳐야 함을 한 번 알리고, 고칠 때까지 설정 화면에 표시"""
+        self._main_window.set_key_problems(self._translator.key_problems())
+        if not kind:
+            return
+        message = tr(f"translation_error_{kind}", name=provider_name(provider))
+        if self._are_lyrics_shown():
+            self._notice(message)
+        else:
+            self._tray.notify(message)
 
     def _on_retranslated(self, track_id: str, provider: str):
         """다시 번역 완료 안내"""
@@ -582,6 +594,7 @@ class AppController(QObject):
 
     def refresh_translation(self):
         """번역 서비스/키 변경 시 호출 — 아직 번역이 없는 현재 곡에 바로 적용"""
+        self._translator.forget_changed_keys()
         if self._current_track_id and self._current_lines:
             self._request_translation(self._current_lines)
 

@@ -72,6 +72,10 @@ class MainWindowHost:
     def set_service_warning(self, visible: bool):
         self._keep("set_service_warning", visible)
 
+    def set_key_problems(self, problems: dict[str, str]):
+        """번역 서비스 → 키의 문제"""
+        self._keep("set_key_problems", problems)
+
     def set_can_undo(self, enabled: bool):
         self._keep("set_can_undo", enabled)
 

@@ -8,7 +8,7 @@ from typing import Callable
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+    QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPushButton, QSizePolicy, QSpinBox, QStyledItemDelegate, QWidget,
 )
 
@@ -67,6 +67,7 @@ class SettingsPage(CategoryView):
         ignore_wheel(self)
         leave_undo_to_window(self)
         self.set_service_warning(False)
+        self.set_key_problems({})
         self.show_category(_CATEGORIES[0])
 
     def _set(self, target, name: str, value):
@@ -272,8 +273,12 @@ class SettingsPage(CategoryView):
 
     def set_service_warning(self, visible: bool):
         """유튜브 뮤직 구분 실패 경고. 다른 분류를 보고 있어도 알 수 있게 메뉴에도 표시"""
-        self._lbl_service_warning.setVisible(visible)
-        self._buttons["services"].setText(tr("settings_services") + ("  ⚠" if visible else ""))
+        self._show_warning("services", self._lbl_service_warning, visible)
+
+    def _show_warning(self, category: str, label: QLabel, visible: bool):
+        """분류 안의 경고 문구와, 그 분류 이름 옆의 표시"""
+        label.setVisible(visible)
+        self._buttons[category].setText(tr(f"settings_{category}") + ("  ⚠" if visible else ""))
 
     # ── 가사 검색 ────────────────────────────────────────────────────────
 
@@ -368,7 +373,16 @@ class SettingsPage(CategoryView):
             self._add_key(card, f"{name} API Key", tr("translation_key_placeholder", name=name), cfg,
                           f"{provider}_api_key").editingFinished.connect(self._refresh_translation)
         card.add_note(note(tr("translation_fallback_hint")))
+        self._lbl_key_problems = text_style(note(""), "warning", 12)
+        card.add_note(self._lbl_key_problems)
         return [card]
+
+    def set_key_problems(self, problems: dict[str, str]):
+        """키가 틀리거나 한도를 다 쓴 서비스(→ 오류 종류)의 경고"""
+        self._lbl_key_problems.setText("\n".join(
+            tr(f"translation_error_{kind}", name=provider_name(provider))
+            for provider, kind in problems.items()))
+        self._show_warning("translation", self._lbl_key_problems, bool(problems))
 
     def _refresh_translation(self):
         """번역 설정 변경을 현재 곡에 반영"""

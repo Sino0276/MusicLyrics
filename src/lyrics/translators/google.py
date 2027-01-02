@@ -3,7 +3,7 @@
 비공식 경로라 요청이 많으면 한동안 거부(429)될 수 있다.
 """
 from src.lyrics.translators.base import (
-    BUSY, NOT_INSTALLED, QUOTA, TranslationError, TranslationRequest,
+    BUSY, LIMITED, NOT_INSTALLED, TranslationError, TranslationRequest,
 )
 
 _MAX_CHARS = 4500    # 요청당 약 5000자 제한의 여유분
@@ -41,7 +41,7 @@ def translate(request: TranslationRequest, api_key: str = "") -> list[str | None
             for i, part in zip(chunk, parts):
                 results[i] = part
     except TooManyRequests as e:
-        raise TranslationError(QUOTA) from e
+        raise TranslationError(LIMITED) from e
     except Exception as e:
         raise TranslationError(BUSY, type(e).__name__) from e
     return results

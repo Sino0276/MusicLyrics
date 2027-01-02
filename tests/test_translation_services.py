@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from src.lyrics.translators import claude, deepl, google
-from src.lyrics.translators.base import AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest
+from src.lyrics.translators.base import AUTH, BUSY, LIMITED, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest
 
 
 class ServiceCase(unittest.TestCase):
@@ -41,7 +41,7 @@ class DeepLTest(ServiceCase):
         self.assertTrue(deepl._endpoint("k").startswith("https://api.deepl.com"))
 
     def test_errors(self):
-        for status, kind in ((403, AUTH), (456, QUOTA), (429, BUSY), (503, BUSY)):
+        for status, kind in ((401, AUTH), (403, AUTH), (456, QUOTA), (429, BUSY), (503, BUSY)):
             with self.subTest(status):
                 self.status = status
                 self.assert_error(kind, deepl.translate, self.REQUEST, "k")
@@ -96,7 +96,9 @@ class ClaudeTest(ServiceCase):
                 self.assert_error(kind, claude.translate, self.REQUEST, "k")
 
     def test_errors(self):
-        for status, message, kind in ((401, "bad", AUTH), (400, "Your credit balance is too low", QUOTA),
+        for status, message, kind in ((401, "bad", AUTH), (403, "no", AUTH), (400, "Your credit balance is too low", QUOTA), (402, "billing", QUOTA),
+                                      (400, "You have reached your specified API usage limits.", QUOTA),
+                                      (400, "bad request", BUSY), (429, "slow down", BUSY),
                                       (529, "over", BUSY)):
             with self.subTest(status):
                 self.status = status
@@ -134,7 +136,7 @@ class GoogleTest(ServiceCase):
 
     def test_errors(self):
         from deep_translator.exceptions import TooManyRequests
-        for error, kind in ((TooManyRequests(), QUOTA), (OSError(), BUSY)):
+        for error, kind in ((TooManyRequests(), LIMITED), (OSError(), BUSY)):
             with self.subTest(kind):
                 self.answer = mock.Mock(side_effect=error)
                 self.assert_error(kind, google.translate, self.REQUEST)

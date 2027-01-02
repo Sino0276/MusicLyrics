@@ -14,6 +14,7 @@ from src.instance import (
 )
 from src.ui import fonts
 from src.ui.theme import app_icon
+from src.updater import install_kind
 from src.version import VERSION
 
 # 재시작할 때 기존 앱이 완전히 끝나기를 기다리는 시간 (ms)
@@ -24,6 +25,13 @@ def _use_own_taskbar_icon():
     """작업 표시줄에서 Python 아이콘 대신 앱 아이콘을 쓰게 함. 실행 파일은 이미 자기 아이콘을 사용"""
     if not getattr(sys, "frozen", False):
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LyricsOverlay")
+
+
+def _environment() -> str:
+    """오류의 원인을 찾을 때 필요한 앱과 PC의 버전"""
+    windows = sys.getwindowsversion()
+    python = ".".join(map(str, sys.version_info[:3]))
+    return f"{VERSION} ({install_kind()}), Windows {windows.major}.{windows.minor}.{windows.build}, Python {python}"
 
 
 def main():
@@ -53,7 +61,7 @@ def main():
         show_running_instance()
         sys.exit("이미 실행 중입니다.")
 
-    logger.info("앱 시작")
+    logger.info("앱 시작: %s", _environment())
     config = load_config()
     # UI 생성 전에 저장된 언어 적용
     I18n.instance().set_language(config.language)

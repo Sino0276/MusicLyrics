@@ -7,16 +7,18 @@ NO_KEY = "no_key"            # API 키 미입력
 AUTH = "auth"                # 키가 잘못됨
 QUOTA = "quota"              # 사용량/잔액 소진
 BUSY = "busy"                # 일시적 오류, 연결 실패
+LIMITED = "limited"          # 키 없이 쓰는 서비스가 요청이 많다며 잠시 거절
 REFUSED = "refused"          # 서비스가 이 가사의 번역을 거절
 NOT_INSTALLED = "not_installed"
 
 
 class TranslationError(Exception):
-    """번역 실패. kind로 사용자에게 보여 줄 이유를 구분"""
+    """번역 실패. kind로 사용자에게 보여 줄 이유를 구분하고, provider는 실패한 서비스 (조율하는 쪽에서 채움)"""
 
-    def __init__(self, kind: str, detail: str = ""):
+    def __init__(self, kind: str, detail: str = "", provider: str = ""):
         super().__init__(detail or kind)
         self.kind = kind
+        self.provider = provider
 
 
 @dataclass(frozen=True)

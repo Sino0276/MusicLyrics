@@ -592,14 +592,36 @@ class AppTest(AppCase):
         self.app._on_refetched("가수::다른 곡", "unavailable")
         self.assertFalse(self.app._retry_timer.isActive())
 
+    def test_key_problem(self):
+        """번역 키가 틀리면 한 번 알리고, 키를 바꿀 때까지 설정 화면에 이유를 표시"""
+        self._play("곡")
+        translator, page = self.app._translator, lambda: self.window._page_settings
+        self.config.translation.deepl_api_key = "틀린 키"
+        message = tr("translation_error_auth", name="DeepL")
+        translator._set_key_problem("deepl", "틀린 키", "auth")
+        self.assertIn(message, self._overlay_texts())
+        self.window._retranslate()   # 화면을 다시 만들어도 유지
+        self.assertEqual(page()._lbl_key_problems.text(), message)
+        self.assertIn("⚠", page()._buttons["translation"].text())
+        self.app.refresh_translation()
+        self.assertTrue(translator.key_problems())
+        self.config.translation.deepl_api_key = "새 키"
+        self.app.refresh_translation()
+        self.assertEqual(page()._lbl_key_problems.text(), "")
+        self.assertNotIn("⚠", page()._buttons["translation"].text())
+        self.notify.assert_not_called()
+        self.overlay.hide()
+        translator._set_key_problem("claude", "", "quota")
+        self.notify.assert_called_once_with(tr("translation_error_quota", name="Claude"))
+
     def test_results_are_shown_without_main_window(self):
         track_id = self._play("곡").track_id()
         self.app.use_lyrics(track_id, {"lrc_text": "[00:01.00]x", "plain_text": None, "source": "netease"})
         self.assertIn(tr("notice_picked"), self._overlay_texts())
         self.app._on_refetched(track_id, "not_found")
         self.assertIn(tr("notice_refetch_not_found"), self._overlay_texts())
-        self.app._on_translation_failed(track_id, "quota")
-        self.assertIn(tr("translation_error_quota"), self._overlay_texts())
+        self.app._on_translation_failed(track_id, "quota", "deepl")
+        self.assertIn(tr("translation_error_quota", name="DeepL"), self._overlay_texts())
         self.notify.assert_not_called()
         self.overlay.hide()   # 오버레이도 관리 창도 없으면 트레이로 알림
         self.app._on_refetched(track_id, "not_found")
@@ -834,6 +856,8 @@ class WindowNotOpenedTest(AppCase):
                 self._lyrics("가"), self.app._on_fetch_interrupted(self._play("라").track_id())),
             "허용되지 않은 서비스": lambda: (self._lyrics("가", True), self.app._on_media_blocked()),
             "플레이어를 닫음": lambda: (self._lyrics("가", True), self.app._on_media_ended()),
+            "번역 키 문제": lambda: (
+                self.app._translator._set_key_problem("deepl", "k", "auth"), self._lyrics("가")),
             "구분 실패": lambda: (self.app._on_service_changed("unknown"), self._lyrics("가")),
             "트레이에서 테마 변경": lambda: (
                 setattr(self.config.overlay, "theme", PRESETS["light"]), self.app.apply_overlay_style()),
@@ -850,6 +874,7 @@ class WindowNotOpenedTest(AppCase):
             buttons=(page.btn_pick.isHidden(), window._undo_bar._button.isEnabled()),
             lyrics=[(line.text, line.pron, line.trans) for line in view._lines], message=view.message(),
             current=view._current, levels=view._levels, warning=window._service_warning,
+            key_problems=window._page_settings._lbl_key_problems.text(),
             library=window._page_library._current_track_id, style=window.styleSheet(),
             art=[art.pixelColor(x, 32).getRgb() for x in range(0, 64, 9)])
 

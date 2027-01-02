@@ -1,5 +1,6 @@
 """오류 기록 파일과 프로세스 종료"""
 import logging
+import re
 import subprocess
 import sys
 import threading
@@ -9,12 +10,14 @@ from unittest import mock
 import requests
 from PySide6.QtCore import QTimer
 
+import main
 from src import log
 from src.config import TranslationConfig
 from src.lyrics.availability import handle_failure
 from src.lyrics.translator import LyricsTranslator
 from src.lyrics.translators import google
 from src.lyrics.translators.base import TranslationError
+from src.version import VERSION
 from tests.support import CacheCase, qt_app
 
 SECRET = "비밀-key-123"
@@ -68,6 +71,25 @@ class LogTest(CacheCase):
         for number in (1, 1, 1, 2):
             logger.warning("오류 %s", number)
         self.assertEqual(len(self._text().splitlines()), 2)
+
+    def test_same_kind_of_error_in_other_place_is_written(self):
+        """처리되지 않은 오류는 종류가 같아도 난 자리가 다르면 모두 남김"""
+        def first():
+            raise ValueError
+
+        def second():
+            raise ValueError
+        for job in (first, second, first):
+            try:
+                job()
+            except ValueError as e:
+                sys.excepthook(type(e), e, e.__traceback__)
+        text = self._text()
+        self.assertEqual((text.count("in first"), text.count("in second")), (1, 1))
+
+    def test_start_shows_versions(self):
+        """친구의 기록만 보고도 어떤 앱과 Windows인지 알 수 있게 함"""
+        self.assertRegex(main._environment(), rf"^{re.escape(VERSION)} \(source\), Windows \d+\.\d+\.\d+, Python 3\.\d+\.\d+$")
 
     def test_file_size_is_limited(self):
         logger = logging.getLogger("src.test")

@@ -60,6 +60,18 @@ def _parse(response, count: int) -> list[str | None]:
     return [rows.get(n) or None for n in range(1, count + 1)]
 
 
+def _error_kind(error) -> str:
+    """SDK 오류를 사용자에게 보여 줄 이유로 구분"""
+    status = getattr(error, "status_code", None)
+    if status in (401, 403):
+        return AUTH
+    # 잔액 부족과 사용 한도는 400이나 429로도 오므로 종류와 문구로 구분
+    message = str(error).lower()
+    if status == 402 or "SpendLimit" in type(error).__name__ or "credit balance" in message or "usage limits" in message:
+        return QUOTA
+    return BUSY
+
+
 def translate(request: TranslationRequest, api_key: str) -> list[str | None]:
     """가사 번역 (요청 1회)"""
     if not api_key:
@@ -85,12 +97,6 @@ def translate(request: TranslationRequest, api_key: str) -> list[str | None]:
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             )
-    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
-        raise TranslationError(AUTH) from e
-    except anthropic.BadRequestError as e:
-        # 잔액 부족도 400으로 오므로 문구로 구분
-        kind = QUOTA if "credit balance" in str(e).lower() else BUSY
-        raise TranslationError(kind, str(e)) from e
     except anthropic.APIError as e:
-        raise TranslationError(BUSY, type(e).__name__) from e
+        raise TranslationError(_error_kind(e), type(e).__name__) from e
     return _parse(response, len(request.lines))

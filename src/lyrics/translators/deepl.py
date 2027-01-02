@@ -46,7 +46,7 @@ def _post(api_key: str, body: dict) -> list[str]:
         )
     except requests.RequestException as e:
         raise TranslationError(BUSY, type(e).__name__) from e
-    if response.status_code == 403:
+    if response.status_code in (401, 403):
         raise TranslationError(AUTH)
     if response.status_code == 456:
         raise TranslationError(QUOTA)

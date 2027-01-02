@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -23,13 +24,19 @@ from src.lyrics.pronounce import pronounce_lines
 from src.lyrics.race import run_in_background
 from src.lyrics.translators import PROVIDERS, fallback_order
 from src.lyrics.translators.base import (
-    AUTH, BUSY, NO_KEY, QUOTA, REFUSED, TranslationError, TranslationRequest, has_other_lines,
+    AUTH, BUSY, LIMITED, NO_KEY, NOT_INSTALLED, QUOTA, REFUSED, TranslationError, TranslationRequest, has_other_lines,
 )
 
 log = logging.getLogger(__name__)
 
 # 오류 뒤 같은 설정으로 다시 요청하기까지 기다리는 시간 (초)
-_COOLDOWN_SEC = {AUTH: 3600.0, QUOTA: 3600.0, BUSY: 300.0}
+_COOLDOWN_SEC = {AUTH: 3600.0, QUOTA: 3600.0, LIMITED: 3600.0, BUSY: 300.0}
+
+# 사용자가 키나 요금제를 고쳐야 풀리는 오류
+_KEY_PROBLEMS = (AUTH, QUOTA)
+
+# 요청에 실어 보낼 수 있는 키. 한글이나 공백이 섞이면 보내기도 전에 연결 오류처럼 실패함
+_SENDABLE_KEY = re.compile(r"[!-~]+")
 
 # 키 없이 쓰는 대체 서비스. 여기서 받은 번역은 선택한 서비스를 쓸 수 있을 때 바꿈
 _STOPGAP = "google"
@@ -44,13 +51,16 @@ class LyricsTranslator(QObject):
     translation_ready(track_id, [(pron|None, trans|None), …])는 발음만 준비됐을 때와
     번역까지 끝났을 때 각각 발생한다.
     translation_fallback(track_id, 서비스)는 선택한 서비스 대신 다른 서비스로 번역했을 때,
-    translation_failed(track_id, 오류 종류)는 모든 서비스가 실패했을 때 발생한다.
+    translation_failed(track_id, 오류 종류, 서비스)는 모든 서비스가 실패했을 때 발생한다.
+    key_problem(서비스, 오류 종류)는 넣어 둔 키가 틀리거나 한도를 다 썼을 때 한 번만 발생하고,
+    풀리면 오류 종류를 비워 다시 발생한다. 지금 상태는 key_problems()로 알 수 있다.
     retranslated(track_id, 서비스)는 사용자가 요청한 다시 번역이 끝났을 때 발생한다.
     """
 
     translation_ready = Signal(str, list)
     translation_fallback = Signal(str, str)
-    translation_failed = Signal(str, str)
+    translation_failed = Signal(str, str, str)
+    key_problem = Signal(str, str)
     retranslated = Signal(str, str)
 
     def __init__(self, config: TranslationConfig):
@@ -63,9 +73,28 @@ class LyricsTranslator(QObject):
         self._upgrading: set[tuple[str, str]] = set()   # 선택한 서비스로 바꾸는 중이거나 거절당한 (곡, 서비스)
         # 최근 오류: (서비스, 키) → (오류 종류, 재시도 가능 시각)
         self._recent_errors: dict[tuple[str, str], tuple[str, float]] = {}
+        self._key_problems: dict[str, tuple[str, str]] = {}   # 서비스 → (키, 오류 종류). 이미 알린 것
 
     def should_translate(self, src_lang: str, ui_lang: str) -> bool:
         return src_lang[:2] != ui_lang[:2]
+
+    def key_problems(self) -> dict[str, str]:
+        """키를 고쳐야 쓸 수 있는 서비스 → 오류 종류"""
+        return {provider: kind for provider, (_, kind) in list(self._key_problems.items())}
+
+    def forget_changed_keys(self):
+        """키를 바꾸거나 지웠으면 이전 키의 문제는 더 알리지 않음"""
+        for provider, (api_key, _) in list(self._key_problems.items()):
+            if api_key != self._cfg.api_key(provider):
+                self._set_key_problem(provider, "", "")
+
+    def _set_key_problem(self, provider: str, api_key: str, kind: str):
+        """키의 문제를 기억하고, 달라졌을 때만 알림. kind가 비어 있으면 풀린 것"""
+        before = self._key_problems.pop(provider, None)
+        if kind:
+            self._key_problems[provider] = (api_key, kind)
+        if before != self._key_problems.get(provider):
+            self.key_problem.emit(provider, kind)
 
     def translate_async(self, track_id: str, lines: list[str], ui_lang: str):
         """비동기 번역 요청. 처리 중 설정이 바뀌어도 섞이지 않도록 복사본 사용"""
@@ -157,7 +186,7 @@ class LyricsTranslator(QObject):
         try:
             return self._translate_and_save(track_id, lines, prons, src_lang, ui_lang, cfg, providers)
         except TranslationError as e:
-            self.translation_failed.emit(track_id, e.kind)
+            self.translation_failed.emit(track_id, e.kind, e.provider)
             return None
 
     def _translate_and_save(self, track_id: str, lines: list[str], prons: list[str | None],
@@ -229,25 +258,35 @@ class LyricsTranslator(QObject):
                 return self._request(provider, cfg.api_key(provider), request), provider
             except TranslationError as e:
                 errors.append(e)
-        # 키를 넣은 서비스의 오류 → 키 미입력 순으로 알림 (마지막 대안의 오류는 제외)
-        raise next((e for e in errors[:-1] if e.kind != NO_KEY), errors[0])
+        # 키를 넣은 서비스의 오류 → 마지막 대안의 오류 순으로 알림. 키가 없어도 Google로 번역하므로,
+        # 잠시 실패했을 때 키를 넣으라고 하지 않음
+        last = errors[0] if errors[-1].kind == NOT_INSTALLED else errors[-1]
+        raise next((e for e in errors[:-1] if e.kind != NO_KEY), last)
 
     def _request(self, provider: str, api_key: str,
                  request: TranslationRequest) -> list[str | None]:
         """서비스 한 곳에 요청. 같은 키로 방금 실패했으면 요청하지 않고 같은 오류를 돌려줌"""
         kind, retry_at = self._recent_errors.get((provider, api_key), ("", 0.0))
         if kind and time.monotonic() < retry_at:
-            raise TranslationError(kind)
+            raise TranslationError(kind, provider=provider)
         try:
-            return PROVIDERS[provider](request, api_key)
+            if api_key and not _SENDABLE_KEY.fullmatch(api_key):
+                raise TranslationError(AUTH)
+            translated = PROVIDERS[provider](request, api_key)
         except Exception as e:
             error = e if isinstance(e, TranslationError) else TranslationError(BUSY, describe(e))
+            error.provider = provider
             if error.kind != NO_KEY:
                 log.warning("%s 번역 실패: %s, %s", provider, error.kind, describe(error.__cause__ or e))
             if error.kind in _COOLDOWN_SEC:
                 self._recent_errors[(provider, api_key)] = (
                     error.kind, time.monotonic() + _COOLDOWN_SEC[error.kind])
+            if error.kind in _KEY_PROBLEMS and api_key == self._cfg.api_key(provider):   # 그사이 바꾼 키가 아님
+                self._set_key_problem(provider, api_key, error.kind)
             raise error from e
+        if self._key_problems.get(provider, ("",))[0] == api_key:
+            self._set_key_problem(provider, "", "")
+        return translated
 
     def shutdown(self):
         self._pool.shutdown(wait=False, cancel_futures=True)

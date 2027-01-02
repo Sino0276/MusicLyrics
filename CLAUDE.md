@@ -69,6 +69,7 @@ src/
 │   ├── kana_romaji.py       # 가타카나 → 로마자 (헵번식)
 │   ├── chinese_hangul.py    # 중국어 → 한글 (외래어 표기법)
 │   ├── japanese_reading.py  # 일본어 단어 읽기를 문맥에 맞게 교정 (예외 단어 추가 위치)
+│   ├── japanese_number.py   # 일본어 숫자 읽기 (13秒 → 十三秒, 단위에 따라 달라지는 읽기 표)
 │   ├── rare_kanji.py        # 사전이 모르는 한자의 읽기 (옛 글자 변환, 동사 어간)
 │   ├── language.py          # 가사 언어 감지, 제작 정보 줄 구분
 │   ├── romaji.py            # 로마자로 적은 일본어 가사 감지, 일본어 가사와 같은 노래인지 소리로 비교
@@ -173,6 +174,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **Google 번역 바꾸기**: 번역은 만든 서비스(`translations.provider`)와 함께 저장. `google`로 저장된 곡은 재생할 때 저장된 번역을 먼저 보여 주고, 선택한 서비스로만 다시 번역해 바꿈(`LyricsTranslator._upgrade`). 실패해도 알리지 않음. `provider`가 NULL이면 어디서 번역했는지 모르므로 그대로 둠
 - **같은 가사의 번역 다시 쓰기**: 가사가 모두 같으면(시각과 빈 줄은 달라도 됨) 다른 이름으로 저장된 곡의 번역을 서비스 이름과 함께 복사(`cache.shared_translation`). 선택한 서비스의 번역이 먼저이고, 이미 번역이 있는 곡은 Google 번역을 선택한 서비스의 것으로 바꿀 때만 사용. 사용자가 누른 다시 번역은 항상 새로 요청
 - **한 줄에 섞인 번역**: DeepL은 짧은 줄의 번역에 문맥(`context`)으로 보낸 다른 줄까지 넣기도 함. 원문보다 너무 긴 줄(`has_other_lines`)은 문맥 없이 다시 요청하고, 그래도 길면 비움. 이미 저장된 곡은 그 줄을 비워 보여 주고 선택한 서비스로 다시 번역
+- **번역 키 문제 알리기**: 키가 틀리거나(`AUTH`) 한도를 다 쓰면(`QUOTA`) 다른 서비스로 번역하더라도 `LyricsTranslator.key_problem`으로 한 번 알리고, 풀리거나 키를 바꿀 때까지 설정의 번역에 표시. 연결 실패(`BUSY`)와 Google의 일시적 거절(`LIMITED`)은 사용자가 고칠 것이 아니므로 제외. 키가 없는 사람에게 Google의 일시적 실패를 키 입력 안내로 보여 주지 말 것
 - **다시 번역**: 기존 번역이 있으면 선택한 서비스만 사용하고, 실패하면 기존 번역 유지
 - **단축키 방식**: 키보드 훅으로 눌린 키를 직접 기억하는 방식(keyboard 라이브러리)은 사용하지 말 것. 뗐다는 신호를 놓친 키가 하나만 있어도 모든 단축키가 멈추고(키 코드가 0인 키가 눌린 채로 남는 PC가 있었음), PC가 바쁘면 Windows가 훅을 조용히 끊음. `RegisterHotKey`는 등록한 스레드에만 알리므로 `hotkeys._Listener` 스레드가 등록·해제·대기를 모두 맡음. 다른 프로그램이 먼저 쓰는 키는 등록되지 않으며, 시작할 때 트레이와 설정 화면에서 알림(`unavailable`)
 - **단축키 추가**: `HotkeyConfig` 항목, `HotkeyManager.register_all`의 콜백, locales의 `hk_<항목 이름>`을 함께 추가하면 설정 화면에 자동 표시
@@ -188,6 +190,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **재생 감지 비용**: 곡 정보 읽기가 가장 비싸므로 `gsmtc._Watched`가 변경 알림이 온 뒤 2초 동안과, 알림을 놓쳤을 때를 대비한 5초 간격으로만 읽음. 0.5초 주기에서는 재생 상태와 창 제목만 확인
 - **제작 정보 줄**: NetEase가 붙이는 `作词 : …` 같은 줄은 `language.is_credit`으로 구분해 언어 판별과 발음에서 제외(가사 화면에는 표시). 새 이름표는 `_CREDIT_WORD`에 추가. `【이름】: 가사`처럼 부르는 사람을 적은 줄은 가사이므로 제외하지 말 것
 - **발음 사전 메모리**: pypinyin은 약 50MB를 쓰므로 곡마다 `pronounce_lines`가 끝나면 내림. pypinyin의 단어 사전을 빼면(`PYPINYIN_NO_PHRASES`) 银行을 잘못 읽으므로 사용하지 말 것. 가사 전체의 발음은 `pronounce`를 직접 반복하지 말고 `pronounce_lines` 사용
+- **숫자 읽기**: `write_digits`가 아라비아 숫자를 한자로 바꾼 뒤 사전이 단위와 함께 읽고, `read_number`가 틀린 읽기(`三百`, `九時`, `二日`)를 바로잡음. 단위에 따라 달라지는 읽기는 `japanese_number.py`의 표에, 사전이 단위로 표시하지 않는 말은 `japanese_reading._NOUN_COUNTERS`에 추가. `1, 2, 3`이나 `4443で`처럼 부르는 법을 알 수 없는 숫자는 추측하지 않고 그대로 둠
 - **드문 한자**: sudachi가 읽지 못하는 한자는 `rare_kanji.py`가 옛 글자를 지금 글자로 바꾸거나(`隱す` → `隠す`), 사전에 있는 활용형에서 어간을 읽음(`眺む` ← `眺める`). 그래도 모르면 한자를 그대로 표시. 빠진 옛 글자는 `_OLD_AND_NEW`에, 특정 단어는 `japanese_reading._FIXED`에 추가. 앞뒤에 따라 달라지는 읽기(`側`, `良い`, `一日中`)는 `_contextual`에 추가. pykakasi는 GPL이고 메모리를 100MB 쓰면서 `拂う`를 후츠로 읽는 등 자주 틀려 뺐음
 - **줄 전환 애니메이션**: `motion_duration`·`motion_curve`가 강도를 시간과 탄력으로 바꿈. 화면 높이보다 멀리 이동하거나 창이 숨겨져 있으면 움직이지 않음. 멈춰 있을 때는 타이머가 돌지 않음
 - **스타일시트 그림**: 화살표와 체크 표시는 `src/ui/icons/*.svg` (Qt 스타일시트는 테두리로 삼각형을 그리지 못함)
@@ -213,7 +216,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **글꼴 목록**: `FontCombo`가 처음 열 때 채움. 미리 채우면 앱 시작이 0.8초 느려졌음
 - **긴 목록**: 줄마다 위젯이 있는 목록은 `LazyRowList` 사용. 모두 만들면 435곡에서 글자를 칠 때마다 1.7초 멈췄음
 - **도움말**: 사용법이 바뀌면 `help_*` 문구(3개 언어)도 함께 고칠 것
-- **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음
+- **오류 기록**: `except`에서 오류를 넘길 때 `log.warning`에 `describe(e)`를 쓰거나 `log.exception`을 사용. 예외 문구, 가사, API 키는 기록하지 않음. 시작할 때 앱·Windows·Python의 버전과 설치 종류를 남기므로(`main._environment`) 다른 PC의 문제는 이 줄부터 확인
 - **관리 창은 처음 열 때 만듦**: 앱 코드는 `MainWindow`를 직접 부르지 않고 `MainWindowHost`를 거침. 창에 새 정보를 전달할 때는 창이 없어도 기억해야 하면 `_keep`(필요 없어지는 이전 것은 `replaces`), 아니면 `_tell`로 메서드를 추가하고 `WindowNotOpenedTest`에 상황을 추가. 다른 화면에도 필요한 일(테마 색 정하기 등)은 관리 창이 아니라 `AppController`에 둘 것
 - **관리 창 없이 조작**: 관리 창은 보통 닫혀 있으므로 재생 중인 곡에 대한 동작과 안내는 단축키·트레이·오버레이(`flash_message`)만으로도 쓸 수 있어야 함. 결과 안내는 `AppController._report`로 보냄. 재생 중 화면의 상태 줄에 잠시만 보일 안내는 `set_status` 대신 `flash_status`
 - **가사 표시 지연 줄이기**: 곡 변경은 GSMTC 이벤트로 바로 감지. 순위가 더 높은 소스가 늦으면 싱크 가사는 1.5초, 싱크 없는 가사는 3초까지만 대기(`race.py`). 곡이 끝나기 20초 전에 서버에 미리 접속(`prepare_next`)
