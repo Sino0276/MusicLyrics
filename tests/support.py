@@ -1,4 +1,5 @@
 """여러 테스트가 함께 쓰는 도구"""
+import itertools
 import sqlite3
 import time
 import unittest
@@ -67,6 +68,12 @@ def full_disk():
 def unreadable_cache():
     """저장 파일을 읽지도 쓰지도 못하는 상태"""
     return mock.patch.object(cache, "_get_con", side_effect=sqlite3.OperationalError("unable to open database file"))
+
+
+def locked_once():
+    """다른 프로그램이 저장 파일을 잠깐 잠가 처음 한 번만 읽지 못하는 상태"""
+    error = sqlite3.OperationalError("database is locked")
+    return mock.patch.object(cache, "_get_con", side_effect=itertools.chain([error], itertools.repeat(cache._get_con())))
 
 
 class CacheCase(unittest.TestCase):

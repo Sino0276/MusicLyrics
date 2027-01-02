@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 import unittest
+from contextlib import closing
 from unittest import mock
 
 from src.lyrics import cache, cache_file
@@ -121,6 +122,43 @@ class RepairTest(CacheCase):
         with mock.patch.object(cache_file, "open_file", side_effect=sqlite3.OperationalError("locked")):
             self.assertRaises(sqlite3.OperationalError, cache.list_all)
         self.assertEqual((self._songs(), self.repaired), (SONGS + 1, []))
+
+    def test_full_disk_while_repairing(self):
+        """되살리는 도중 디스크가 가득 차면 깨진 파일과 사본을 그대로 두고, 다음에 다시 시도"""
+        for name, failing in [("내용을 넣는 중", "_insert_rows"), ("파일을 바꾸는 중", "os.replace")]:
+            with self.subTest(name):
+                self._back_up()
+                self._damage(0, 0.1)
+                backup = cache_file.backup_path(cache.CACHE_PATH)
+                os.utime(backup, (1, 1))   # 하루가 지난 사본
+                before = cache.CACHE_PATH.read_bytes()
+                error = sqlite3.OperationalError("database or disk is full")
+                real = os.replace
+
+                def replace(source, target):
+                    if str(source).endswith(".repair.db"):
+                        raise OSError
+                    real(source, target)
+                target = (mock.patch.object(cache_file, "_insert_rows", side_effect=error) if failing == "_insert_rows"
+                          else mock.patch.object(cache_file.os, "replace", replace))
+                self.repaired.clear()
+                with target:
+                    for _ in range(2):
+                        self.assertIsNone(cache.get("가수::고른 곡"))
+                self.assertEqual((cache.CACHE_PATH.read_bytes() == before, self.repaired), (True, []))
+                self.assertEqual(self._songs(), SONGS + 1)
+                self.assertTrue(cache.get("가수::고른 곡")["chosen"])
+                self.assertEqual(self.repaired, [SONGS + 1])
+
+    def test_empty_file_does_not_replace_backup(self):
+        """내용이 사라진 파일로 하루 지난 사본을 덮지 않음"""
+        self._back_up()
+        backup = cache_file.backup_path(cache.CACHE_PATH)
+        os.utime(backup, (1, 1))
+        cache.CACHE_PATH.unlink()
+        self.assertEqual(self._songs(), 0)
+        with closing(sqlite3.connect(str(backup))) as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM lyrics").fetchone()[0], SONGS + 1)
 
     def test_daily_backup(self):
         """하루에 한 번만 만들고, 만들지 못해도 앱은 동작하며, 모두 지우면 사본도 지움"""

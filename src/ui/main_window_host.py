@@ -37,6 +37,10 @@ class MainWindowHost:
         """재생 중 화면이 보이는지"""
         return self._window is not None and self._window.shows_lyrics()
 
+    def shows_library(self) -> bool:
+        """가사 보관함 화면이 보이는지"""
+        return self._window is not None and self._window.shows_library()
+
     def window(self) -> MainWindow:
         """관리 창. 아직 없으면 만들고 그동안 온 정보를 넘김"""
         if self._window is None:

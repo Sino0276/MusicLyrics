@@ -12,7 +12,7 @@ from src.lyrics.matching import RULES_VERSION, romanize_hangul
 from src.lyrics.normalizer import extract_cover_source
 from src.media.base import TrackInfo
 from tests import TEMP
-from tests.support import CacheCase, full_disk, record, unreadable_cache, wait_until
+from tests.support import CacheCase, full_disk, locked_once, record, unreadable_cache, wait_until
 
 ARTIST = "A"
 
@@ -501,6 +501,70 @@ class NotificationTest(FetcherCase):
                     self.assertEqual(self._fetch(), "lyrics_ready")
         self.assertEqual(told, [1])   # 곡마다 알리지 않음
         self.assertIsNone(cache.get("a::곡"))
+
+    def test_briefly_locked_file_keeps_saved_lyrics(self):
+        """잠깐 읽지 못했다고 저장된 가사를 "가사 없음"이나 다른 가사로 덮지 않음"""
+        track = TrackInfo("곡", ARTIST)
+        for found in (None, synced("[00:01.00]새")):
+            for chosen in (False, True):
+                cache.replace("a::곡", "local", "[00:01.00]이전", None, chosen=chosen)
+                cache.put_translation("a::곡", "ko", [["발음", "번역"]])
+                saved = cache.get("a::곡")
+                self.sources.plans["곡"] = {"netease": (0, found)}
+                with self.subTest(found=found, chosen=chosen):
+                    with locked_once():
+                        self.assertEqual(self.fetcher._fetch_blocking(track), ("a::곡", "[00:01.00]이전", None, "local"))
+                    self.assertEqual(cache.get("a::곡"), saved)
+                    self.assertEqual(cache.get_translation("a::곡", "ko"), [["발음", "번역"]])
+
+    def test_locked_file_without_saved_lyrics(self):
+        """잠깐 읽지 못했지만 저장된 가사가 없던 곡은 찾은 가사를 저장"""
+        self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]새"))}
+        with locked_once():
+            self.assertEqual(self.fetcher._fetch_blocking(TrackInfo("곡", ARTIST))[1], "[00:01.00]새")
+        self.assertEqual(cache.get("a::곡")["lrc_text"], "[00:01.00]새")
+
+    def test_refetch_while_locked(self):
+        """재검색할 때 저장된 가사를 읽지 못하면 바꾸거나 지우지 않음"""
+        cache.replace("a::곡", "netease", "[00:01.00]고름", None, chosen=True)
+        track = TrackInfo("곡", ARTIST)
+        for found, expected in ((None, "not_found"), (synced("[00:01.00]새"), "save_failed")):
+            self.sources.plans["곡"] = {"netease": (0, found)}
+            with self.subTest(expected), unreadable_cache():
+                self.assertEqual(self.fetcher._refetch_blocking(track), (expected, None))
+        with locked_once():   # 시작할 때만 읽지 못했으면, 그사이 고른 가사인지 알 수 없어 그대로 둠
+            self.assertEqual(self.fetcher._refetch_blocking(track), ("same", None))
+        self.assertEqual(cache.get("a::곡")["lrc_text"], "[00:01.00]고름")
+
+    def test_missing_lyrics_are_not_reported_as_unsaved(self):
+        """가사를 찾지 못한 곡은 저장하지 못해도 "찾은 가사를 저장하지 못함"이라고 알리지 않음"""
+        with mock.patch.object(cache, "on_save_failed") as told:
+            for broken in (full_disk, unreadable_cache):
+                with broken():
+                    self.assertEqual(self.fetcher._fetch_blocking(TrackInfo("없는 곡", ARTIST))[3], "none")
+            told.assert_not_called()
+            self.sources.plans["곡"] = {"netease": (0, synced("[00:01.00]a"))}
+            with unreadable_cache():
+                self.fetcher._fetch_blocking(TrackInfo("곡", ARTIST))
+            told.assert_called_once()
+
+    def test_wrong_language_is_replaced(self):
+        """제목에 적힌 언어가 아닌 가사를 저장했으면, 영어 가사이거나 후렴이 같아도 바꿈"""
+        chorus = [f"oh my love {i}" for i in range(8)]
+        korean, japanese = [f"오늘도 너를 {i}" for i in range(6)], [f"きょうもきみを {i}" for i in range(6)]
+
+        def lrc(lines):
+            return "\n".join(f"[00:{i + 10}.00]{line}" for i, line in enumerate(lines))
+        for title, old, new in [("노래 (English Ver.)", korean, [f"walking with you {i}" for i in range(6)]),
+                                ("노래 (KR Ver.)", japanese + chorus, korean + chorus)]:
+            track = TrackInfo(title, ARTIST, duration=200.0)
+            cache.put(track.track_id(), "netease", lrc(old), None)
+            with cache._lock:
+                cache._get_con().execute("UPDATE lyrics SET rules = 3")
+            with self.subTest(title), mock.patch.object(
+                    self.fetcher, "search_online", return_value=("netease", {**synced(lrc(new)), "verified": True})):
+                self.fetcher._recheck(track)
+                self.assertEqual(cache.get(track.track_id())["lrc_text"], lrc(new))
 
     def test_refetch_when_lyrics_cannot_be_saved(self):
         """저장된 가사가 있으면 번역과 어긋나지 않게 바꾸지 않고, 없으면 찾은 가사를 보여 줌"""

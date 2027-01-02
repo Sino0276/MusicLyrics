@@ -82,24 +82,49 @@ def open_file(path: Path) -> sqlite3.Connection:
 
 
 def repair(path: Path) -> tuple[sqlite3.Connection, int]:
-    """깨진 파일을 치우고 되살린 내용으로 새로 만듦. (연결, 되살린 곡 수) 반환. 기존 연결은 닫은 뒤에 호출할 것"""
-    broken = path.with_suffix(".broken.db")
-    # 쓰다 만 기록(-journal)이 남아 있으면 새 파일에 적용되어 또 깨지므로 함께 옮김
-    for suffix in ("-journal", ""):
-        old, new = Path(f"{path}{suffix}"), Path(f"{broken}{suffix}")
-        new.unlink(missing_ok=True)
-        if old.exists():
-            os.replace(old, new)
-    con = _connect(path)
+    """되살린 내용으로 새 파일을 만들어 깨진 파일과 바꿈. (연결, 되살린 곡 수) 반환. 기존 연결은 닫은 뒤에 호출할 것.
+
+    디스크가 가득 차는 등으로 실패하면 깨진 파일과 사본을 그대로 두어 다음에 다시 시도하게 한다.
+    """
+    broken, temp = path.with_suffix(".broken.db"), path.with_suffix(".repair.db")
     try:
-        for source in (broken, backup_path(path)):
-            _restore_rows(con, source)
-        count = con.execute("SELECT COUNT(*) FROM lyrics WHERE source != 'none'").fetchone()[0]
+        _remove(temp)
+        with closing(_connect(temp)) as con:
+            for source in (path, backup_path(path)):
+                _restore_rows(con, source)
+            count = con.execute("SELECT COUNT(*) FROM lyrics WHERE source != 'none'").fetchone()[0]
+        _swap(path, temp, broken)
     except BaseException:
-        con.close()
+        _remove(temp)
         raise
     log.warning("저장된 가사 파일이 깨져 새로 만듦 (되살린 곡 %d개, 이전 파일은 %s)", count, broken.name)
-    return con, count
+    return _connect(path), count
+
+
+def _with_journal(path: Path) -> tuple[Path, Path]:
+    """저장 파일과, 쓰다 만 기록(-journal). 기록이 남으면 새 파일에 적용되어 또 깨지므로 늘 함께 다룸"""
+    return Path(f"{path}-journal"), path
+
+
+def _remove(path: Path):
+    for file in _with_journal(path):
+        file.unlink(missing_ok=True)
+
+
+def _swap(path: Path, new: Path, old: Path):
+    """path의 파일을 old로 옮기고 new를 그 자리에 둠. 도중에 실패하면 되돌림"""
+    _remove(old)
+    moved = []
+    try:
+        for source, target in zip(_with_journal(path), _with_journal(old)):
+            if source.exists():
+                os.replace(source, target)
+                moved.append((target, source))
+        os.replace(new, path)
+    except OSError:
+        for target, source in moved:
+            os.replace(target, source)
+        raise
 
 
 def _connect(path: Path) -> sqlite3.Connection:
@@ -131,6 +156,8 @@ def _back_up(con: sqlite3.Connection, path: Path):
     try:
         if path.exists() and 0 <= time.time() - path.stat().st_mtime < _BACKUP_SEC:
             return
+        if path.exists() and not con.execute("SELECT 1 FROM lyrics LIMIT 1").fetchone():
+            return   # 내용이 사라진 파일로 사본까지 덮지 않음
         temp = path.with_suffix(".tmp")   # 만드는 도중 꺼져도 이전 사본이 남게 함
         temp.unlink(missing_ok=True)
         with closing(sqlite3.connect(str(temp))) as copy:

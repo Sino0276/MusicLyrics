@@ -3,6 +3,7 @@ import unittest
 
 from src.lyrics.language import detect_lyrics_lang
 from src.lyrics.matching import Candidate, TrackMatcher, same_lyrics
+from src.lyrics.language_version import has_mark, is_sung_in, version_language, without_mark
 from src.media.base import TrackInfo
 
 
@@ -98,7 +99,7 @@ class MatchingTest(unittest.TestCase):
                 self.assertFalse(track.accepts(found))
 
     def test_chooses_version_by_duration(self):
-        chosen = LADY.choose([candidate("LADY", "Kenshi Yonezu", 244), candidate("LADY", "Kenshi Yonezu", 207)])
+        chosen = LADY.ranked([candidate("LADY", "Kenshi Yonezu", 244), candidate("LADY", "Kenshi Yonezu", 207)])[0]
         self.assertEqual(chosen.duration, 207)
 
     def test_prefers_same_language_version(self):
@@ -107,7 +108,48 @@ class MatchingTest(unittest.TestCase):
                                 ("Idol -Japanese Version-", "Idol")):
             with self.subTest(title):
                 found = [candidate(t, "A", 200) for t in ("Idol (Korean Ver.)", "Idol", "Idol [English ver]")]
-                self.assertEqual(matcher("A", title, 200).choose(found).titles[0], expected)
+                self.assertEqual(matcher("A", title, 200).ranked(found)[0].titles[0], expected)
+
+    def test_title_comes_before_language_version(self):
+        """제목이 비슷한 같은 가수의 다른 곡이 언어 버전이 같다고 앞서지 않음"""
+        for title, right, wrong in [
+            ("Boy With Luv (Japanese ver.)", "Boy With Luv", "Boy In Luv (Japanese ver.)"),
+            ("Boy With Luv", "Boy With Luv (Korean ver.)", "Boy In Luv"),
+        ]:
+            track, found = matcher("A", title, 200), [candidate(wrong, "A", 230), candidate(right, "A", 200)]
+            with self.subTest(title):
+                self.assertEqual(track.ranked(found)[0].titles[0], right)
+                self.assertEqual(track.sort_all(found)[0].titles[0], right)
+        # 길이가 크게 다르면 표시가 없는 등록본이라도 뒤로
+        found = [candidate("Idol", "A", 320, 0), candidate("Idol (Korean Ver.)", "A", 200)]
+        self.assertEqual(matcher("A", "Idol", 200).ranked(found)[0].duration, 200)
+
+    def test_version_marks(self):
+        """여러 표기를 알아보고, 제목에서 표시만 남김없이 뺌"""
+        for mark, language in [
+            ("KR Ver.", "ko"), ("韩国语版", "ko"), ("韓國語版", "ko"), ("韩语版", "ko"), ("日本语版", "ja"),
+            ("日本語ヴァージョン", "ja"), ("中国语版", "zh-CN"), ("中國語版", "zh-CN"), ("国语版", "zh-CN"),
+            ("KOR/ENG Ver.", ""), ("KR/JP Version", ""), ("Korean & Japanese Ver.", ""), ("한국어/일본어 버전", ""),
+            ("日本語/英語版", ""), ("ENG/KOR/JPN Ver.", ""), ("Korean and English Ver.", ""),
+        ]:
+            title = f"Paper Moon ({mark})"
+            with self.subTest(mark):
+                self.assertEqual((version_language([title]), has_mark([title]), without_mark(title)),
+                                 (language, True, "Paper Moon"))
+        for title in ("Ōen Ver.", "Golden Ver.", "Chen Version", "Thailand", "한국어", "AC/DC ver."):
+            with self.subTest(title):
+                self.assertEqual((version_language([title]), without_mark(title)), ("", title))
+
+    def test_lyrics_with_pronunciation_and_translation(self):
+        """발음이나 번역을 줄마다 함께 적은 가사도 그 언어의 가사로 인정"""
+        ko, ja, zh, en = "오늘도 너를", "きょうもきみを", "今天也想你", "walking with you"
+        for language, lines, expected in [
+            ("ko", [ko, zh] * 7 + [en, zh] * 3, True), ("ja", [ja, "쿄오모 키미오", ko] * 10 + [en, ko] * 3, True),
+            ("en", [en, ko] * 10, True), ("en", [ko] * 10 + [en] * 3, False), ("en", [], False),
+            ("ko", [ja] * 10 + [en] * 5, False), ("ko", [ja] * 10 + [ko], False), ("ja", [ko] * 10 + [en] * 5, False),
+        ]:
+            with self.subTest(language=language, count=len(lines)):
+                self.assertEqual(is_sung_in(language, lines), expected)
 
     def test_rejects_lyrics_in_other_language(self):
         """KR Version인데 일본어로 부른 가사는 가수와 길이가 맞아도 받아들이지 않음"""
@@ -130,7 +172,7 @@ class MatchingTest(unittest.TestCase):
              [candidate("Control Of Me", "Topic", 200), candidate("애상", "COOL", 213)], "COOL"),
         ]:
             with self.subTest(expected):
-                self.assertEqual(track.choose(found).artists, [expected])
+                self.assertEqual(track.ranked(found)[0].artists, [expected])
 
     def test_rejects_unexpected_chinese_lyrics(self):
         lines = ["我爱你", "你好吗", "天空"]

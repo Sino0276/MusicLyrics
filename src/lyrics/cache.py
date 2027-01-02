@@ -92,14 +92,14 @@ def _optional(default=None, saves: bool = False):
             except ERRORS as e:
                 log.warning("저장 파일을 쓰지 못함 (%s): %s", job.__name__, describe(e))
                 if saves:
-                    _tell_save_failure()
+                    tell_save_failure()
                 return default
         return run
     return wrap
 
 
-def _tell_save_failure():
-    """저장하지 못했음을 한 번만 알림. 곡마다 알리면 방해됨"""
+def tell_save_failure():
+    """찾은 가사나 번역을 저장하지 못했음을 한 번만 알림. 곡마다 알리면 방해됨"""
     global _told_save_failure
     if not _told_save_failure and on_save_failed:
         _told_save_failure = True
@@ -179,13 +179,24 @@ def _rules(settled: bool) -> int:
 
 
 @_optional(saves=True)
-@_locked
 def put(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str],
         settled: bool = True) -> None:
-    """자동으로 찾은 가사를 저장/갱신 (실패 시 source="none"). 사용자가 고른 가사는 덮어쓰지 않음.
+    """자동으로 찾은 가사를 저장/갱신. 사용자가 고른 가사는 덮어쓰지 않음.
 
     settled=False면 나중에 재생할 때 다시 확인한다.
     """
+    _store(track_id, source, lrc_text, plain_text, settled)
+
+
+@_optional()
+def put_not_found(track_id: str) -> None:
+    """가사를 찾지 못했다고 저장 (source="none"). 저장하지 못해도 잃는 가사가 없으므로 알리지 않음"""
+    _store(track_id, "none", None, None, True)
+
+
+@_locked
+def _store(track_id: str, source: str, lrc_text: Optional[str], plain_text: Optional[str], settled: bool):
+    """자동 검색의 결과를 저장"""
     con = _get_con()
     con.execute(
         """

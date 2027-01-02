@@ -2,6 +2,7 @@
 import json
 import unittest
 from dataclasses import asdict
+from pathlib import Path
 from unittest import mock
 
 from src import config
@@ -140,6 +141,30 @@ class ConfigTest(unittest.TestCase):
         config.CONFIG_PATH.unlink()
         self.assertEqual(load_config().track_offsets, {})
         self.assertEqual(config.recovery, "")
+
+    def test_unreadable_file(self):
+        """내용이 멀쩡해도 읽을 수 없으면(디스크 오류, 잠김) 사본으로 실행하고, 사본도 읽을 수 없으면 기본값으로 시작"""
+        save_config(self.cfg)
+        real = Path.read_text
+        for unreadable, failures, expected, recovery in [
+            ({"config.json"}, 99, self.cfg, config.RESTORED),
+            ({"config.json"}, 2, self.cfg, ""),   # 잠깐 잠겼으면 기다렸다가 읽음
+            ({"config.json", "config.backup.json"}, 99, AppConfig(), config.RESET),
+        ]:
+            left = dict.fromkeys(unreadable, failures)
+
+            def read_text(path, *args, **kwargs):
+                if left.get(path.name, 0) > 0:
+                    left[path.name] -= 1
+                    raise PermissionError
+                return real(path, *args, **kwargs)
+            with self.subTest(unreadable=unreadable, failures=failures), \
+                    mock.patch.object(Path, "read_text", read_text), mock.patch("src.config.time.sleep"), \
+                    mock.patch("src.config.system_language", return_value=AppConfig().language), \
+                    mock.patch("src.config.os.replace", side_effect=PermissionError):
+                self.assertEqual(load_config().track_offsets, expected.track_offsets)
+                self.assertEqual(config.recovery, recovery)
+        self.assertEqual(asdict(load_config()), asdict(self.cfg))   # 읽지 못한 파일은 그대로 남음
 
     def test_restored_settings_are_used_when_disk_is_full(self):
         """되살린 내용을 파일에 쓰지 못해도 그 설정으로 실행"""

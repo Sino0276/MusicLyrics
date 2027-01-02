@@ -210,10 +210,6 @@ class TrackMatcher:
         """가수 이름을 뺀 제목 조각. 곡명이 가수 이름과 같으면 그대로 사용"""
         return self._drop_own(pieces) or pieces
 
-    def choose(self, candidates: Iterable[Candidate]) -> Optional[Candidate]:
-        """받아들일 수 있는 후보 중 가장 잘 맞는 것. 없으면 None"""
-        return next(iter(self.ranked(candidates)), None)
-
     def ranked(self, candidates: Iterable[Candidate]) -> list[Candidate]:
         """받아들일 수 있는 후보를 잘 맞는 순서로 정렬"""
         return sorted(filter(self.accepts, candidates), key=self._rank, reverse=True)
@@ -221,8 +217,8 @@ class TrackMatcher:
     def sort_all(self, candidates: Iterable[Candidate]) -> list[Candidate]:
         """걸러내지 않고 정렬만 함 (사용자가 직접 고를 때). 가수만 같은 다른 곡이 앞서지 않게 제목부터 비교"""
         def _title_first(candidate: Candidate) -> tuple:
-            artist, version, title, *rest = self._rank(candidate)
-            return title, artist, version, *rest
+            artist, title, *rest = self._rank(candidate)
+            return title, artist, *rest
         return sorted(candidates, key=_title_first, reverse=True)
 
     def same_length(self, candidate: Candidate, chosen: Candidate) -> bool:
@@ -360,10 +356,10 @@ class TrackMatcher:
         return 1 if gap is None or _CLOSE_SEC < gap <= _COVER_SEC else 2 if gap <= _CLOSE_SEC else 0
 
     def _rank(self, candidate: Candidate) -> tuple:
-        """가수 일치 → 같은 언어 버전 → 제목 → 길이 → 싱크 가사 품질 순으로 우선"""
-        return (self.artist_matches(candidate), version_language(candidate.titles) == self._language,
-                round(self._title_similarity(candidate), 1),
-                self._closeness(candidate), candidate.sync_quality)
+        """가수 일치 → 제목 → 길이가 크게 다르지 않음 → 같은 언어 버전 → 길이 → 싱크 가사 품질 순으로 우선"""
+        closeness = self._closeness(candidate)
+        return (self.artist_matches(candidate), round(self._title_similarity(candidate), 1), closeness > 0,
+                version_language(candidate.titles) == self._language, closeness, candidate.sync_quality)
 
     def rank_order(self, candidates: Iterable[Candidate]) -> list[Candidate]:
         """이미 같은 노래로 확인된 후보를 거르지 않고 잘 맞는 순서로 정렬"""

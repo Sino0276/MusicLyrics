@@ -220,7 +220,7 @@
   "cache_repaired": "The saved lyrics file was damaged and has been recovered. ({n} songs)",
   "config_reset": "The settings file was damaged, so the app started with default settings. Your saved lyrics are unchanged.",
   "config_restored": "The settings file was damaged and has been restored from the last saved copy.",
-  "cache_save_failed": "Couldn't save the lyrics that were found. You can still see them now, but they will have to be searched for again next time. Check that your disk has free space.",
+  "cache_save_failed": "Couldn't save the lyrics or translation that was found. You can still see it now, but it will have to be fetched again next time. Check that your disk has free space.",
   "section_update": "Updates",
   "update_version": "Current version {version}",
   "check_updates": "Notify me about new versions",

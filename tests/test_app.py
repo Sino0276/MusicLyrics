@@ -19,7 +19,7 @@ from src.media.base import TrackInfo
 from src.ui import looks, theme
 from src.ui.overlay_colors import PRESETS
 from src.ui.widgets import SectionCard
-from tests.support import CacheCase, double_click, full_disk
+from tests.support import CacheCase, double_click, full_disk, unreadable_cache
 
 
 def png() -> bytes:
@@ -665,6 +665,38 @@ class AppTest(AppCase):
         self.assertEqual(cache.get(track_id)["lrc_text"], "[00:01.00]이전")
         self.assertEqual(self.config.track_offsets[track_id], 300)
 
+    def test_storage_failure_is_visible_on_every_page(self):
+        """오버레이를 꺼 두고 고른 가사를 저장하지 못했을 때, 보고 있는 화면이나 트레이로 알림"""
+        track_id = self._play("곡").track_id()
+        cache.put(track_id, "lrclib", "[00:01.00]이전", None)
+        self.overlay.hide()
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        lyrics = {"lrc_text": "[00:01.00]새", "plain_text": None, "source": "netease"}
+        for page, notified in (("now_playing", 0), ("library", 0), ("settings", 1)):
+            self.window._switch_page(page)
+            self.notify.reset_mock()
+            with self.subTest(page), full_disk():
+                self.app.use_lyrics(track_id, lyrics)
+                self.assertEqual(self.notify.call_count, notified)
+                if page == "now_playing":
+                    self.assertEqual(self.window._now_playing.lbl_status.text(), tr("notice_refetch_save_failed"))
+
+    def test_refetch_without_lyrics_does_not_stay_searching(self):
+        """보여 주던 가사가 없는데 재검색 결과를 저장하지 못하면, 찾아서 보여 줌"""
+        track = self._play("곡")
+        self.fetcher.reset_mock()
+        self.app._on_refetched(track.track_id(), "save_failed")
+        self.fetcher.fetch_async.assert_called_once_with(track)
+
+    def test_refetch_asks_even_when_file_is_unreadable(self):
+        """직접 고른 가사인지 확인하지 못하면 재검색하지 않고 알림"""
+        self._play("곡")
+        with unreadable_cache():
+            self.app.refetch_current()
+        self.fetcher.refetch_async.assert_not_called()
+        self.notify.assert_called_once_with(tr("lib_storage_failed"))
+
     def test_recovered_settings_are_reported(self):
         """깨진 설정 파일을 되살렸거나 기본값으로 시작했음을 단축키 안내와 함께 한 번에 알림"""
         parts = (self.app._gsmtc_thread, self.app._tick_timer, self.app._hotkeys, self.app.updater, self.app._tray)
@@ -858,6 +890,16 @@ class RenamedSongTest(AppCase):
         self._show("怪獣")
         self._rename("Kaiju")
         self.assertEqual((self.app._current_track_id, self.config.track_names), ("가수::kaiju", {}))
+
+    def test_names_are_not_linked_when_file_is_unreadable(self):
+        """어느 이름에 고른 가사가 있는지 읽지 못하면 이름을 잇지 않음. 이으면 고른 가사를 다시 찾지 못함"""
+        self._save("怪獣", chosen=True)
+        self._show("怪獣")
+        with unreadable_cache():
+            track = self._rename("Kaiju")
+            self.assertFalse(self.app._has_saved_lyrics("怪獣", "가수"))
+        self.fetcher.fetch_async.assert_called_once_with(track)
+        self.assertEqual(self.config.track_names, {})
 
     def test_several_names(self):
         """이름이 여러 번 바뀌어도 모두 한 곡을 가리킴"""

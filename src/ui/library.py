@@ -118,7 +118,7 @@ class LibraryPage(QWidget):
         """목록 전체에 대한 동작"""
         menu = PopupMenu(parent=self)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        menu.add("refresh", tr("lib_refresh"), self.refresh)
+        menu.add("refresh", tr("lib_refresh"), self._on_refresh)
         menu.addSeparator()
         saved = self._use_storage(lyric_cache.list_all) or []
         failed = sum(entry["source"] == "none" for entry in saved)
@@ -214,11 +214,18 @@ class LibraryPage(QWidget):
         return " · ".join(parts), "secondary"
 
     # ── 액션 ─────────────────────────────────────────────────────────────
+    # 다시 시도해 성공한 뒤에도 이전의 실패 안내가 남지 않도록, 시작할 때 안내를 지움
+
+    def _on_refresh(self):
+        """메뉴에서 목록을 다시 읽음"""
+        self.show_message("")
+        self.refresh()
 
     def _on_delete(self, track_id: str, chosen: bool):
         """캐시 항목 삭제 후 목록 갱신. 직접 고른 가사는 되돌릴 수 없으므로 먼저 확인"""
         if chosen and not confirm_delete_chosen(self):
             return
+        self.show_message("")
         if self._ctrl:
             self._ctrl.delete_cache_entry(track_id)
         self.refresh()
@@ -239,6 +246,7 @@ class LibraryPage(QWidget):
         """저장된 가사와 번역을 모두 지움 (확인한 뒤)"""
         if dialogs.confirm(self, tr("lib_clear_title"), tr("lib_confirm_clear", n=count), tr("lib_clear_accept"),
                            tr("lib_confirm_clear_details"), danger=True):
+            self.show_message("")
             self._use_storage(lyric_cache.clear_all)
             self.refresh()
 
@@ -246,6 +254,7 @@ class LibraryPage(QWidget):
         """가사를 찾지 못했다는 기록만 지움 (확인한 뒤)"""
         if dialogs.confirm(self, tr("lib_clear_title"), tr("lib_confirm_clear_failed", n=count),
                            tr("lib_clear_accept"), tr("lib_confirm_clear_failed_details")):
+            self.show_message("")
             self._use_storage(lyric_cache.clear_failed)
             self.refresh()
 

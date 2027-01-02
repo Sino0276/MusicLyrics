@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 
 from src import protect
 from src.i18n import system_language
@@ -185,22 +186,35 @@ def _backup_path() -> Path:
 
 
 def _read(path: Path) -> dict:
-    """설정 파일의 내용. 깨졌으면 ValueError"""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    """설정 파일의 내용. 깨졌으면 ValueError, 다른 프로그램이 잠그는 등으로 끝내 읽지 못하면 OSError"""
+    for wait in (0.1, 0.3, 0.6, None):
+        try:
+            text = path.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if wait is None:
+                raise
+            time.sleep(wait)   # 백신 등이 잠깐 잠근 것일 수 있음
+    data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("설정 파일의 형식이 다름")
     return data
 
 
 def _recover() -> dict | None:
-    """깨진 설정 파일을 따로 보관하고 사본의 내용으로 되살림. 사본도 읽을 수 없으면 None"""
+    """읽을 수 없는 설정 파일을 따로 보관하고 사본의 내용으로 되살림. 사본도 읽을 수 없으면 None"""
     global recovery
     try:
         data = _read(_backup_path())
     except (OSError, ValueError):
         recovery = RESET
         log.warning("설정 파일을 읽을 수 없어 기본값으로 시작 (이전 파일은 config.broken.json)")
-        os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
+        try:
+            os.replace(CONFIG_PATH, CONFIG_PATH.with_suffix(".broken.json"))
+        except OSError as e:
+            log.warning("읽을 수 없는 설정 파일을 옮기지 못함: %s", describe(e))
         return None
     recovery = RESTORED
     log.warning("설정 파일을 읽을 수 없어 사본으로 되살림 (이전 파일은 config.broken.json)")
@@ -222,7 +236,7 @@ def load_config() -> AppConfig:
     if CONFIG_PATH.exists():
         try:
             data = _read(CONFIG_PATH)
-        except ValueError:
+        except (OSError, ValueError):   # 내용이 깨졌거나, 디스크 오류 등으로 읽지 못함
             data = _recover()
     if data is None:
         cfg.language = system_language()

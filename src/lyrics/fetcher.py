@@ -153,7 +153,9 @@ class LyricsFetcher(QObject):
         if not lrc_text or not sync_quality(lrc_text) or lyric_cache.get(track_id) != before:
             return   # 찾지 못했거나, 검색하는 사이 가사가 바뀜
         new = [line.text for line in parse_lrc(lrc_text)]
-        if old_lrc and not is_japanese_version(new, old):
+        # 제목에 적힌 언어의 가사가 아니면(KR Version에 일본어 가사) 비교하지 않고 바꿈
+        in_right_language = TrackMatcher(track).in_right_language(old)
+        if old_lrc and in_right_language and not is_japanese_version(new, old):
             if same_lyrics(old, new) or is_japanese_version(old, new):
                 lyric_cache.mark_reviewed(track_id)   # 번역과 오프셋을 유지하도록 저장된 가사를 그대로 둠
                 return
@@ -197,11 +199,9 @@ class LyricsFetcher(QObject):
         track_id = track.track_id()
 
         # 캐시 히트 (실패 캐시는 TTL 만료 시 None 반환해 재시도)
-        cached = lyric_cache.get(track_id)
-        if cached:
-            if cached["source"] == "none":
-                return track_id, None, None, "none"
-            return track_id, cached.get("lrc_text"), cached.get("plain_text"), cached["source"]
+        saved, is_readable = self._read_saved(track_id)
+        if saved:
+            return track_id, saved["lrc_text"], saved["plain_text"], saved["source"]
 
         if not may_search():
             return None
@@ -209,17 +209,43 @@ class LyricsFetcher(QObject):
         # 가사가 없다는 결과도 캐시에 저장 (10분 TTL 후 재시도 허용). 서버가 답하지 못하면 예외로 끝나 저장하지 않음
         source, result = self._search(track) or ("none", {})
         lrc_text, plain_text = result.get("lrc_text"), result.get("plain_text")
-        lyric_cache.put(track_id, source, lrc_text, plain_text, settled=_is_settled(result))
-        # 검색하는 사이 사용자가 가사를 직접 골랐으면 그 가사를 사용
-        saved = lyric_cache.get(track_id)
-        if saved and saved["chosen"]:
+        if not is_readable:   # 잠겨 있던 파일이 풀렸으면, 이미 저장된 가사를 덮지 않고 그대로 사용
+            saved, is_readable = self._read_saved(track_id)
+        if not is_readable:
+            if source != "none":
+                lyric_cache.tell_save_failure()
+        elif not saved or saved["source"] == "none":
+            self._save(track_id, source, result)
+            # 검색하는 사이 사용자가 가사를 직접 골랐으면 그 가사를 사용
+            saved = lyric_cache.get(track_id)
+            if saved and not saved["chosen"]:
+                saved = None
+        if saved:
             source, lrc_text, plain_text = saved["source"], saved["lrc_text"], saved["plain_text"]
         return track_id, lrc_text, plain_text, source
+
+    @staticmethod
+    def _read_saved(track_id: str) -> tuple[Optional[dict], bool]:
+        """(저장된 가사, 저장 파일을 읽었는지). 읽지 못했을 때 저장하면, 있던 가사를 덮을 수 있음"""
+        try:
+            return lyric_cache.read(track_id), True
+        except lyric_cache.ERRORS as e:
+            log.warning("저장된 가사를 읽지 못함: %s", describe(e))
+            return None, False
+
+    @staticmethod
+    def _save(track_id: str, source: str, result: dict):
+        """자동 검색의 결과를 저장. source가 "none"이면 찾지 못한 것"""
+        if source == "none":
+            lyric_cache.put_not_found(track_id)
+        else:
+            lyric_cache.put(track_id, source, result.get("lrc_text"), result.get("plain_text"),
+                            settled=_is_settled(result))
 
     def _refetch_blocking(self, track: TrackInfo) -> tuple[str, Optional[tuple]]:
         """다시 검색해 저장된 가사를 바꿈. (재검색 결과, 찾은 가사) 반환"""
         track_id = track.track_id()
-        before = lyric_cache.get(track_id)
+        before, _ = self._read_saved(track_id)
         try:
             found = self._search(track)
         except SourceUnavailable:
@@ -228,18 +254,20 @@ class LyricsFetcher(QObject):
         lrc_text, plain_text = result.get("lrc_text"), result.get("plain_text")
         if not (sync_quality(lrc_text or "") or (plain_text or "").strip()):
             found = None   # 읽을 수 없는 가사로 바꾸지 않음
-        now = lyric_cache.get(track_id)
+        now, is_readable = self._read_saved(track_id)
+        if not is_readable:
+            return SAVE_FAILED if found else NOT_FOUND, None
         if now and now["chosen"] and now != before:
             return SAME, None   # 검색하는 사이 사용자가 직접 고른 가사를 유지
         if not found:
             if now is None:
-                lyric_cache.put(track_id, "none", None, None)
+                lyric_cache.put_not_found(track_id)
             return NOT_FOUND, None
         is_settled = _is_settled(result)
         if not is_settled and now and now["source"] != "none":
             return UNAVAILABLE, None   # 답하지 못한 서버가 있어, 맞을지도 모르는 저장된 가사를 지킴
         if now is None or now["source"] == "none":   # 처음 찾은 가사는 저장하지 못해도 보여 줌
-            lyric_cache.put(track_id, source, lrc_text, plain_text, settled=is_settled)
+            self._save(track_id, source, result)
             return CHANGED, (source, lrc_text, plain_text)
         try:
             changed = lyric_cache.replace(track_id, source, lrc_text, plain_text, settled=is_settled)

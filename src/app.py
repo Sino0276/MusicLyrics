@@ -226,7 +226,12 @@ class AppController(QObject):
         current, other = self._current_track_id, self._find_known_id(track)
         if current is None or other == current:
             return
-        ours, theirs = self._saved_level(current), self._saved_level(other)
+        try:
+            ours, theirs = self._saved_level(current), self._saved_level(other)
+        except lyric_cache.ERRORS as e:   # 어느 쪽에 고른 가사가 있는지 몰라 이름을 잇지 않음
+            _logger.warning("이름이 바뀐 곡의 저장된 가사를 읽지 못함: %s", log.describe(e))
+            self._on_track_changed(track)
+            return
         if ours and ours >= theirs and not ours == theirs == 2:
             self._link_names(other, current)
             return
@@ -235,8 +240,8 @@ class AppController(QObject):
         self._on_track_changed(track)
 
     def _saved_level(self, track_id: str) -> int:
-        """이 이름으로 저장한 것: 2 직접 고른 가사나 맞춘 싱크, 1 찾은 가사, 0 없음"""
-        saved = lyric_cache.get(track_id)
+        """이 이름으로 저장한 것: 2 직접 고른 가사나 맞춘 싱크, 1 찾은 가사, 0 없음. 읽지 못하면 cache.ERRORS"""
+        saved = lyric_cache.read(track_id)
         if track_id in self._cfg.track_offsets or (saved and saved["chosen"]):
             return 2
         return int(bool(saved and saved["source"] != "none"))
@@ -253,7 +258,11 @@ class AppController(QObject):
 
     def _has_saved_lyrics(self, title: str, artist: str) -> bool:
         """전에 가사를 저장한 곡인지 (감지 스레드에서 호출)"""
-        return self._saved_level(self._find_known_id(TrackInfo(title, artist))) > 0
+        try:
+            return self._saved_level(self._find_known_id(TrackInfo(title, artist))) > 0
+        except lyric_cache.ERRORS as e:
+            _logger.warning("저장된 가사를 읽지 못함: %s", log.describe(e))
+            return False
 
     def _are_lyrics_shown(self) -> bool:
         """오버레이나 관리 창에서 가사를 볼 수 있는지"""
@@ -437,15 +446,20 @@ class AppController(QObject):
             self._on_fetch_failed(track_id)
         elif outcome == UNAVAILABLE:
             self._on_fetch_interrupted(track_id)
+        elif outcome == SAVE_FAILED and track_id == self._current_track_id and not self._sync.has_lyrics():
+            self._start_fetch(self._current_track)   # 보여 주던 가사가 없었으므로 저장하지 못해도 찾아서 보여 줌
         self._report(track_id, f"lib_refetch_{outcome}", f"notice_refetch_{outcome}")
 
     def _report(self, track_id: str, library_key: str, notice_key: str):
-        """작업 결과를 라이브러리에 알리고, 관리 창을 닫아 두었어도 볼 수 있게 오버레이나 트레이에도 표시"""
+        """작업 결과를 라이브러리에 알리고, 그 화면이 보이지 않아도 알 수 있게 오버레이나 트레이에도 표시"""
         message = tr(library_key, title=self._track_for(track_id).title)
         self._main_window.refresh_library(message)
-        if track_id == self._current_track_id and self._overlay.isVisible():
+        is_playing = track_id == self._current_track_id
+        if is_playing and self._overlay.isVisible():
             self._overlay.flash_message(tr(notice_key))   # 곡 이름은 오버레이에 이미 있음
-        elif not self._main_window.is_visible():
+        elif is_playing and self._main_window.shows_lyrics():
+            self._main_window.flash_status(tr(notice_key))
+        elif not self._main_window.shows_library():
             self._tray.notify(message)
 
     def _tick(self):
@@ -781,7 +795,12 @@ class AppController(QObject):
         track_id = self._current_track_id
         if not track_id:
             return
-        saved = lyric_cache.get(track_id)
+        try:
+            saved = lyric_cache.read(track_id)
+        except lyric_cache.ERRORS as e:   # 직접 고른 가사인지 모르므로 바꾸지 않음
+            _logger.warning("저장된 가사를 읽지 못함: %s", log.describe(e))
+            self._tray.notify(tr("lib_storage_failed"))
+            return
         if saved and saved["chosen"] and not confirm_refetch_chosen():
             return
         self.force_refetch_track(track_id)
@@ -836,7 +855,7 @@ class AppController(QObject):
             changed = lyric_cache.replace(track_id, source, lrc_text, plain_text, chosen=True)
         except lyric_cache.ERRORS as e:
             _logger.warning("고른 가사를 저장하지 못함: %s", log.describe(e))
-            self._on_refetched(track_id, SAVE_FAILED)
+            self._report(track_id, "lib_refetch_save_failed", "notice_refetch_save_failed")
             return
         if changed:
             self._forget_offset(track_id)

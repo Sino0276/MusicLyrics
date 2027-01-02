@@ -62,6 +62,17 @@ class LibraryTest(CacheCase):
             self.page._on_clear_all(3)
         self.assertEqual((len(self.page._rows), self.page._lbl_message.text()), (3, tr("lib_storage_failed")))
 
+    def test_failure_message_is_cleared_after_success(self):
+        """다시 시도해 성공하면 이전의 실패 안내를 지움"""
+        for retry in (lambda: self.page._on_delete("가수::Song 0", False), self.page._on_refresh,
+                      lambda: self.page._on_clear_all(3), lambda: self.page._on_clear_failed(3)):
+            self._fill(3)
+            self.page.show_message(tr("lib_storage_failed"))
+            with mock.patch("src.ui.dialogs.confirm", return_value=True):
+                retry()
+            self.assertEqual(self.page._lbl_message.text(), "")
+            cache.clear_all()
+
     def test_makes_only_visible_rows(self):
         """곡 수와 관계없이 보이는 만큼만 만들고, 지나간 줄은 지움"""
         self._fill(3000)

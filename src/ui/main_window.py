@@ -340,6 +340,10 @@ class MainWindow(QMainWindow):
         """재생 중 화면이 보이는지. 최소화했거나 다른 화면이면 False"""
         return self._now_playing.isVisible() and not self.isMinimized()
 
+    def shows_library(self) -> bool:
+        """가사 보관함 화면이 보이는지. 최소화했거나 다른 화면이면 False"""
+        return self._page_library.isVisible() and not self.isMinimized()
+
     def set_can_undo_sync(self, enabled: bool):
         """줄을 눌러 맞춘 싱크를 되돌릴 수 있는지"""
         self._now_playing.btn_undo_sync.setVisible(enabled)

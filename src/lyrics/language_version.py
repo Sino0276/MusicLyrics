@@ -12,9 +12,9 @@ from src.lyrics.romaji import is_romaji
 
 # 언어 → (영어로 적는 이름, 한글로 적는 이름, 한자·가나로 적는 이름)
 _NAMES = {
-    "ko": ("korean|kor|kr", "한국어|한글|한국말", "韓国語|韩文|韓文|韩语|韓語"),
-    "ja": ("japanese|jpn?", "일본어|일어", "日本語|日文|日语|日語"),
-    "zh-CN": ("chinese|chn|cn|mandarin", "중국어", "中国語|中文|国语|國語"),
+    "ko": ("korean|kor|kr", "한국어|한글|한국말", "韓国語|韩国语|韓國語|韩文|韓文|韩语|韓語"),
+    "ja": ("japanese|jpn?", "일본어|일어", "日本語|日本语|日文|日语|日語"),
+    "zh-CN": ("chinese|chn|cn|mandarin", "중국어", "中国語|中国语|中國語|中文|(?<![韩韓中])(?:国语|國語)"),
     "en": ("english|eng?", "영어|영문", "英語|英文|英语"),
     "ru": ("russian|rus", "러시아어", "ロシア語|俄语|俄文"),
     "es": ("spanish", "스페인어", "スペイン語"),
@@ -27,22 +27,30 @@ _NAMES = {
     "id": ("indonesian", "인도네시아어", "インドネシア語"),
 }
 _VERSION = r"ver(?:sion)?(?![a-z])"
+_NOT_IN_WORD = r"(?<![a-z0-9À-ɏ])"
 
 
 def _mark(latin: str, hangul: str, kanji: str, extra: str = "") -> str:
     """언어의 이름 뒤에 버전이라는 말이 붙은 표시의 정규식"""
-    return (rf"(?<![a-z])(?:{latin})[\s.\-]*(?:{_VERSION}{extra})"
-            rf"|(?:{hangul})\s*(?:버[전젼]|{_VERSION})|(?:{kanji})\s*(?:版|{_VERSION}|バージョン)")
+    return (rf"{_NOT_IN_WORD}(?:{latin})[\s.\-]*(?:{_VERSION}{extra})"
+            rf"|(?:{hangul})\s*(?:버[전젼]|{_VERSION})|(?:{kanji})\s*(?:版|{_VERSION}|バージョン|ヴァージョン)")
 
 
 _MARKS = {language: re.compile(_mark(*names), re.I) for language, names in _NAMES.items()}
 # "Korean cover"는 한국어로 불렀다는 뜻일 수도, 한국인이 불렀다는 뜻일 수도 있어 언어를 정할 때는 쓰지 않음
 _ANY = "|".join(_mark(*names, extra=r"|cover(?![a-z])") for names in _NAMES.values())
-_ANY_MARK = re.compile(rf"-(?:{_ANY})\.?-|[(\[（［【「~〜～]?\s*(?:{_ANY})\.?\s*[)\]）］】」~〜～]?", re.I)
+# 여러 언어를 섞어 부른 버전(KOR/ENG Ver., 한국어/일본어 버전)에서 마지막 언어 앞에 적힌 이름들
+_ANY_NAME = "|".join(rf"{_NOT_IN_WORD}(?:{latin})(?![a-z])|{hangul}|{kanji}" for latin, hangul, kanji in _NAMES.values())
+_OTHERS = rf"(?:(?:{_ANY_NAME})\s*(?:[/&,+・·]|and(?![a-z]))\s*)+"
+_MIXED = re.compile(rf"{_OTHERS}(?:{_ANY})", re.I)
+_ANY = rf"(?:{_OTHERS})?(?:{_ANY})"
+_ANY_MARK = re.compile(rf"-{_ANY}\.?-|[(\[（［【「~〜～]?\s*{_ANY}\.?\s*[)\]）］】」~〜～]?", re.I)
 
 
 @lru_cache(maxsize=1024)
 def _language_of(text: str) -> str:
+    if _MIXED.search(text):
+        return ""
     found = [language for language, mark in _MARKS.items() if mark.search(text)]
     return found[0] if len(found) == 1 else ""
 
@@ -71,8 +79,8 @@ def is_sung_in(language: str, lines: list[str]) -> bool:
     if language == "ru":
         return is_cyrillic("".join(body))
     if language not in ("ko", "ja", "zh-CN"):   # 알파벳으로 적는 언어끼리는 구분하지 않음
-        return foreign * 2 < len(body) and not is_romaji(body)
+        return 0 < len(body) >= foreign * 2 and not is_romaji(body)
     if language == "ja" and is_romaji(body):
         return True
-    # 번역을 한 줄씩 섞어 적은 가사도 있으므로 절반이면 인정. 한자만 있는 줄은 일본어일 수도 있음
-    return scripts[language] > 0 and scripts[language] * 2 >= foreign
+    # 줄마다 발음과 번역을 함께 적은 가사도 있으므로 넷 중 하나면 인정
+    return scripts[language] > 0 and scripts[language] * 4 >= foreign
