@@ -104,6 +104,7 @@ class LyricsView(QWidget):
         self._message: tuple[str, str, str] | None = None   # 가사 대신 표시할 안내 (글, 종류, 덧붙일 글)
         self._current = -1
         self._progress: float | None = None   # 싱크 없는 가사의 어림 위치 (0~1)
+        self._synced = True
         self._tracking = True
         self._content_height = 0.0
         self._scroll = 0.0
@@ -145,6 +146,8 @@ class LyricsView(QWidget):
         self._text_colors = (colors.text(0.27), colors.text(0.50), colors.highlight())
         self._pron_colors = (colors.text(0.32), colors.text(0.32), colors.highlight(0.60))
         self._trans_colors = (colors.text(0.30), colors.text(0.30), colors.text(0.58))
+        # 싱크 없는 가사는 강조할 줄이 없어 모든 줄을 읽기 쉬운 색으로 그림 (가사, 발음, 번역)
+        self._plain_colors = (colors.text(0.72), colors.text(0.55), colors.text(0.55))
         size = style.font_size
         self._scales = (max(10, size - 3) / size, max(10, size - 2) / size, 1.0)
         self._max_scale = _MAX_SCALE * max(self._scales)
@@ -217,7 +220,7 @@ class LyricsView(QWidget):
         self._animation.stop()
         self._lines, self._message = [], None
         self._sprites.clear()
-        self._current, self._progress = -1, None
+        self._current, self._progress, self._synced = -1, None, True
         self._levels, self._scroll, self._fade = {}, 0.0, (0.0, 0.0)
         self._set_tracking(True)
         self._set_pick_lines(False)
@@ -283,7 +286,12 @@ class LyricsView(QWidget):
 
     def update_state(self, state: LyricState):
         """재생 위치에 맞는 줄로 이동. 바뀐 것이 없으면 건너뜀"""
-        if state.line_index != self._current:
+        if state.is_synced != self._synced:
+            self._synced, self._progress = state.is_synced, state.progress
+            self._sprites.clear()   # 색이 모두 바뀜
+            self._move()
+            self.update()
+        elif state.line_index != self._current:
             self._current, self._progress = state.line_index, state.progress
             self._move(animate=True)
         elif state.progress != self._progress:
@@ -520,20 +528,21 @@ class LyricsView(QWidget):
         current, other, pron, trans = fonts
         area = QRectF(_SIDE, line.top + _LINE_PAD, self._text_width(), line.text_height)
         scale = _between(self._scales, level)
+        colors = [_color_at(steps, level) for steps in (self._text_colors, self._pron_colors, self._trans_colors)] \
+            if self._synced else self._plain_colors
         center = area.center()
         painter.save()
         painter.translate(center)
         painter.scale(scale, scale)
         painter.translate(-center)
-        self._paint_text(painter, area, line.text, current if level > 1.5 else other,
-                         _color_at(self._text_colors, level))
+        self._paint_text(painter, area, line.text, current if level > 1.5 else other, colors[0])
         painter.restore()
         area.translate(0, line.text_height)
         area.setHeight(line.pron_height)
-        self._paint_text(painter, area, line.pron, pron, _color_at(self._pron_colors, level))
+        self._paint_text(painter, area, line.pron, pron, colors[1])
         area.translate(0, line.pron_height)
         area.setHeight(line.trans_height)
-        self._paint_text(painter, area, line.trans, trans, _color_at(self._trans_colors, level))
+        self._paint_text(painter, area, line.trans, trans, colors[2])
 
     def _paint_message(self, painter: QPainter):
         """가운데 안내와 그 아래의 작은 글"""

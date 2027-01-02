@@ -725,7 +725,7 @@ class AppController(QObject):
         self.apply_overlay_style()
 
     def set_overlay_opacity(self, opacity: float):
-        """설정 스핀박스에서 호출 — 투명도 직접 지정"""
+        """설정 스핀박스에서 호출 — 불투명도 직접 지정"""
         self._overlay.set_opacity(opacity)
 
     def delete_cache_entry(self, track_id: str):

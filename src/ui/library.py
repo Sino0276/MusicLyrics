@@ -37,6 +37,12 @@ def confirm_refetch_chosen(parent: QWidget | None = None) -> bool:
                            tr("lib_confirm_refetch_chosen_details"))
 
 
+def confirm_delete_chosen(parent: QWidget | None = None) -> bool:
+    """직접 고른 가사를 지워도 되는지 확인"""
+    return dialogs.confirm(parent, tr("lib_delete"), tr("lib_confirm_delete_chosen"), tr("lib_clear_accept"),
+                           tr("lib_confirm_delete_chosen_details"), danger=True)
+
+
 class LibraryPage(QWidget):
     """캐시된 가사 목록 조회·삭제·재검색 페이지"""
 
@@ -172,7 +178,7 @@ class LibraryPage(QWidget):
         for icon, key, action in (
                 ("choose", "picker_open", lambda: self._on_pick(track_id)),
                 ("refresh", "lib_refetch", lambda: self._on_refetch(track_id, data["chosen"])),
-                ("delete", "lib_delete", lambda: self._on_delete(track_id))):
+                ("delete", "lib_delete", lambda: self._on_delete(track_id, data["chosen"]))):
             button = IconButton(icon, tr(key))
             button.clicked.connect(action)
             layout.addWidget(button)
@@ -192,8 +198,10 @@ class LibraryPage(QWidget):
 
     # ── 액션 ─────────────────────────────────────────────────────────────
 
-    def _on_delete(self, track_id: str):
-        """캐시 항목 삭제 후 목록 갱신"""
+    def _on_delete(self, track_id: str, chosen: bool):
+        """캐시 항목 삭제 후 목록 갱신. 직접 고른 가사는 되돌릴 수 없으므로 먼저 확인"""
+        if chosen and not confirm_delete_chosen(self):
+            return
         if self._ctrl:
             self._ctrl.delete_cache_entry(track_id)
         self.refresh()

@@ -30,7 +30,7 @@ _NATIVE_NUMBERS = dict(zip("一二三四五六七八九", "ヒト フタ ミッ 
 # '~한 식으로'의 뜻일 때만 フウ
 _MANNER_BEFORE_KAZE = {"あんな", "こんな", "そんな", "どんな", "いう"}
 # '온 ~에'의 뜻으로 中를 ジュウ로 읽는 앞말
-_THROUGHOUT = {"身体", "体", "世界", "街", "国"}
+_THROUGHOUT = {"身体", "体", "世界", "街", "国", "日", "今日", "明日", "晩", "年", "今年"}
 _H_TO_P = str.maketrans("ハヒフヘホ", "パピプペポ")
 
 
@@ -59,6 +59,11 @@ def _read_nani(following: Word) -> str:
     return "ナン" if is_function_word and following.surface[:1] in tuple("だでとのてなっ") else "ナニ"
 
 
+def _is_side_of(prev: Word) -> bool:
+    """側가 '~쪽'의 뜻인지 (反対側, 女側). 아니면 '곁'의 뜻 (ずっと側に, 君の側で, 一番側で)"""
+    return prev.pos[0] == "接頭辞" or prev.pos[0] == "名詞" and prev.pos[2] != "副詞可能"
+
+
 def _contextual(prev: Word, word: Word, following: Word) -> str | None:
     """앞뒤 단어에 따라 달라지는 읽기. 해당 없으면 None"""
     surface = word.surface
@@ -76,6 +81,15 @@ def _contextual(prev: Word, word: Word, following: Word) -> str | None:
         return None if prev.surface in ("な", "た") else "カゼ"    # 吹いた風 / 疲れた風
     if surface == "中" and prev.surface in _THROUGHOUT:
         return "ジュウ"
+    if surface == "四六" and following.surface == "時":    # 四六時中
+        return "シロク"
+    if surface == "一" and following.surface == "晩":
+        return "ヒト"
+    if surface == "側" and not _is_side_of(prev):
+        return "ソバ"
+    if surface == "良い" and "良い" not in (prev.surface, following.surface) \
+            and (following.pos[0] != "名詞" or following.surface == "感じ" or prev.surface == "気持ち"):
+        return "イイ"    # 良い子, 良い夢처럼 명사를 꾸미면 ヨイ로도 부르므로 그대로 둠
     if surface == "新" and prev.surface == "真っ":
         return "サラ"
     if surface in _NATIVE_NUMBERS and following.surface == "つ":

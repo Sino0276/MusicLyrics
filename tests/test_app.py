@@ -697,6 +697,17 @@ class AppTest(AppCase):
                 library._on_refetch("a::b", chosen)
                 self.assertEqual(self.fetcher.refetch_async.call_count, expected)
 
+    def test_deleting_chosen_lyrics_asks_first(self):
+        """보관함의 휴지통을 잘못 눌러 직접 고른 가사가 사라지지 않게 함"""
+        library = self.window._page_library
+        for answer, chosen, left in [(False, True, True), (True, True, False), (False, False, False)]:
+            with self.subTest(answer=answer, chosen=chosen), \
+                    mock.patch("src.ui.dialogs.confirm", return_value=answer) as ask:
+                cache.replace("a::b", "lrclib", "[00:01.00]x", None, chosen=chosen)
+                library._on_delete("a::b", chosen)
+                self.assertEqual(cache.get("a::b") is not None, left)
+                self.assertEqual(ask.called, chosen)
+
     def test_prepares_next_song_once(self):
         """곡이 끝나기 20초 전에 한 번만, 오버레이가 보일 때만 준비"""
         track = self._play("곡")

@@ -183,6 +183,20 @@ class LyricsViewTest(unittest.TestCase):
         self.view.load(["다음 곡"])   # 새 가사는 처음부터 따라감
         self.assertTrue(self.view._btn_back.isHidden())
 
+    def test_plain_lyrics_are_readable(self):
+        """싱크 없는 가사가 곡 내내 가장 흐린 색이던 문제. 곡 길이를 몰라도, 다음 곡으로 넘어가도 맞는 색을 씀"""
+        def _brightest(state):
+            self.view.load(["가사"] * 50)
+            self.view.update_state(state)
+            QTest.qWait(1)
+            picture = self.view._draw_sprite(self.view._lines[3], self.view._levels.get(3, 0.0))[2].toImage()
+            return max(picture.pixelColor(x, y).alpha() for x in range(picture.width()) for y in range(picture.height()))
+
+        far = _brightest(LyricState(line_index=20))
+        for progress in (None, 0.5):
+            self.assertGreater(_brightest(LyricState(is_synced=False, progress=progress)), far * 2)
+        self.assertEqual(_brightest(LyricState(line_index=20)), far)
+
     def test_plain_lyrics_scroll_with_song(self):
         """싱크 없는 가사는 처음에서 끝까지 진행률만큼 내려가고, 직접 스크롤하면 멈춤"""
         view = self.view
