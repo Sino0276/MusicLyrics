@@ -5,6 +5,8 @@ import unicodedata
 
 # 제목에서 제거할 패턴 (대소문자 무시)
 _NOISE_PATTERNS = [
+    # 괄호 안에 괄호가 한 번 더 있는 피처링 (플로: (feat. SR14B 'TAEYONG (태용)')). 아래의 feat보다 먼저 확인해야 함
+    r"\((?:feat|ft)\.?(?:[^()]|\([^()]*\))*\)",
     # 영어 노이즈
     r"\(official\s*(music\s*)?video\)",
     r"\(official\s*audio\)",

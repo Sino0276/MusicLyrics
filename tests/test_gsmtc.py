@@ -857,6 +857,30 @@ class ClosedPlayerTest(GsmtcCase):
         self._refresh(empty, song)
         self.assertEqual(self.log, ["곡", "끝", "다른 곡"])
 
+    def test_paused_song_of_other_app_while_skipping(self):
+        """곡을 넘기는 짧은 동안 다른 앱에 멈춰 둔 곡의 가사가 나왔음"""
+        other = FakeSession("멈춰 둔 곡", PAUSED, app_id="SpotifyAB.2")
+        self._refresh(other, self.session)
+        # 파이어폭스: 다음 곡을 멈춘 상태로 먼저 알림 (세션 객체가 그대로일 때와 바뀔 때)
+        self.session.title, self.session.status = "곡 2", PAUSED
+        self._refresh(other, self.session)
+        self.session.status = PLAYING
+        self._refresh(other, self.session)
+        self._refresh(other, FakeSession("곡 3", PAUSED))
+        # 크롬: 세션이 사라졌다가 다시 나타남
+        self._refresh(other, seconds=.1)
+        self._refresh(other, FakeSession("곡 4"))
+        self.assertEqual(self.log, ["곡", "곡 2", "곡 3", "곡 4"])
+        # 돌아오지 않으면 닫은 것이므로 멈춰 둔 곡으로 옮김
+        with mock.patch.object(gsmtc, "_CHANGING_SEC", .1):
+            self._refresh(other, seconds=.3)
+        self.assertEqual(self.log[4:], ["멈춰 둔 곡"])
+
+    def test_playing_song_of_other_app_is_followed_at_once(self):
+        """다른 앱이 재생 중이면 기다리지 않고 바로 옮김"""
+        self._refresh(FakeSession("다른 곡", app_id="SpotifyAB.2"))
+        self.assertEqual(self.log, ["곡", "다른 곡"])
+
     def test_ad_without_artist(self):
         """가수 없는 광고가 나오는 동안 멈춰 있는 다른 플레이어로 넘어가거나 닫은 것으로 보지 않음"""
         self.session.title, self.session.artist = "광고", ""

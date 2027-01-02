@@ -314,10 +314,11 @@ class ServiceFilter:
         if any(song in title for title in youtube_titles):
             return self._remember(key, YOUTUBE)
         # 4) 다른 음악 사이트. 유튜브 뮤직 창도 있으면 창 제목이 늦게 바뀌는 중일 수 있어 나중에 판단 (_other_than_music)
-        if playing and not music_windows and remembered in (None, OTHER):
-            if site := self._site_of(key, windows):
-                # 이어진 재생으로 짐작한 것은 기억하지 않아, 쉬었다가 재생하면 다시 판단
-                return self._remember(key, site) if site == _music_site(windows) else site
+        # 파이어폭스는 다음 곡을 0.5초쯤 멈춘 상태로 먼저 알리므로, 멈춘 곡도 확인해야 가사가 깜박이지 않음
+        if not music_windows and remembered in ((None, OTHER) if playing else (None,)):
+            if site := self._site_of(key, windows, playing):
+                # 이어진 재생으로 짐작한 것과 멈춘 곡은 기억하지 않아, 재생하면 다시 판단
+                return self._remember(key, site) if playing and site == _music_site(windows) else site
         # 유튜브 뮤직에서 들은 곡과 제목, 가수가 같은 영상일 수 있으므로 다른 세션이면 기억을 믿지 않음
         if remembered and (remembered != YOUTUBE_MUSIC or session is None):
             if playing and remembered in _MUSIC_SITES:
@@ -338,8 +339,8 @@ class ServiceFilter:
         if last and now - last.at < _BREAK_SEC:
             self._last_played[app_id] = last._replace(at=now)
 
-    def _site_of(self, key: tuple, windows: list[BrowserWindow]) -> str | None:
-        """창 제목으로 곡을 확인하지 못한 재생의 서비스, 알 수 없으면 None.
+    def _site_of(self, key: tuple, windows: list[BrowserWindow], playing: bool = True) -> str | None:
+        """창 제목으로 곡을 확인하지 못한 재생의 서비스, 알 수 없으면 None. 멈춘 곡은 재생으로 기록하지 않음.
 
         웹 플레이어의 창 제목에는 곡명이 없어 그 창의 재생인지 확인할 수 없다. 유튜브를 튼 채 플로 탭으로
         옮기면 가려진 유튜브의 다음 영상이 플로로 보이므로, 확인한 재생에서 쉬지 않고 이어졌으면 창이
@@ -353,7 +354,7 @@ class ServiceFilter:
             service = last.service
         elif not shows_youtube:
             service = _music_site(windows)
-        if service:
+        if service and playing:
             self._note_played(key, service)
         return service
 

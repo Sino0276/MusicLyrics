@@ -56,6 +56,7 @@ _REPEAT_LATE_SEC = 4.0    # 옮길 때를 이보다 많이 지났으면 추정�
 _REPEAT_RESULT_SEC = 5.0  # 반복하지 못했을 때 다음 곡으로 넘어가는지 지켜보는 시간
 _SAME_LENGTH_SEC = (3.0, 20.0)   # 곡이 바뀌고 이만큼 뒤에 새로 알려 오거나, 새 통지 없이 이만큼 지나도 길이가 이전 곡과 같으면 정말 같은 길이
 _ENDED_SEC = 5.0          # 따라가던 재생이 이만큼 보이지 않으면 플레이어를 닫은 것으로 봄 (목록을 다시 읽거나 곡을 넘기는 동안은 잠깐 비기도 함)
+_CHANGING_SEC = 2.0       # 이만큼 안에 다시 나타나면 곡을 넘기는 중으로 봄. 그동안 다른 앱의 멈춘 곡으로 옮기지 않음
 
 
 @dataclass
@@ -369,7 +370,7 @@ class GsmtcWorker(QObject):
                 blocked = True
 
         best = self._pick(allowed)
-        if best and (best.playing or not pending):
+        if best and (best.playing or not pending) and (blocked or not self._is_changing(best, present)):
             self._missing_since = None
             await self._follow(best)
         elif blocked and not pending:
@@ -382,14 +383,20 @@ class GsmtcWorker(QObject):
             self.media_ended.emit()
         return pending_playing
 
-    def _has_ended(self, present: bool) -> bool:
-        """따라가던 재생이 한동안 보이지 않는지"""
+    def _is_changing(self, best: _Candidate, present: bool) -> bool:
+        """따라가던 재생이 곡을 넘기느라 잠깐 사라졌는지 (크롬은 0.3초쯤). best는 그동안 고를 수 있는 세션"""
+        if best.playing or present or self._track_key is None or best.key[0] == self._track_key[0]:
+            return False
+        return not self._has_ended(present, _CHANGING_SEC)
+
+    def _has_ended(self, present: bool, seconds: Optional[float] = None) -> bool:
+        """따라가던 재생이 seconds초(기본은 _ENDED_SEC) 넘게 보이지 않는지"""
         if present or self._track_key is None:
             self._missing_since = None
             return False
         if self._missing_since is None:
             self._missing_since = time.monotonic()
-        return time.monotonic() - self._missing_since >= _ENDED_SEC
+        return time.monotonic() - self._missing_since >= (_ENDED_SEC if seconds is None else seconds)
 
     def _stop_following(self):
         """따라가던 곡을 잊음. 같은 곡이 다시 재생되면 새로 알림"""
@@ -425,10 +432,15 @@ class GsmtcWorker(QObject):
         return sessions
 
     def _pick(self, allowed: list):
-        """재생 중인 세션 우선, 같은 조건이면 이미 따라가던 곡 유지"""
+        """재생 중인 세션 우선, 같은 조건이면 이미 따라가던 곡, 세션, 앱 순으로 유지.
+
+        파이어폭스는 다음 곡을 잠깐 멈춘 상태로 알리므로, 곡만 비교하면 다른 앱에 멈춰 둔 곡으로 옮겨 감
+        """
         if not allowed:
             return None
-        return max(allowed, key=lambda c: (c.playing, c.key == self._track_key))
+        app_id = self._track_key[0] if self._track_key else None
+        return max(allowed, key=lambda c: (
+            c.playing, c.key == self._track_key, c.session is self._session, c.key[0] == app_id))
 
     async def _follow(self, cand):
         """선택한 세션에 연결하고, 곡이 바뀌었으면 알림"""

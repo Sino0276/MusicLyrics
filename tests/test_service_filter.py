@@ -146,6 +146,24 @@ class ServiceFilterTest(unittest.TestCase):
                 self.assertEqual(self._listen("Next", 60), (Decision.ALLOW, sf.FLO))
                 self.assertEqual(self._listen("Next 2", 60), (Decision.ALLOW, sf.FLO))
 
+    def test_next_song_reported_as_paused(self):
+        """파이어폭스는 다음 곡을 0.5초쯤 멈춘 상태로 먼저 알림. 그동안 기타로 잡혀 플로의 가사가 깜박였음"""
+        for name, windows in (("플로 탭이 보임", [FLO_WINDOW]), ("다른 탭이 보임", ["뉴스 — Mozilla Firefox"])):
+            with self.subTest(name):
+                self.filter = self._make()
+                self.windows = [FLO_WINDOW]
+                self._listen("S1", 30)
+                self.windows = windows
+                self.assertEqual(self._decide("S2", playing=False), (Decision.ALLOW, sf.FLO))
+                self.assertEqual(self._decide("S2"), (Decision.ALLOW, sf.FLO))
+        # 가려진 유튜브의 다음 영상은 멈춘 상태로 알려 와도 플로가 아님
+        self.filter = self._make()
+        self.windows = [youtube("Vid")]
+        self._listen("Vid", 30)
+        self.windows = [FLO_WINDOW]
+        self.assertEqual(self._decide("Next", playing=False), (Decision.BLOCK, sf.YOUTUBE))
+        self.assertEqual(self._decide("Next"), (Decision.BLOCK, sf.YOUTUBE))
+
     def test_music_site_after_youtube_page(self):
         """플로를 듣는 중에 유튜브 첫 화면을 잠깐 열면, 닫은 뒤에도 플로의 곡이 계속 막혔음"""
         for name, other in (("플로만", []), ("유튜브 뮤직 창도 있음", [IDLE])):
