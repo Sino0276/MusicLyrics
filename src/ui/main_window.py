@@ -429,7 +429,7 @@ class MainWindow(QMainWindow):
         self.lyrics_view.set_style(LyricsStyle(
             theme=ThemeConfig(colors.accent, colors.text, colors.background, 100),
             font_size=_LYRICS_FONT_SIZE, motion=motion_of(self._cfg.overlay),
-            fade=self._cfg.overlay.edge_fade, deep_fade=True))
+            fade=self._cfg.overlay.edge_fade, deep_fade=True, emphasis=self._cfg.overlay.emphasis))
         if self._page_themes:
             self._page_themes.refresh()
 

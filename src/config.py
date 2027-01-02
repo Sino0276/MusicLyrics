@@ -58,7 +58,7 @@ class OverlayConfig:
     x: int = 100
     y: int = 80
     width: int = 624
-    height: int = 160               # 가사에 발음과 번역이 붙고 싱크 표시가 있어도 잘리지 않는 높이
+    height: int = 168               # 가사에 발음과 번역이 붙고 싱크 표시가 있어도 잘리지 않는 높이
     font_size: int = 18
     opacity: float = 0.88
     click_through: bool = True
@@ -73,6 +73,9 @@ class OverlayConfig:
     line_animation: bool = True     # 줄이 바뀔 때 부드럽게 움직임
     animation_strength: int = 50    # 움직임의 강도 (1~100)
     edge_fade: bool = True          # 가사 위아래 끝을 흐리게
+    line_gap: int = 24              # 줄과 줄 사이의 간격
+    row_gap: int = 4                # 한 줄의 가사, 발음, 번역 사이의 간격
+    emphasis: str = "tinted"        # 현재 줄의 색. tinted: 발음은 옅게, text: 가사만, all: 발음과 번역까지
     saved_themes: dict = field(default_factory=dict)   # 이름 → SavedTheme의 내용 (read_saved_theme로 읽음)
 
 

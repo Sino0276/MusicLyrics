@@ -32,6 +32,7 @@ from src.ui.overlay_colors import OutlineEffect, OverlayColors, css, draw_outlin
 _EDGE = 8           # 첫 줄 위와 마지막 줄 아래의 여백
 _SIDE = 8           # 좌우 여백. 강하게 움직일 때 커진 글자가 잘리지 않게 함
 _LINE_PAD = 4       # 줄 위아래의 여백
+_MAX_GAP = 200      # 설정 파일을 잘못 고쳐도 가사가 보이게 하는 간격의 한도
 _WHEEL_STEP = 60    # 마우스 휠 한 칸에 넘기는 높이
 _FADE_RATIO = 0.25  # 위아래 끝에서 흐리게 할 높이 (위젯 높이에 대한 비율)
 _DEEP_FADE_RATIO = 0.40   # 강하게 흐릴 때의 높이
@@ -45,6 +46,14 @@ _CLICK_WAIT_MS = 300  # 한 번 누른 것인지 정하기 전에 두 번째 누
 _FLAGS = Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap
 
 
+# 현재 줄의 발음과 번역을 칠하는 방법 → (발음, 번역)의 색. 이름은 locales의 emphasis_<이름>
+EMPHASES = {
+    "tinted": lambda colors: (colors.highlight(0.60), colors.text(0.58)),
+    "text": lambda colors: (colors.text(0.62), colors.text(0.86)),
+    "all": lambda colors: (colors.highlight(0.70), colors.highlight(0.85)),
+}
+
+
 @dataclass
 class LyricsStyle:
     """가사를 그리는 모양"""
@@ -52,6 +61,9 @@ class LyricsStyle:
     font_size: int = 18
     font_family: str = ""         # 비어 있으면 창의 글꼴
     font_weight: str = "current"  # regular: 모두 보통, current: 현재 줄만 굵게, bold: 모두 굵게
+    line_gap: int = 2 * _LINE_PAD  # 줄과 줄 사이의 간격
+    row_gap: int = 0              # 한 줄의 가사, 발음, 번역 사이의 간격
+    emphasis: str = "tinted"      # 현재 줄의 색 (EMPHASES)
     motion: int = 0               # 애니메이션 강도 (1~100). 0이면 끔
     fade: bool = False            # 이어지는 가사가 있는 위아래 끝을 흐리게
     deep_fade: bool = False       # 흐리게 할 때 더 넓고 강하게 (높이가 넉넉한 재생 중 화면)
@@ -60,7 +72,8 @@ class LyricsStyle:
     def from_config(cls, cfg: OverlayConfig, **changes) -> "LyricsStyle":
         """오버레이 설정의 모양. changes는 다르게 쓸 항목"""
         values = dict(theme=cfg.theme, font_size=cfg.font_size, font_family=cfg.font_family,
-                      font_weight=cfg.font_weight, motion=motion_of(cfg), fade=cfg.edge_fade)
+                      font_weight=cfg.font_weight, motion=motion_of(cfg), fade=cfg.edge_fade,
+                      line_gap=cfg.line_gap, row_gap=cfg.row_gap, emphasis=cfg.emphasis)
         return cls(**{**values, **changes})
 
 
@@ -91,11 +104,13 @@ class _Line:
     text_height: float = 0
     pron_height: float = 0
     trans_height: float = 0
+    row_gap: float = 0   # 가사, 발음, 번역 사이의 간격
     width: float = 0   # 가장 긴 글의 너비
 
     @property
     def height(self) -> float:
-        return self.text_height + self.pron_height + self.trans_height + 2 * _LINE_PAD
+        gaps = self.row_gap * (bool(self.pron) + bool(self.trans))
+        return self.text_height + self.pron_height + self.trans_height + gaps + 2 * _LINE_PAD
 
 
 class LyricsView(QWidget):
@@ -149,8 +164,9 @@ class LyricsView(QWidget):
         self._colors = colors = OverlayColors(style.theme)
         # 강조 정도 0, 1, 2에서의 색. 발음과 번역은 현재 줄만 다름
         self._text_colors = (colors.text(0.27), colors.text(0.50), colors.highlight())
-        self._pron_colors = (colors.text(0.32), colors.text(0.32), colors.highlight(0.60))
-        self._trans_colors = (colors.text(0.30), colors.text(0.30), colors.text(0.58))
+        pron, trans = EMPHASES.get(style.emphasis, EMPHASES["tinted"])(colors)
+        self._pron_colors = (colors.text(0.32), colors.text(0.32), pron)
+        self._trans_colors = (colors.text(0.30), colors.text(0.30), trans)
         # 싱크 없는 가사는 강조할 줄이 없어 모든 줄을 읽기 쉬운 색으로 그림 (가사, 발음, 번역)
         self._plain_colors = (colors.text(0.72), colors.text(0.55), colors.text(0.55))
         size = style.font_size
@@ -401,14 +417,16 @@ class LyricsView(QWidget):
         def _size(metrics: QFontMetricsF, text: str) -> QSizeF:
             return metrics.boundingRect(area, int(_FLAGS), text).size() if text else QSizeF(0, 0)
 
+        row_gap = max(0, min(_MAX_GAP, self._style.row_gap))
+        between = max(0, min(_MAX_GAP, self._style.line_gap) - 2 * _LINE_PAD)   # 줄마다 이미 있는 여백은 뺌
         top = _EDGE
         for line in self._lines:
-            line.top = top
+            line.top, line.row_gap = top, row_gap
             sizes = _size(main, line.text or " "), _size(pron, line.pron), _size(trans, line.trans)
             line.text_height, line.pron_height, line.trans_height = (ceil(size.height() / 4) * 4 for size in sizes)
             line.width = max(size.width() for size in sizes)
-            top += line.height
-        self._content_height = top + _EDGE
+            top += line.height + between
+        self._content_height = top - (between if self._lines else 0) + _EDGE
         self._move()
         self.update()
 
@@ -546,10 +564,10 @@ class LyricsView(QWidget):
         painter.translate(-center)
         self._paint_text(painter, area, line.text, current if level > 1.5 else other, colors[0])
         painter.restore()
-        area.translate(0, line.text_height)
+        area.translate(0, line.text_height + line.row_gap)
         area.setHeight(line.pron_height)
         self._paint_text(painter, area, line.pron, pron, colors[1])
-        area.translate(0, line.pron_height)
+        area.translate(0, line.pron_height + (line.row_gap if line.pron else 0))
         area.setHeight(line.trans_height)
         self._paint_text(painter, area, line.trans, trans, colors[2])
 

@@ -22,6 +22,7 @@ from src.ui.update_card import UpdateCard
 from src.ui.category_view import CategoryView
 from src.ui.hotkey_card import HotkeyCard
 from src.ui.icons import paint_icon
+from src.ui.lyrics_view import EMPHASES
 from src.ui.overlay import MIN_H, MIN_W
 from src.ui.widgets import SectionCard, ToggleSwitch, ignore_wheel, leave_undo_to_window, note, text_style
 
@@ -155,11 +156,23 @@ class SettingsPage(CategoryView):
         self._spn_opacity = self._add_number(
             size, tr("overlay_opacity"), 10, 100, 1, round(cfg.opacity * 100), self._on_opacity_changed)
 
+        lyrics = SectionCard(tr("section_lyrics_look"))
+        self._add_number(lyrics, tr("line_gap"), 8, 80, 4, cfg.line_gap, lambda value: self._set_look("line_gap", value))
+        self._add_number(lyrics, tr("row_gap"), 0, 40, 2, cfg.row_gap, lambda value: self._set_look("row_gap", value))
+        self._cmb_emphasis = QComboBox()
+        self._cmb_emphasis.setFixedWidth(_FIELD_WIDTH)
+        for name in EMPHASES:
+            self._cmb_emphasis.addItem(tr(f"emphasis_{name}"), name)
+        self._cmb_emphasis.setCurrentIndex(max(0, self._cmb_emphasis.findData(cfg.emphasis)))
+        self._cmb_emphasis.currentIndexChanged.connect(
+            lambda _: self._set_look("emphasis", self._cmb_emphasis.currentData()))
+        lyrics.add_row(tr("emphasis"), self._cmb_emphasis, tr("emphasis_hint"))
+
         look = SectionCard()
         self._btn_themes = QPushButton(tr("settings_open_themes"))
         self._btn_themes.clicked.connect(self.open_themes)
         look.add_row(tr("section_overlay_look"), self._btn_themes, tr("settings_look_hint"))
-        return [shown, size, look]
+        return [shown, size, lyrics, look]
 
     @staticmethod
     def _add_number(card: SectionCard, label: str, low: int, high: int, step: int, value: int,
@@ -173,6 +186,12 @@ class SettingsPage(CategoryView):
         spin.valueChanged.connect(handler)
         card.add_row(label, spin)
         return spin
+
+    def _set_look(self, name: str, value):
+        """가사의 모양을 바꿔 오버레이와 재생 중 화면에 바로 표시"""
+        setattr(self._cfg.overlay, name, value)
+        if self._ctrl:
+            self._ctrl.apply_overlay_style()
 
     def _on_overlay_visible_toggled(self, enabled: bool):
         if self._ctrl:

@@ -144,7 +144,7 @@ class GridTest(AppCase):
     def test_card_heights(self):
         """설명이 한 줄인 줄까지 합친 묶음의 높이. 여러 줄 설명과 소스 목록이 있는 묶음은 제외"""
         self.window._switch_page("settings")
-        for name, count in (("general", 3), ("overlay", 3), ("hotkeys", 1)):
+        for name, count in (("general", 3), ("overlay", 4), ("hotkeys", 1)):
             self.window._page_settings.show_category(name)
             QTest.qWait(1)
             cards = self.window._page_settings._stack.currentWidget().findChildren(QWidget, "cardGroup")

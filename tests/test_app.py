@@ -606,6 +606,21 @@ class AppTest(AppCase):
         self.assertEqual((self.window._now_playing.lbl_status.text(), self.window._flash_timer.isActive()),
                          ("새 상태", False))
 
+    def test_lyrics_look_settings(self):
+        """간격은 오버레이에만, 강조 방식은 재생 중 화면에도 바로 적용하고 되돌릴 수 있음"""
+        overlay, view = self.overlay.lyrics_view, self.window.lyrics_view
+        before = view._style.line_gap
+        page = self.window._page_settings
+        for field, name, value in (("line_gap", "line_gap", 40), ("row_gap", "row_gap", 12)):
+            spin = next(s for s in page.findChildren(QSpinBox) if s.accessibleName() == tr(name))
+            spin.setValue(value)
+            self.assertEqual((getattr(self.config.overlay, field), getattr(overlay._style, field)), (value, value))
+        page._cmb_emphasis.setCurrentIndex(page._cmb_emphasis.findData("all"))
+        self.assertEqual([v._style.emphasis for v in (overlay, view)], ["all", "all"])
+        self.assertEqual(view._style.line_gap, before)
+        self.app.undo_setting()
+        self.assertNotEqual((overlay._style.emphasis, overlay._style.line_gap), ("all", 40))
+
     def test_status_hides_while_lyrics_are_shown(self):
         """가사가 나오면 상태 글을 잠시 뒤 감추고, 가사가 없는 이유는 남겨 둠. 감춰도 위의 그림과 버튼은 그대로"""
         window, page = self.window, self.window._now_playing

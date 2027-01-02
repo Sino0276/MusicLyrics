@@ -255,6 +255,34 @@ class LyricsViewTest(unittest.TestCase):
         view.load(["한 줄"])
         self.assertEqual(view._fade_heights(), (0, 0))
 
+    def test_gaps(self):
+        """줄 사이와 한 줄 안의 간격을 따로 넓힘. 발음이나 번역이 없으면 안쪽 간격도 없음"""
+        view = self.view
+
+        def _measure(**gaps):
+            view.set_style(LyricsStyle(**gaps))
+            return [line.height for line in view._lines], [line.top for line in view._lines], view._content_height
+        view.load(["가", "나", "다"])
+        view.set_translations([("발음", "번역"), (None, "번역"), (None, None)])
+        heights, tops, total = _measure()
+        wide_heights, wide_tops, wide_total = _measure(line_gap=28, row_gap=6)
+        self.assertEqual([b - a for a, b in zip(heights, wide_heights)], [12, 6, 0])
+        self.assertEqual([b - a for a, b in zip(tops, wide_tops)], [0, 12 + 20, 18 + 40])
+        self.assertEqual(wide_total - total, 18 + 40)   # 마지막 줄 아래에는 넣지 않음
+        for broken in (-50, 10 ** 9):   # 설정 파일을 잘못 고쳐도 가사가 남음
+            self.assertLess(_measure(line_gap=broken, row_gap=broken)[2], 2000)
+
+    def test_emphasis(self):
+        """현재 줄의 발음과 번역 색. 모르는 값이면 기본"""
+        def _colors(emphasis):
+            self.view.set_style(LyricsStyle(emphasis=emphasis))
+            return [steps[2].name() for steps in (self.view._text_colors, self.view._pron_colors, self.view._trans_colors)]
+        accent, text = ThemeConfig().highlight, ThemeConfig().text
+        for emphasis, expected in (("tinted", [accent, accent, text]), ("text", [accent, text, text]),
+                                   ("all", [accent] * 3), ("없는 값", [accent, accent, text])):
+            with self.subTest(emphasis):
+                self.assertEqual(_colors(emphasis), expected)
+
     def test_deep_fade_is_stronger(self):
         """재생 중 화면의 강한 흐림은 더 넓고, 그래도 현재 줄은 가리지 않음"""
         view = self.view
