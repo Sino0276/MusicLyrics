@@ -1,6 +1,7 @@
 """번역 서비스별 요청 형식과 오류 구분 (네트워크 없음)"""
 import json
 import unittest
+from dataclasses import replace
 from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest import mock
@@ -73,7 +74,7 @@ class ClaudeTest(ServiceCase):
     def _respond(self, rows, stop_reason="end_turn"):
         self.status = 200
         self.body = {
-            "id": "m", "type": "message", "role": "assistant", "model": claude.MODEL,
+            "id": "m", "type": "message", "role": "assistant", "model": "m",
             "stop_reason": stop_reason, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1},
             "content": [{"type": "text", "text": json.dumps({"lines": [
                 {"number": n, "translation": text} for n, text in rows]})}],
@@ -83,12 +84,23 @@ class ClaudeTest(ServiceCase):
         self._respond([(3, "하늘"), (1, "너의 목소리"), (2, "")])
         self.assertEqual(claude.translate(self.REQUEST, "k"), ["너의 목소리", None, "하늘"])
         sent = json.loads(self.request.content)
-        self.assertEqual(sent["model"], claude.MODEL)
+        self.assertEqual(sent["model"], claude.MODELS[claude.DEFAULT_MODEL])
         self.assertEqual(sent["fallbacks"], "default")
         self.assertIn("server-side-fallback", self.request.headers["anthropic-beta"])
         self.assertEqual(sent["output_config"]["format"]["type"], "json_schema")
         self.assertIn("1. 君の声", sent["messages"][0]["content"])
         self.assertIn("Korean", sent["system"])
+
+    def test_selected_model(self):
+        """고른 모델을 쓰고, 설정 파일에 모르는 이름이 있으면 기본 모델. Haiku는 대체 모델 기능을 지원하지 않음"""
+        for name, model, falls_back in (("opus", "claude-opus-5-6", True), ("sonnet", "claude-sonnet-5-6", True),
+                                        ("haiku", "claude-haiku-5-5", False), ("없는 모델", "claude-sonnet-5-6", True)):
+            with self.subTest(name):
+                self._respond([(1, "가"), (2, "나"), (3, "다")])
+                self.assertEqual(claude.translate(replace(self.REQUEST, claude_model=name), "k"), ["가", "나", "다"])
+                sent = json.loads(self.request.content)
+                self.assertEqual((sent["model"], "fallbacks" in sent, "anthropic-beta" in self.request.headers),
+                                 (model, falls_back, falls_back))
 
     def test_unusable_answers(self):
         for rows, stop_reason, kind in (([(1, "x")], "end_turn", BUSY), ([], "refusal", REFUSED),

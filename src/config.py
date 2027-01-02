@@ -95,6 +95,7 @@ class TranslationConfig:
     provider: str = "deepl"      # lyrics.translators.PROVIDERS의 키
     deepl_api_key: str = ""
     claude_api_key: str = ""
+    claude_model: str = "sonnet"   # lyrics.translators.claude.MODELS의 키
 
     def api_key(self, provider: str) -> str:
         """서비스의 API 키. 키가 필요 없는 서비스는 빈 문자열"""

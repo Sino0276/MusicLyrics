@@ -5,7 +5,11 @@ from src.lyrics.translators.base import (
     AUTH, BUSY, NO_KEY, NOT_INSTALLED, QUOTA, REFUSED, TranslationError, TranslationRequest,
 )
 
-MODEL = "claude-opus-5-6"
+# 설정에서 고르는 모델. 설정에는 키를 저장하므로 새 버전이 나오면 값만 바꿈 (화면의 이름은 locales의 claude_model_<키>)
+MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
+DEFAULT_MODEL = "sonnet"
+# 안전 분류기가 잘못 거절하면 다른 모델이 이어서 처리하게 함. Haiku는 지원하지 않음
+_FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 _LANGUAGES = {"ko": "Korean", "en": "English", "ja": "Japanese"}
 _TIMEOUT_SEC = 120.0
 _MAX_TOKENS = 16000
@@ -81,10 +85,11 @@ def translate(request: TranslationRequest, api_key: str) -> list[str | None]:
     except ImportError as e:
         raise TranslationError(NOT_INSTALLED) from e
 
+    model = request.claude_model if request.claude_model in MODELS else DEFAULT_MODEL
     try:
         with anthropic.Anthropic(api_key=api_key, timeout=_TIMEOUT_SEC) as client:
             response = client.beta.messages.create(
-                model=MODEL,
+                model=MODELS[model],
                 max_tokens=_MAX_TOKENS,
                 system=_SYSTEM.format(language=_LANGUAGES[request.dest_lang]),
                 messages=[{"role": "user", "content": _build_prompt(request)}],
@@ -93,9 +98,7 @@ def translate(request: TranslationRequest, api_key: str) -> list[str | None]:
                     "effort": "low",
                     "format": {"type": "json_schema", "schema": _SCHEMA},
                 },
-                # 안전 분류기가 잘못 거절하면 다른 모델이 이어서 처리
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
+                **({} if model == "haiku" else _FALLBACK),
             )
     except anthropic.APIError as e:
         raise TranslationError(_error_kind(e), type(e).__name__) from e

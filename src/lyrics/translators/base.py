@@ -28,6 +28,7 @@ class TranslationRequest:
     dest_lang: str       # ko / en / ja
     title: str = ""
     artist: str = ""
+    claude_model: str = ""   # claude.MODELS의 키. Claude로 번역할 때만 사용
 
 
 # 원문 너비의 몇 배까지 그 줄의 번역으로 볼지. 영어는 한자나 가나보다 훨씬 길어짐

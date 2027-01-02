@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from src.config import AppConfig, set_startup_registry
 from src.i18n import LANGUAGES, I18n, tr
+from src.lyrics.translators.claude import DEFAULT_MODEL, MODELS
 from src.media.service_filter import SERVICES
 from src.ui import theme
 from src.ui.backup_card import BackupCard
@@ -371,6 +372,13 @@ class SettingsPage(CategoryView):
             name = provider_name(provider)
             self._add_key(card, f"{name} API Key", tr("translation_key_placeholder", name=name), cfg,
                           f"{provider}_api_key").editingFinished.connect(self._refresh_translation)
+        models = QComboBox()
+        models.setFixedWidth(_FIELD_WIDTH)
+        for model in MODELS:
+            models.addItem(tr(f"claude_model_{model}"), model)
+        models.setCurrentIndex(models.findData(cfg.claude_model if cfg.claude_model in MODELS else DEFAULT_MODEL))
+        models.currentIndexChanged.connect(lambda _: self._set(cfg, "claude_model", models.currentData()))
+        card.add_row(tr("claude_model"), models, tr("claude_model_hint"))
         card.add_note(note(tr("translation_fallback_hint")))
         self._lbl_key_problems = text_style(note(""), "warning", 12)
         card.add_note(self._lbl_key_problems)

@@ -248,7 +248,7 @@ class LyricsTranslator(QObject):
         indices = [i for i, l in enumerate(lines) if l.strip()]
         artist, _, title = track_id.partition("::")
         request = TranslationRequest(
-            [lines[i].strip() for i in indices], src_lang, ui_lang, title, artist)
+            [lines[i].strip() for i in indices], src_lang, ui_lang, title, artist, cfg.claude_model)
         translated, provider = self._request_in_order(request, cfg, providers)
 
         results: list[str | None] = [None] * len(lines)

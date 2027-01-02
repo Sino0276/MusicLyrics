@@ -1,6 +1,6 @@
 """AppController와 설정 창의 연결. 감지 스레드와 전역 단축키는 시작하지 않음"""
 import unittest
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from unittest import mock
 
 from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QPoint, QPointF, Qt
@@ -516,6 +516,20 @@ class AppTest(AppCase):
             save()
             self.app.clear_saved_lyrics()
             self.assertEqual((cache.list_all(), self.config.track_offsets), ([], {"a::찾음": 500}))
+
+    def test_choosing_claude_model(self):
+        """설정에서 고른 모델을 저장하고, 번역 요청에 전달"""
+        page = self.window._page_settings
+        combo = next(c for c in page.findChildren(QComboBox) if c.findData("haiku") >= 0)
+        self.assertEqual(combo.currentData(), "sonnet")
+        combo.setCurrentIndex(combo.findData("haiku"))
+        self.assertEqual(self.config.translation.claude_model, "haiku")
+        asked = []
+        with mock.patch.dict("src.lyrics.translator.PROVIDERS", {
+                "claude": lambda request, _key: asked.append(request.claude_model) or ["번역"]}):
+            self.app._translator._translate_online(
+                "a::b", ["空"], [None], "ja", "ko", replace(self.config.translation, claude_api_key="k"), ["claude"])
+        self.assertEqual(asked, ["haiku"])
 
     def test_clicking_a_line_moves_the_song(self):
         """재생 중 화면에서 한 번 누른 줄로 노래를 옮김. 맞춰 둔 싱크를 더하고, 싱크 값은 바꾸지 않음"""

@@ -186,6 +186,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **거절한 서버 쉬게 하기**: 소스의 모든 요청은 `SERVER.ask`를 거침. 거절(403, 429, 본문의 거절 코드는 `PermissionError`로 알림)당하면 5분, 이어서 또 거절당하면 10·20·30분 동안 요청하지 않고 바로 `SourceUnavailable(retry_after)`을 일으킴. 연결 끊김과 5xx는 쉬지 않음. 사용자가 직접 시킨 후보 검색은 `by_user=True`로 쉬는 중에도 요청
 - **거절 중에 찾은 가사**: 답하지 못한 서버가 있으면 가수까지 확인한 싱크 가사만 확정하고, 나머지는 `settled=False`로 저장해 10분이 지난 뒤 재생할 때 다시 확인(`cache._PROVISIONAL`). 재검색에서는 저장된 가사가 있으면 바꾸지 않음
 - **Google 번역 바꾸기**: 번역은 만든 서비스(`translations.provider`)와 함께 저장. `google`로 저장된 곡은 재생할 때 저장된 번역을 먼저 보여 주고, 선택한 서비스로만 다시 번역해 바꿈(`LyricsTranslator._upgrade`). 실패해도 알리지 않음. `provider`가 NULL이면 어디서 번역했는지 모르므로 그대로 둠
+- **Claude 모델 고르기**: 설정에는 `claude.MODELS`의 키(`opus`, `sonnet`, `haiku`)만 저장하므로 새 버전이 나오면 값만 바꿀 것. 기본은 Sonnet. Haiku는 거절 시 대체 모델(`fallbacks`)을 지원하지 않아 빼고 보냄. 모델을 바꿔도 저장된 번역은 그대로 둠
 - **같은 가사의 번역 다시 쓰기**: 가사가 모두 같으면(시각과 빈 줄은 달라도 됨) 다른 이름으로 저장된 곡의 번역을 서비스 이름과 함께 복사(`cache.shared_translation`). 선택한 서비스의 번역이 먼저이고, 이미 번역이 있는 곡은 Google 번역을 선택한 서비스의 것으로 바꿀 때만 사용. 사용자가 누른 다시 번역은 항상 새로 요청
 - **한 줄에 섞인 번역**: DeepL은 짧은 줄의 번역에 문맥(`context`)으로 보낸 다른 줄까지 넣기도 함. 원문보다 너무 긴 줄(`has_other_lines`)은 문맥 없이 다시 요청하고, 그래도 길면 비움. 이미 저장된 곡은 그 줄을 비워 보여 주고 선택한 서비스로 다시 번역
 - **번역 요청의 시간 제한**: deep-translator는 응답을 끝없이 기다리므로 `google._translator`가 그 라이브러리 안의 `requests`만 시간 제한이 있는 것으로 바꿈. 한 곡에 쓰는 시간도 120초로 제한
