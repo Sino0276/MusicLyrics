@@ -183,6 +183,19 @@ class LyricsViewTest(unittest.TestCase):
         self.view.load(["다음 곡"])   # 새 가사는 처음부터 따라감
         self.assertTrue(self.view._btn_back.isHidden())
 
+    def test_tall_line_shows_lyrics_first(self):
+        """발음과 번역까지 붙어 창보다 큰 줄은 위아래가 함께 잘리지 않고 가사부터 보임"""
+        view = self.view
+        view.set_translations([("발음", "번역")] * 50)
+        self._go(20)
+        line = view._lines[20]
+        self.assertEqual(view._target_scroll(), round(line.top - (view.height() - line.height) / 2))
+        view.resize(590, 40)
+        self.assertGreater(line.height, view.height())
+        self.assertEqual(view._target_scroll(), line.top)
+        self._go(49)
+        self.assertEqual(view._target_scroll(), view._lines[49].top)
+
     def test_plain_lyrics_are_readable(self):
         """싱크 없는 가사가 곡 내내 가장 흐린 색이던 문제. 곡 길이를 몰라도, 다음 곡으로 넘어가도 맞는 색을 씀"""
         def _brightest(state):

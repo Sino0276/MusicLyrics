@@ -49,7 +49,7 @@ class OverlayConfig:
     x: int = 100
     y: int = 80
     width: int = 624
-    height: int = 128
+    height: int = 160               # 가사에 발음과 번역이 붙고 싱크 표시가 있어도 잘리지 않는 높이
     font_size: int = 18
     opacity: float = 0.88
     click_through: bool = True

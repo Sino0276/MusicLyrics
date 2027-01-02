@@ -179,6 +179,7 @@ QTimer 100ms → AppController._tick → SyncEngine.get_state(position) → Over
 - **API 키 저장**: 이름이 `_api_key`로 끝나는 설정 항목은 `save_config`가 자동으로 암호화. 메모리의 `AppConfig`에는 원래 값이 있으므로 출력하거나 기록하지 말 것
 - **오버레이 색**: `OverlayColors`에서만 만들고 색을 직접 적지 않음. 오버레이에 새 라벨을 추가하면 `apply_style`에서도 다시 칠할 것. 테마 추가는 `PRESETS` 한 줄과 locales의 `theme_<이름>`
 - **가사 그리기**: 줄마다 위젯을 두지 않고 `LyricsView`가 직접 그림. 모든 줄이 현재 줄 크기로 자리를 잡고 나머지는 줄여 그려서, 줄이 바뀌어도 높이가 그대로라 움직임이 끊기지 않음. 모양은 `LyricsStyle`로만 전달
+- **오버레이 기본 높이**: 160 (`OverlayConfig.height`). 발음과 번역이 붙은 일본어 줄은 대부분 88~96이고 곡 이름과 싱크 표시가 58을 차지하므로, 줄이면 처음 설치한 사람의 가사가 잘림. 그래도 창보다 큰 줄은 가사부터 보이게 위를 맞춤(`LyricsView._target_scroll`)
 - **싱크 없는 가사의 색**: 강조할 줄이 없으므로 모든 줄을 `LyricsView._plain_colors`로 그림. 싱크 가사의 멀리 있는 줄 색을 쓰면 곡 내내 읽기 어려움
 - **그리기 비용**: 줄마다 그려 둔 그림(`LyricsView._sprites`)을 옮기기만 하고 강조가 바뀌는 줄만 새로 그림. 움직이는 동안에는 글자가 있는 세로 띠(`_band`)만 다시 칠함. 줄의 모습을 바꾸는 항목을 추가하면 `_relayout`을 거치게 해 그림을 버릴 것. 창 전체 크기의 그림을 매 장면 만들면 1600×900에서 CPU를 5배 씀
 - **재생 감지 재시작**: 연결하지 못하거나 10번 연달아 읽지 못하면 `GsmtcWorker._keep_watching`이 2·5·15·60초(이후 60초마다) 뒤 다시 연결

@@ -149,7 +149,8 @@ class WelcomeDialog(FormDialog):
         for service in SERVICES:
             toggle = self._toggles[service] = ToggleSwitch(service in self._cfg.allowed_services)
             toggle.toggled.connect(self._on_services_changed)
-            services.add_row(tr(f"service_{service}"), toggle)
+            services.add_row(tr(f"service_{service}"), toggle,
+                             tr("service_youtube_music_hint") if service == "youtube_music" else "")
         column.addWidget(services)
 
     def _build_move(self, column: QVBoxLayout):

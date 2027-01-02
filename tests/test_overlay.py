@@ -20,6 +20,20 @@ class OverlayTest(unittest.TestCase):
         self.overlay = LyricsOverlay(OverlayConfig(width=625, height=295, click_through=False))
         self.addCleanup(self.overlay.deleteLater)
 
+    def test_default_size_fits_japanese_line(self):
+        """처음 설치한 크기에서 발음과 번역이 붙은 줄이 싱크 표시가 있거나 가사가 두 줄로 넘어가도 잘리지 않음"""
+        overlay = LyricsOverlay(OverlayConfig())
+        self.addCleanup(overlay.deleteLater)
+        overlay.show()
+        overlay.set_track("곡", "가수")
+        for text, offset in (("いろはにほへと", 300), ("いろはにほへとちりぬるを" * 3, 0)):
+            with self.subTest(offset=offset):
+                overlay.load_plain_lyrics([text])
+                overlay.set_translations([("이로하니호헤토", "번역")])
+                overlay.set_offset(offset)
+                QGuiApplication.processEvents()
+                self.assertLessEqual(overlay.lyrics_view._lines[0].height, overlay.lyrics_view.height())
+
     def test_click_through_keeps_visibility(self):
         """숨긴 창은 클릭 투과를 바꿔도 나타나지 않고, 보이던 창은 계속 보임"""
         for visible in (False, True):

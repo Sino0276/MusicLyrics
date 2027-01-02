@@ -320,7 +320,8 @@ class LyricsView(QWidget):
         if not 0 <= self._current < len(self._lines):
             return 0
         line = self._lines[self._current]
-        return round(max(0, min(room, line.top + (line.height - self.height()) / 2)))
+        spare = max(0, self.height() - line.height)   # 창보다 큰 줄은 가사부터 보이게 위를 맞춤
+        return round(max(0, min(room, line.top - spare / 2)))
 
     def _fade_room(self, scroll: float) -> tuple[float, float]:
         """위아래에서 흐리게 할 수 있는 높이. 따라가는 동안에는 현재 줄을 가리지 않게 함"""
